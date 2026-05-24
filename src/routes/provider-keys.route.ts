@@ -1,0 +1,69 @@
+import { Router, Request, Response, NextFunction } from "express";
+import { z } from "zod";
+import { requireOrg } from "../middleware/clerk-auth";
+import {
+  deleteProviderKey,
+  listProviderKeys,
+  upsertProviderKey,
+} from "../services/provider-keys.service";
+
+const router = Router();
+
+const upsertBodySchema = z.object({
+  provider: z.literal("openai"),
+  apiKey: z.string().min(20, "API key looks too short"),
+});
+
+const providerParamSchema = z.object({
+  provider: z.literal("openai"),
+});
+
+router.use(requireOrg);
+
+router.get("/", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const keys = await listProviderKeys(req.gateway!.orgId);
+    res.json({ data: keys });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post("/", async (req: Request, res: Response, next: NextFunction) => {
+  const parsed = upsertBodySchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: "Invalid body", details: parsed.error.issues });
+  }
+
+  try {
+    const saved = await upsertProviderKey({
+      orgId: req.gateway!.orgId,
+      userId: req.gateway!.userId!,
+      provider: parsed.data.provider,
+      apiKey: parsed.data.apiKey,
+    });
+    res.status(201).json({ data: saved });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete("/:provider", async (req: Request, res: Response, next: NextFunction) => {
+  const parsed = providerParamSchema.safeParse(req.params);
+  if (!parsed.success) {
+    return res.status(400).json({ error: "Invalid provider" });
+  }
+
+  try {
+    const deleted = await deleteProviderKey({
+      orgId: req.gateway!.orgId,
+      provider: parsed.data.provider,
+    });
+    if (!deleted) return res.status(404).json({ error: "Not found" });
+    res.status(204).send();
+  } catch (err) {
+    next(err);
+  }
+});
+
+export default router;

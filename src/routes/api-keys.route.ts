@@ -1,0 +1,67 @@
+import { Router, Request, Response, NextFunction } from "express";
+import { z } from "zod";
+import { requireOrg } from "../middleware/clerk-auth";
+import {
+  createGatewayKey,
+  listGatewayKeys,
+  revokeGatewayKey,
+} from "../services/gateway-keys.service";
+
+const router = Router();
+
+const createBodySchema = z.object({
+  name: z.string().trim().min(1).max(64),
+});
+
+const idParamSchema = z.object({
+  id: z.string().uuid(),
+});
+
+router.use(requireOrg);
+
+router.get("/", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const keys = await listGatewayKeys(req.gateway!.orgId);
+    res.json({ data: keys });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post("/", async (req: Request, res: Response, next: NextFunction) => {
+  const parsed = createBodySchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: "Invalid body", details: parsed.error.issues });
+  }
+
+  try {
+    const created = await createGatewayKey({
+      orgId: req.gateway!.orgId,
+      userId: req.gateway!.userId!,
+      name: parsed.data.name,
+    });
+    res.status(201).json({ data: created });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete("/:id", async (req: Request, res: Response, next: NextFunction) => {
+  const parsed = idParamSchema.safeParse(req.params);
+  if (!parsed.success) {
+    return res.status(400).json({ error: "Invalid id" });
+  }
+
+  try {
+    const ok = await revokeGatewayKey({
+      orgId: req.gateway!.orgId,
+      id: parsed.data.id,
+    });
+    if (!ok) return res.status(404).json({ error: "Not found" });
+    res.status(204).send();
+  } catch (err) {
+    next(err);
+  }
+});
+
+export default router;

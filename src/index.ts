@@ -1,14 +1,44 @@
 import express, { Request, Response } from "express";
+import cors from "cors";
+import { clerkMiddleware } from "@clerk/express";
+import { env } from "./config/env";
+import { supabase } from "./config/supabase";
+import { requireOrg } from "./middleware/clerk-auth";
+import providerKeysRouter from "./routes/provider-keys.route";
+import apiKeysRouter from "./routes/api-keys.route";
+import openaiProxyRouter from "./routes/openai-proxy.route";
 
 const app = express();
-const PORT = 5000;
 
+app.use(cors());
 app.use(express.json());
+app.use(clerkMiddleware());
 
-app.get("/", (req: Request, res: Response) => {
-  res.send("🚀 Express + TypeScript is working!");
+app.get("/", (_req: Request, res: Response) => {
+  res.send("AI Gateway backend is running.");
 });
 
-app.listen(PORT, () => {
-  console.log(`Server running on http://localhost:${PORT}`);
+app.get("/health", async (_req: Request, res: Response) => {
+  const { error } = await supabase.from("users").select("clerk_user_id").limit(1);
+  if (error) {
+    return res.status(500).json({ status: "error", db: error.message });
+  }
+  res.json({ status: "ok", db: "connected" });
+});
+
+app.get("/me", requireOrg, (req: Request, res: Response) => {
+  res.json(req.gateway);
+});
+
+app.use("/provider-keys", providerKeysRouter);
+app.use("/api-keys", apiKeysRouter);
+app.use("/openai", openaiProxyRouter);
+
+app.use((err: unknown, _req: Request, res: Response, _next: express.NextFunction) => {
+  console.error("Unhandled error:", err);
+  res.status(500).json({ error: "Internal server error" });
+});
+
+app.listen(env.PORT, () => {
+  console.log(`Server running on http://localhost:${env.PORT}`);
 });
