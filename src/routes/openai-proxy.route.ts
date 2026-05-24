@@ -2,23 +2,18 @@ import { Router, Request, Response, NextFunction } from "express";
 import { requireGatewayAuth } from "../middleware/gateway-auth";
 import { getDecryptedProviderKey } from "../services/provider-keys.service";
 import { logRequest } from "../logging/request-log";
+import { selectAdapter } from "../providers/registry";
+import { PASSTHROUGH_OPENAI_HEADERS } from "../providers/openai.adapter";
+import type { NormalizedUsage, OpenAIShapedRequest, ProviderId } from "../providers/types";
 
 const router = Router();
-const OPENAI_BASE = "https://api.openai.com/v1";
 const UPSTREAM_TIMEOUT_MS = 60_000;
 
 router.use(requireGatewayAuth);
 
-interface OpenAIUsage {
-  prompt_tokens?: number;
-  completion_tokens?: number;
-  total_tokens?: number;
-}
-
 function pickForwardedHeaders(req: Request): Record<string, string> {
   const out: Record<string, string> = {};
-  const passthrough = ["openai-organization", "openai-project", "openai-beta"];
-  for (const name of passthrough) {
+  for (const name of PASSTHROUGH_OPENAI_HEADERS) {
     const value = req.headers[name];
     if (typeof value === "string" && value.length > 0) {
       // Express lowercases header names. Forward with canonical casing.
@@ -28,6 +23,15 @@ function pickForwardedHeaders(req: Request): Record<string, string> {
   return out;
 }
 
+function pickProviderOverride(body: OpenAIShapedRequest): ProviderId | undefined {
+  // If the caller specified a provider_options block, use its sole key as the
+  // explicit provider override. This is the escape hatch for routing.
+  const opts = body.provider_options;
+  if (!opts) return undefined;
+  const keys = Object.keys(opts) as ProviderId[];
+  return keys.length === 1 ? keys[0] : undefined;
+}
+
 router.post(
   "/v1/chat/completions",
   async (req: Request, res: Response, _next: NextFunction) => {
@@ -35,8 +39,8 @@ router.post(
     const userId = req.gateway!.userId;
     const t0 = Date.now();
 
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const model = typeof body.model === "string" ? body.model : "unknown";
+    const body = (req.body ?? {}) as OpenAIShapedRequest;
+    const canonicalModel = typeof body.model === "string" ? body.model : "unknown";
     const isStreaming = body.stream === true;
 
     // Single AbortController governs the upstream fetch + stream reader.
@@ -46,12 +50,31 @@ router.post(
     const onClientClose = () => controller.abort();
     req.on("close", onClientClose);
 
+    // Resolved before the try so we can use them in the outer catch's logRequest.
+    let resolvedProvider: ProviderId = "openai";
+    let resolvedModel = canonicalModel;
+
     try {
-      const apiKey = await getDecryptedProviderKey({ orgId, provider: "openai" });
+      const selection = selectAdapter(canonicalModel, pickProviderOverride(body));
+      if (!selection) {
+        res.status(400).json({
+          error: {
+            message: `Unknown model: ${canonicalModel}`,
+            type: "invalid_request_error",
+            code: "unknown_model",
+          },
+        });
+        return;
+      }
+      const { adapter, providerModel } = selection;
+      resolvedProvider = adapter.id;
+      resolvedModel = canonicalModel;
+
+      const apiKey = await getDecryptedProviderKey({ orgId, provider: adapter.id });
       if (!apiKey) {
         res.status(400).json({
           error: {
-            message: "No OpenAI API key configured for this organization.",
+            message: `No ${adapter.id} API key configured for this organization.`,
             type: "configuration_error",
             code: "missing_provider_key",
           },
@@ -61,31 +84,37 @@ router.post(
 
       // For streamed requests, default include_usage to true so we can log tokens,
       // but never override an explicit value the caller passed.
+      // (OpenAI-specific knob — the adapter ignores fields it doesn't understand.)
       const existingStreamOptions =
         typeof body.stream_options === "object" && body.stream_options !== null
-          ? (body.stream_options as Record<string, unknown>)
+          ? body.stream_options
           : {};
       const callerSetIncludeUsage = Object.prototype.hasOwnProperty.call(
         existingStreamOptions,
         "include_usage",
       );
-      const bodyToForward = isStreaming
-        ? {
-            ...body,
-            stream_options: callerSetIncludeUsage
-              ? existingStreamOptions
-              : { ...existingStreamOptions, include_usage: true },
-          }
-        : body;
+      const requestForAdapter: OpenAIShapedRequest = {
+        ...body,
+        model: providerModel,
+        ...(isStreaming
+          ? {
+              stream_options: callerSetIncludeUsage
+                ? existingStreamOptions
+                : { ...existingStreamOptions, include_usage: true },
+            }
+          : {}),
+      };
 
-      const upstream = await fetch(`${OPENAI_BASE}/chat/completions`, {
+      const upstreamReq = adapter.buildUpstream(requestForAdapter, apiKey);
+      // OpenAI passthrough headers are only relevant for the OpenAI adapter.
+      if (adapter.id === "openai") {
+        Object.assign(upstreamReq.headers, pickForwardedHeaders(req));
+      }
+
+      const upstream = await fetch(upstreamReq.url, {
         method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
-          ...pickForwardedHeaders(req),
-        },
-        body: JSON.stringify(bodyToForward),
+        headers: upstreamReq.headers,
+        body: upstreamReq.body,
         signal: controller.signal,
       });
 
@@ -111,29 +140,39 @@ router.post(
         await logRequest({
           orgId,
           userId,
-          provider: "openai",
-          model,
+          provider: adapter.id,
+          model: canonicalModel,
           feature: null,
           inputTokens: 0,
           outputTokens: 0,
           totalTokens: 0,
           latencyMs: Date.now() - t0,
           status: "error",
-          errorMessage: `OpenAI ${upstream.status}: ${errorText.slice(0, 500)}`,
+          errorMessage: `${adapter.id} ${upstream.status}: ${errorText.slice(0, 500)}`,
         });
         return;
       }
 
-      // Success path — forward upstream Content-Type (SSE for streaming, JSON otherwise).
-      if (upstreamContentType) res.setHeader("Content-Type", upstreamContentType);
+      // Success — content-type depends on streaming mode.
+      // Passthrough adapters: forward upstream's Content-Type (already SSE/JSON).
+      // Translate adapters streaming: force text/event-stream since the route
+      // is the one emitting OpenAI-shaped SSE chunks.
+      if (isStreaming && adapter.streamHandling.mode === "translate") {
+        res.setHeader("Content-Type", "text/event-stream");
+        res.setHeader("Cache-Control", "no-cache");
+        res.setHeader("Connection", "keep-alive");
+      } else if (upstreamContentType) {
+        res.setHeader("Content-Type", upstreamContentType);
+      }
 
-      // Streaming path — pipe bytes to client while parsing SSE for usage.
+      // Streaming path.
       if (isStreaming && upstream.body) {
         const reader = upstream.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
-        let lastUsage: OpenAIUsage | null = null;
+        let lastUsage: NormalizedUsage | null = null;
         let clientGone = false;
+        const handling = adapter.streamHandling;
 
         try {
           while (true) {
@@ -144,12 +183,16 @@ router.post(
             }
             const { done, value } = await reader.read();
             if (done) break;
-            if (!res.write(value)) {
-              // Backpressure or client gone — abort upstream so OpenAI stops generating.
-              clientGone = true;
-              controller.abort();
-              await reader.cancel().catch(() => {});
-              break;
+
+            // Passthrough mode: write raw bytes immediately to preserve latency.
+            // Translate mode: defer writing until the adapter has produced chunks.
+            if (handling.mode === "passthrough") {
+              if (!res.write(value)) {
+                clientGone = true;
+                controller.abort();
+                await reader.cancel().catch(() => {});
+                break;
+              }
             }
 
             buffer += decoder.decode(value, { stream: true });
@@ -169,12 +212,22 @@ router.post(
               }
               if (dataLines.length === 0) continue;
               const data = dataLines.join("\n");
-              if (data === "[DONE]") continue;
-              try {
-                const parsed = JSON.parse(data) as { usage?: OpenAIUsage };
-                if (parsed.usage) lastUsage = parsed.usage;
-              } catch {
-                // Ignore malformed SSE chunks.
+
+              if (handling.mode === "passthrough") {
+                const usage = handling.observe(data);
+                if (usage) lastUsage = usage;
+              } else {
+                const { chunks, usage } = handling.translate(data);
+                for (const chunk of chunks) {
+                  if (!res.write(chunk)) {
+                    clientGone = true;
+                    controller.abort();
+                    await reader.cancel().catch(() => {});
+                    break;
+                  }
+                }
+                if (usage) lastUsage = usage;
+                if (clientGone) break;
               }
             }
           }
@@ -185,12 +238,12 @@ router.post(
         await logRequest({
           orgId,
           userId,
-          provider: "openai",
-          model,
+          provider: adapter.id,
+          model: canonicalModel,
           feature: null,
-          inputTokens: lastUsage?.prompt_tokens ?? 0,
-          outputTokens: lastUsage?.completion_tokens ?? 0,
-          totalTokens: lastUsage?.total_tokens ?? 0,
+          inputTokens: lastUsage?.inputTokens ?? 0,
+          outputTokens: lastUsage?.outputTokens ?? 0,
+          totalTokens: lastUsage?.totalTokens ?? 0,
           latencyMs: Date.now() - t0,
           status: clientGone ? "error" : "ok",
           errorMessage: clientGone ? "client_disconnected" : undefined,
@@ -198,22 +251,20 @@ router.post(
         return;
       }
 
-      // Non-streaming path — forward JSON and log usage from response.
-      const responseJson = (await upstream.json()) as {
-        usage?: OpenAIUsage;
-      } & Record<string, unknown>;
-      res.json(responseJson);
+      // Non-streaming path — adapter reshapes response into OpenAI form and surfaces usage.
+      const providerJson = (await upstream.json()) as Record<string, unknown>;
+      const { openaiJson, usage } = adapter.parseResponse(providerJson);
+      res.json(openaiJson);
 
-      const usage = responseJson.usage ?? {};
       await logRequest({
         orgId,
         userId,
-        provider: "openai",
-        model,
+        provider: adapter.id,
+        model: canonicalModel,
         feature: null,
-        inputTokens: usage.prompt_tokens ?? 0,
-        outputTokens: usage.completion_tokens ?? 0,
-        totalTokens: usage.total_tokens ?? 0,
+        inputTokens: usage.inputTokens,
+        outputTokens: usage.outputTokens,
+        totalTokens: usage.totalTokens,
         latencyMs: Date.now() - t0,
         status: "ok",
       });
@@ -246,8 +297,8 @@ router.post(
       await logRequest({
         orgId,
         userId,
-        provider: "openai",
-        model,
+        provider: resolvedProvider,
+        model: resolvedModel,
         feature: null,
         inputTokens: 0,
         outputTokens: 0,

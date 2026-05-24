@@ -1,0 +1,65 @@
+export type ProviderId = "openai" | "anthropic" | "google";
+
+export interface NormalizedUsage {
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+}
+
+export interface UpstreamRequest {
+  url: string;
+  headers: Record<string, string>;
+  body: string;
+}
+
+// Streaming has two flavors:
+//   - "passthrough": adapter only observes events to extract usage.
+//     The route writes raw upstream bytes to the client. Used when the
+//     provider's SSE format is already what the client expects (OpenAI).
+//   - "translate": adapter rewrites each event into OpenAI-shaped SSE
+//     chunks. The route writes the adapter's chunks instead of raw bytes.
+//     Used for non-OpenAI providers.
+export type StreamHandling =
+  | {
+      mode: "passthrough";
+      observe(eventData: string): NormalizedUsage | null;
+    }
+  | {
+      mode: "translate";
+      translate(eventData: string): {
+        chunks: string[];
+        usage?: NormalizedUsage;
+      };
+    };
+
+export interface OpenAIShapedRequest {
+  model: string;
+  messages?: unknown;
+  stream?: boolean;
+  stream_options?: Record<string, unknown>;
+  provider_options?: Partial<Record<ProviderId, Record<string, unknown>>>;
+  [key: string]: unknown;
+}
+
+export interface ProviderAdapter {
+  id: ProviderId;
+
+  // Returns the upstream model name if this adapter owns the canonical name,
+  // or null otherwise. Allows each provider to own its own naming rules.
+  resolveModel(canonical: string): string | null;
+
+  // Build the upstream HTTP request from an OpenAI-shaped request body.
+  // Adapters should strip the `provider_options` envelope before forwarding.
+  buildUpstream(req: OpenAIShapedRequest, apiKey: string): UpstreamRequest;
+
+  // Non-streaming: take the provider's JSON response, return:
+  //   - openaiJson: response reshaped into OpenAI chat-completion form
+  //     (for the OpenAI adapter this is identity).
+  //   - usage: normalized token counts for logging/cost.
+  parseResponse(providerJson: Record<string, unknown>): {
+    openaiJson: Record<string, unknown>;
+    usage: NormalizedUsage;
+  };
+
+  streamHandling: StreamHandling;
+}

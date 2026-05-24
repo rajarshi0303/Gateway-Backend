@@ -1,7 +1,11 @@
 import { supabase } from "../config/supabase";
 import { decrypt, encrypt, makeKeyPreview } from "../lib/crypto";
+import type { ProviderId } from "../providers/types";
 
-export type ProviderName = "openai";
+// Kept as an alias for compatibility with the existing routes/schema.
+// The DB-level CHECK constraint still restricts this to ('openai') until a
+// migration widens it for Phase 14.
+export type ProviderName = ProviderId;
 
 export interface SavedProviderKey {
   id: string;
