@@ -1,0 +1,87 @@
+import { supabase } from "../config/supabase";
+import { decrypt, encrypt, makeKeyPreview } from "../lib/crypto";
+
+export type ProviderName = "openai";
+
+export interface SavedProviderKey {
+  id: string;
+  provider: ProviderName;
+  key_preview: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export async function upsertProviderKey(params: {
+  orgId: string;
+  userId: string;
+  provider: ProviderName;
+  apiKey: string;
+}): Promise<SavedProviderKey> {
+  const { encrypted, iv, authTag } = encrypt(params.apiKey);
+
+  const { data, error } = await supabase
+    .from("provider_keys")
+    .upsert(
+      {
+        clerk_org_id: params.orgId,
+        provider: params.provider,
+        encrypted_key: encrypted,
+        key_iv: iv,
+        key_auth_tag: authTag,
+        key_preview: makeKeyPreview(params.apiKey),
+        created_by: params.userId,
+      },
+      { onConflict: "clerk_org_id,provider" }
+    )
+    .select("id, provider, key_preview, created_at, updated_at")
+    .single();
+
+  if (error) throw error;
+  return data as SavedProviderKey;
+}
+
+export async function listProviderKeys(orgId: string): Promise<SavedProviderKey[]> {
+  const { data, error } = await supabase
+    .from("provider_keys")
+    .select("id, provider, key_preview, created_at, updated_at")
+    .eq("clerk_org_id", orgId)
+    .order("created_at", { ascending: false });
+
+  if (error) throw error;
+  return (data ?? []) as SavedProviderKey[];
+}
+
+export async function deleteProviderKey(params: {
+  orgId: string;
+  provider: ProviderName;
+}): Promise<boolean> {
+  const { error, count } = await supabase
+    .from("provider_keys")
+    .delete({ count: "exact" })
+    .eq("clerk_org_id", params.orgId)
+    .eq("provider", params.provider);
+
+  if (error) throw error;
+  return (count ?? 0) > 0;
+}
+
+export async function getDecryptedProviderKey(params: {
+  orgId: string;
+  provider: ProviderName;
+}): Promise<string | null> {
+  const { data, error } = await supabase
+    .from("provider_keys")
+    .select("encrypted_key, key_iv, key_auth_tag")
+    .eq("clerk_org_id", params.orgId)
+    .eq("provider", params.provider)
+    .maybeSingle();
+
+  if (error) throw error;
+  if (!data) return null;
+
+  return decrypt({
+    encrypted: data.encrypted_key,
+    iv: data.key_iv,
+    authTag: data.key_auth_tag,
+  });
+}
