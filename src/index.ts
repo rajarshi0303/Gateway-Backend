@@ -5,6 +5,7 @@ import { env } from "./config/env";
 import { supabase } from "./config/supabase";
 import { requireOrg } from "./middleware/clerk-auth";
 import providerKeysRouter from "./routes/provider-keys.route";
+import apiKeysRouter from "./routes/api-keys.route";
 import chatRouter from "./routes/chat.route";
 
 const app = express();
@@ -30,6 +31,7 @@ app.get("/me", requireOrg, (req: Request, res: Response) => {
 });
 
 app.use("/provider-keys", providerKeysRouter);
+app.use("/api-keys", apiKeysRouter);
 app.use("/chat", chatRouter);
 
 app.use((err: unknown, _req: Request, res: Response, _next: express.NextFunction) => {

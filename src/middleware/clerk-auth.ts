@@ -2,9 +2,10 @@ import type { Request, Response, NextFunction } from "express";
 import { getAuth } from "@clerk/express";
 
 export interface GatewayAuthContext {
-  userId: string;
+  userId: string | null;
   orgId: string;
   orgRole: string | null;
+  authType: "session" | "api_key";
 }
 
 declare global {
@@ -32,6 +33,7 @@ export function requireOrg(req: Request, res: Response, next: NextFunction) {
     userId: auth.userId,
     orgId: auth.orgId,
     orgRole: auth.orgRole ?? null,
+    authType: "session",
   };
 
   next();

@@ -14,7 +14,7 @@ export class MissingProviderKeyError extends Error {
 
 export interface RunChatParams extends GatewayChatRequest {
   orgId: string;
-  userId: string;
+  userId: string | null;
   feature?: string;
 }
 

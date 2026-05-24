@@ -38,7 +38,7 @@ router.post("/", async (req: Request, res: Response, next: NextFunction) => {
   try {
     const saved = await upsertProviderKey({
       orgId: req.gateway!.orgId,
-      userId: req.gateway!.userId,
+      userId: req.gateway!.userId!,
       provider: parsed.data.provider,
       apiKey: parsed.data.apiKey,
     });

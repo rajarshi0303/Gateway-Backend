@@ -1,6 +1,6 @@
 import { Router, Request, Response, NextFunction } from "express";
 import { z } from "zod";
-import { requireOrg } from "../middleware/clerk-auth";
+import { requireGatewayAuth } from "../middleware/gateway-auth";
 import { MissingProviderKeyError, runChat } from "../services/chat.service";
 import { UnknownModelError } from "../providers/registry";
 
@@ -19,7 +19,7 @@ const chatBodySchema = z.object({
   maxOutputTokens: z.number().int().positive().max(32000).optional(),
 });
 
-router.use(requireOrg);
+router.use(requireGatewayAuth);
 
 router.post("/", async (req: Request, res: Response, next: NextFunction) => {
   const parsed = chatBodySchema.safeParse(req.body);
