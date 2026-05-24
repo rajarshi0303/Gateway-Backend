@@ -65,6 +65,8 @@ export async function revokeGatewayKey(params: {
   return (count ?? 0) > 0;
 }
 
+const LAST_USED_DEBOUNCE_MS = 60_000;
+
 export async function lookupGatewayKey(
   raw: string,
 ): Promise<{ orgId: string; keyId: string } | null> {
@@ -72,7 +74,7 @@ export async function lookupGatewayKey(
 
   const { data, error } = await supabase
     .from("gateway_api_keys")
-    .select("id, clerk_org_id")
+    .select("id, clerk_org_id, last_used_at")
     .eq("key_hash", hash)
     .is("revoked_at", null)
     .maybeSingle();
@@ -80,13 +82,20 @@ export async function lookupGatewayKey(
   if (error) throw error;
   if (!data) return null;
 
-  // Bump last_used_at. Don't fail the request if this UPDATE fails.
-  const { error: updateErr } = await supabase
-    .from("gateway_api_keys")
-    .update({ last_used_at: new Date().toISOString() })
-    .eq("id", data.id);
-  if (updateErr) {
-    console.error("Failed to update gateway_api_keys.last_used_at:", updateErr);
+  // Debounce: only bump last_used_at if it's stale (null or older than the window).
+  // Avoids a write on every proxied call under sustained traffic.
+  const lastUsedMs = data.last_used_at ? Date.parse(data.last_used_at) : 0;
+  const stale = Number.isNaN(lastUsedMs) || Date.now() - lastUsedMs > LAST_USED_DEBOUNCE_MS;
+  if (stale) {
+    void supabase
+      .from("gateway_api_keys")
+      .update({ last_used_at: new Date().toISOString() })
+      .eq("id", data.id)
+      .then(({ error: updateErr }) => {
+        if (updateErr) {
+          console.error("Failed to update gateway_api_keys.last_used_at:", updateErr);
+        }
+      });
   }
 
   return { orgId: data.clerk_org_id, keyId: data.id };

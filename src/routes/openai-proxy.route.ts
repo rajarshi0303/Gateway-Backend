@@ -5,6 +5,7 @@ import { logRequest } from "../logging/request-log";
 
 const router = Router();
 const OPENAI_BASE = "https://api.openai.com/v1";
+const UPSTREAM_TIMEOUT_MS = 60_000;
 
 router.use(requireGatewayAuth);
 
@@ -38,6 +39,13 @@ router.post(
     const model = typeof body.model === "string" ? body.model : "unknown";
     const isStreaming = body.stream === true;
 
+    // Single AbortController governs the upstream fetch + stream reader.
+    // Trips on either: timeout, or the client disconnecting.
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+    const onClientClose = () => controller.abort();
+    req.on("close", onClientClose);
+
     try {
       const apiKey = await getDecryptedProviderKey({ orgId, provider: "openai" });
       if (!apiKey) {
@@ -51,13 +59,23 @@ router.post(
         return;
       }
 
-      // For streamed requests, ask OpenAI to include usage in the final chunk.
+      // For streamed requests, default include_usage to true so we can log tokens,
+      // but never override an explicit value the caller passed.
       const existingStreamOptions =
         typeof body.stream_options === "object" && body.stream_options !== null
           ? (body.stream_options as Record<string, unknown>)
           : {};
+      const callerSetIncludeUsage = Object.prototype.hasOwnProperty.call(
+        existingStreamOptions,
+        "include_usage",
+      );
       const bodyToForward = isStreaming
-        ? { ...body, stream_options: { ...existingStreamOptions, include_usage: true } }
+        ? {
+            ...body,
+            stream_options: callerSetIncludeUsage
+              ? existingStreamOptions
+              : { ...existingStreamOptions, include_usage: true },
+          }
         : body;
 
       const upstream = await fetch(`${OPENAI_BASE}/chat/completions`, {
@@ -68,16 +86,28 @@ router.post(
           ...pickForwardedHeaders(req),
         },
         body: JSON.stringify(bodyToForward),
+        signal: controller.signal,
       });
 
       res.status(upstream.status);
       const upstreamContentType = upstream.headers.get("content-type");
-      if (upstreamContentType) res.setHeader("Content-Type", upstreamContentType);
 
-      // Error path — forward upstream body verbatim and log.
+      // Error path — log and forward. For streaming clients, wrap the error
+      // as a synthetic SSE event so their SSE parser doesn't choke on JSON.
       if (!upstream.ok) {
         const errorText = await upstream.text();
-        res.send(errorText);
+        if (isStreaming) {
+          res.setHeader("Content-Type", "text/event-stream");
+          res.setHeader("Cache-Control", "no-cache");
+          res.setHeader("Connection", "keep-alive");
+          const payload = errorText.length > 0 ? errorText : `{"status":${upstream.status}}`;
+          res.write(`event: error\ndata: ${payload.replace(/\n/g, "\\n")}\n\n`);
+          res.write(`data: [DONE]\n\n`);
+          res.end();
+        } else {
+          if (upstreamContentType) res.setHeader("Content-Type", upstreamContentType);
+          res.send(errorText);
+        }
         await logRequest({
           orgId,
           userId,
@@ -94,28 +124,52 @@ router.post(
         return;
       }
 
+      // Success path — forward upstream Content-Type (SSE for streaming, JSON otherwise).
+      if (upstreamContentType) res.setHeader("Content-Type", upstreamContentType);
+
       // Streaming path — pipe bytes to client while parsing SSE for usage.
       if (isStreaming && upstream.body) {
         const reader = upstream.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
         let lastUsage: OpenAIUsage | null = null;
+        let clientGone = false;
 
         try {
           while (true) {
+            if (controller.signal.aborted) {
+              clientGone = true;
+              await reader.cancel().catch(() => {});
+              break;
+            }
             const { done, value } = await reader.read();
             if (done) break;
-            res.write(value);
+            if (!res.write(value)) {
+              // Backpressure or client gone — abort upstream so OpenAI stops generating.
+              clientGone = true;
+              controller.abort();
+              await reader.cancel().catch(() => {});
+              break;
+            }
 
             buffer += decoder.decode(value, { stream: true });
-            const lines = buffer.split("\n");
-            buffer = lines.pop() ?? "";
-
-            for (const line of lines) {
-              const trimmed = line.trim();
-              if (!trimmed.startsWith("data:")) continue;
-              const data = trimmed.slice(5).trim();
-              if (data === "" || data === "[DONE]") continue;
+            // SSE events are delimited by a blank line. Within an event, multiple
+            // data: lines are concatenated with "\n" per the SSE spec.
+            let sep: number;
+            while ((sep = buffer.indexOf("\n\n")) !== -1) {
+              const event = buffer.slice(0, sep);
+              buffer = buffer.slice(sep + 2);
+              const dataLines: string[] = [];
+              for (const rawLine of event.split("\n")) {
+                const line = rawLine.replace(/\r$/, "");
+                if (line.startsWith("data:")) {
+                  // Spec: a single leading space after "data:" is stripped.
+                  dataLines.push(line.slice(5).replace(/^ /, ""));
+                }
+              }
+              if (dataLines.length === 0) continue;
+              const data = dataLines.join("\n");
+              if (data === "[DONE]") continue;
               try {
                 const parsed = JSON.parse(data) as { usage?: OpenAIUsage };
                 if (parsed.usage) lastUsage = parsed.usage;
@@ -125,7 +179,7 @@ router.post(
             }
           }
         } finally {
-          res.end();
+          if (!res.writableEnded) res.end();
         }
 
         await logRequest({
@@ -138,7 +192,8 @@ router.post(
           outputTokens: lastUsage?.completion_tokens ?? 0,
           totalTokens: lastUsage?.total_tokens ?? 0,
           latencyMs: Date.now() - t0,
-          status: "ok",
+          status: clientGone ? "error" : "ok",
+          errorMessage: clientGone ? "client_disconnected" : undefined,
         });
         return;
       }
@@ -163,16 +218,29 @@ router.post(
         status: "ok",
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const aborted = controller.signal.aborted;
+      const timedOut = aborted && !req.destroyed;
+      const message = aborted
+        ? timedOut
+          ? `Upstream timeout after ${UPSTREAM_TIMEOUT_MS}ms`
+          : "client_disconnected"
+        : err instanceof Error
+        ? err.message
+        : String(err);
+
       if (!res.headersSent) {
-        res.status(502).json({
+        const status = timedOut ? 504 : aborted ? 499 : 502;
+        res.status(status).json({
           error: {
-            message: `Upstream request failed: ${message}`,
+            message: timedOut
+              ? message
+              : aborted
+              ? "Client closed request."
+              : `Upstream request failed: ${message}`,
             type: "gateway_error",
           },
         });
-      } else {
-        // Headers already sent (mid-stream). Just end the response.
+      } else if (!res.writableEnded) {
         res.end();
       }
       await logRequest({
@@ -188,6 +256,9 @@ router.post(
         status: "error",
         errorMessage: message,
       });
+    } finally {
+      clearTimeout(timeout);
+      req.off("close", onClientClose);
     }
   },
 );

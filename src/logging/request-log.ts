@@ -1,4 +1,5 @@
 import { supabase } from "../config/supabase";
+import { calculateCostUsd } from "../lib/pricing";
 
 export interface RequestLogEntry {
   orgId: string;
@@ -15,6 +16,16 @@ export interface RequestLogEntry {
 }
 
 export async function logRequest(entry: RequestLogEntry): Promise<void> {
+  const costUsd =
+    entry.status === "ok"
+      ? calculateCostUsd({
+          provider: entry.provider,
+          model: entry.model,
+          inputTokens: entry.inputTokens,
+          outputTokens: entry.outputTokens,
+        })
+      : null;
+
   const { error } = await supabase.from("request_logs").insert({
     clerk_org_id: entry.orgId,
     clerk_user_id: entry.userId,
@@ -24,6 +35,7 @@ export async function logRequest(entry: RequestLogEntry): Promise<void> {
     input_tokens: entry.inputTokens,
     output_tokens: entry.outputTokens,
     total_tokens: entry.totalTokens,
+    cost_usd: costUsd,
     latency_ms: entry.latencyMs,
     status: entry.status,
     error_message: entry.errorMessage ?? null,
