@@ -6,7 +6,6 @@ export interface RequestLogEntry {
   userId: string | null;
   provider: string;
   model: string;
-  feature: string | null;
   inputTokens: number;
   outputTokens: number;
   totalTokens: number;
@@ -17,6 +16,10 @@ export interface RequestLogEntry {
   // Upstream x-request-id (OpenAI tells customers to cite this in support
   // tickets). Absent for early failures (timeout, abort, network error).
   providerRequestId?: string;
+  // Caller-supplied tags (`metadata` field on the request body). Stored as
+  // JSONB for cost-attribution / tracing queries. Validated and size-capped
+  // by the route before reaching here.
+  metadata?: Record<string, string>;
   latencyMs: number;
   status: "ok" | "error";
   errorMessage?: string;
@@ -39,13 +42,13 @@ export async function logRequest(entry: RequestLogEntry): Promise<void> {
     clerk_user_id: entry.userId,
     provider: entry.provider,
     model: entry.model,
-    feature: entry.feature,
     input_tokens: entry.inputTokens,
     output_tokens: entry.outputTokens,
     total_tokens: entry.totalTokens,
     cached_input_tokens: entry.cachedInputTokens ?? 0,
     reasoning_tokens: entry.reasoningTokens ?? 0,
     provider_request_id: entry.providerRequestId ?? null,
+    metadata: entry.metadata ?? null,
     cost_usd: costUsd,
     latency_ms: entry.latencyMs,
     status: entry.status,

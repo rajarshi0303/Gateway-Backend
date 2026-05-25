@@ -61,6 +61,35 @@ function pickProviderOverride(body: OpenAIShapedRequest): ProviderId | undefined
   return keys.length === 1 ? keys[0] : undefined;
 }
 
+// Limits mirror OpenAI's own `metadata` constraints (16 pairs / 64-char keys /
+// 512-char values). Extra pairs are dropped silently rather than rejecting the
+// request — metadata is observability, not business logic.
+const MAX_METADATA_KEYS = 16;
+const MAX_METADATA_KEY_LEN = 64;
+const MAX_METADATA_VALUE_LEN = 512;
+
+function pickMetadata(body: OpenAIShapedRequest): Record<string, string> | undefined {
+  const raw = body.metadata;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+
+  const out: Record<string, string> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (count >= MAX_METADATA_KEYS) break;
+    if (typeof k !== "string" || k.length === 0 || k.length > MAX_METADATA_KEY_LEN) continue;
+    // Coerce primitives to string; drop objects/arrays/null/undefined.
+    if (v == null) continue;
+    let str: string;
+    if (typeof v === "string") str = v;
+    else if (typeof v === "number" || typeof v === "boolean") str = String(v);
+    else continue;
+    if (str.length > MAX_METADATA_VALUE_LEN) str = str.slice(0, MAX_METADATA_VALUE_LEN);
+    out[k] = str;
+    count++;
+  }
+  return count > 0 ? out : undefined;
+}
+
 router.post(
   "/v1/chat/completions",
   async (req: Request, res: Response, _next: NextFunction) => {
@@ -71,6 +100,9 @@ router.post(
     const body = (req.body ?? {}) as OpenAIShapedRequest;
     const canonicalModel = typeof body.model === "string" ? body.model : "unknown";
     const isStreaming = body.stream === true;
+    // Caller tags for cost-attribution / tracing. Stripped from the upstream
+    // body — this is gateway-level observability, not a provider param.
+    const metadata = pickMetadata(body);
 
     // Single AbortController governs the upstream fetch + stream reader.
     // Trips on either: timeout, or the client disconnecting. `timedOut` is
@@ -104,7 +136,9 @@ router.post(
       }
       const { adapter, providerModel } = selection;
       resolvedProvider = adapter.id;
-      resolvedModel = canonicalModel;
+      // Log the actual upstream model name (without any `provider/` prefix)
+      // so analytics don't fragment by routing-syntax variation.
+      resolvedModel = providerModel;
 
       const apiKey = await getDecryptedProviderKey({ orgId, provider: adapter.id });
       if (!apiKey) {
@@ -118,8 +152,12 @@ router.post(
         return;
       }
 
+      // Strip gateway-only fields (model prefix already stripped via
+      // providerModel, metadata consumed for logging) before handing to the
+      // adapter. Adapter strips its own envelope (provider_options).
+      const { metadata: _md, ...bodyForAdapter } = body;
       const requestForAdapter: OpenAIShapedRequest = {
-        ...body,
+        ...bodyForAdapter,
         model: providerModel,
       };
 
@@ -163,12 +201,12 @@ router.post(
           orgId,
           userId,
           provider: adapter.id,
-          model: canonicalModel,
-          feature: null,
+          model: providerModel,
           inputTokens: 0,
           outputTokens: 0,
           totalTokens: 0,
           providerRequestId,
+          metadata,
           latencyMs: Date.now() - t0,
           status: "error",
           errorMessage: `${adapter.id} ${upstream.status}: ${errorText.slice(0, 500)}`,
@@ -266,14 +304,14 @@ router.post(
           orgId,
           userId,
           provider: adapter.id,
-          model: canonicalModel,
-          feature: null,
+          model: providerModel,
           inputTokens: lastUsage?.inputTokens ?? 0,
           outputTokens: lastUsage?.outputTokens ?? 0,
           totalTokens: lastUsage?.totalTokens ?? 0,
           cachedInputTokens: lastUsage?.cachedInputTokens ?? 0,
           reasoningTokens: lastUsage?.reasoningTokens ?? 0,
           providerRequestId,
+          metadata,
           latencyMs: Date.now() - t0,
           status: clientGone ? "error" : "ok",
           errorMessage: clientGone ? "client_disconnected" : undefined,
@@ -290,14 +328,14 @@ router.post(
         orgId,
         userId,
         provider: adapter.id,
-        model: canonicalModel,
-        feature: null,
+        model: providerModel,
         inputTokens: usage.inputTokens,
         outputTokens: usage.outputTokens,
         totalTokens: usage.totalTokens,
         cachedInputTokens: usage.cachedInputTokens ?? 0,
         reasoningTokens: usage.reasoningTokens ?? 0,
         providerRequestId,
+        metadata,
         latencyMs: Date.now() - t0,
         status: "ok",
       });
@@ -331,10 +369,10 @@ router.post(
         userId,
         provider: resolvedProvider,
         model: resolvedModel,
-        feature: null,
         inputTokens: 0,
         outputTokens: 0,
         totalTokens: 0,
+        metadata,
         latencyMs: Date.now() - t0,
         status: "error",
         errorMessage: message,
