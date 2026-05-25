@@ -1,5 +1,18 @@
 export type ProviderId = "openai" | "anthropic" | "google";
 
+// Thrown from an adapter's buildUpstream when the caller's OpenAI-shaped
+// request can't be translated into a valid provider request (e.g. Anthropic
+// rejects an empty messages array). The route catches this and returns 400
+// to the client rather than the catch-all 502 used for upstream failures.
+export class ProviderValidationError extends Error {
+  readonly code: string;
+  constructor(message: string, code = "invalid_request_error") {
+    super(message);
+    this.name = "ProviderValidationError";
+    this.code = code;
+  }
+}
+
 export interface NormalizedUsage {
   inputTokens: number;
   outputTokens: number;
@@ -31,7 +44,14 @@ export interface UpstreamRequest {
 //     per-request translator since translation is stateful (carries the
 //     message id, block-index → tool-call-index mapping, usage so far, etc).
 export interface StreamTranslator {
-  translate(eventData: string): { chunks: string[]; usage?: NormalizedUsage };
+  translate(eventData: string): {
+    chunks: string[];
+    usage?: NormalizedUsage;
+    // Set when the upstream sent a structured mid-stream error event. The
+    // translator emits the synthetic SSE error chunks itself; this field
+    // exists so the route can flip the request_logs row to status="error".
+    error?: { message: string; type: string };
+  };
 }
 
 export type StreamHandling =

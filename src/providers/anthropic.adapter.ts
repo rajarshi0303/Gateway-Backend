@@ -1,9 +1,10 @@
-import type {
-  NormalizedUsage,
-  OpenAIShapedRequest,
-  ProviderAdapter,
-  StreamTranslator,
-  UpstreamRequest,
+import {
+  ProviderValidationError,
+  type NormalizedUsage,
+  type OpenAIShapedRequest,
+  type ProviderAdapter,
+  type StreamTranslator,
+  type UpstreamRequest,
 } from "./types";
 
 // Anthropic Messages API. Auth via `x-api-key`; `anthropic-version` is required.
@@ -125,6 +126,10 @@ function translateAssistantMessage(msg: OpenAIMessage): unknown {
   if (Array.isArray(msg.tool_calls)) {
     for (const call of msg.tool_calls) {
       if (call?.type !== "function" || !call.function) continue;
+      // Anthropic rejects tool_use blocks with empty id or name. Drop
+      // malformed entries rather than forwarding empty strings that would
+      // produce a confusing 400 from the upstream.
+      if (!call.id || !call.function.name) continue;
       let input: unknown = {};
       try {
         input = call.function.arguments ? JSON.parse(call.function.arguments) : {};
@@ -135,8 +140,8 @@ function translateAssistantMessage(msg: OpenAIMessage): unknown {
       }
       blocks.push({
         type: "tool_use",
-        id: call.id ?? "",
-        name: call.function.name ?? "",
+        id: call.id,
+        name: call.function.name,
         input,
       });
     }
@@ -145,9 +150,12 @@ function translateAssistantMessage(msg: OpenAIMessage): unknown {
   return { role: "assistant", content: blocks };
 }
 
-function translateToolResultMessage(msg: OpenAIMessage): unknown {
+function translateToolResultMessage(msg: OpenAIMessage): unknown | null {
   // OpenAI `tool` messages map to Anthropic user-role messages carrying a
   // tool_result block. Content can be string or array; pass through both.
+  // Anthropic requires a non-empty tool_use_id; skip the message if absent
+  // rather than forwarding "" and getting an opaque upstream 400.
+  if (!msg.tool_call_id) return null;
   const content =
     typeof msg.content === "string"
       ? msg.content
@@ -157,7 +165,7 @@ function translateToolResultMessage(msg: OpenAIMessage): unknown {
   return {
     role: "user",
     content: [
-      { type: "tool_result", tool_use_id: msg.tool_call_id ?? "", content },
+      { type: "tool_result", tool_use_id: msg.tool_call_id, content },
     ],
   };
 }
@@ -190,7 +198,8 @@ function extractSystemAndMessages(rawMessages: unknown): {
     }
 
     if (m.role === "tool") {
-      messages.push(translateToolResultMessage(m));
+      const toolMsg = translateToolResultMessage(m);
+      if (toolMsg) messages.push(toolMsg);
       continue;
     }
 
@@ -251,6 +260,15 @@ function normalizeStopSequences(stop: unknown): string[] | undefined {
 function translateRequest(req: OpenAIShapedRequest): Record<string, unknown> {
   const { system, messages } = extractSystemAndMessages(req.messages);
 
+  // Anthropic requires at least one user or assistant message — system-only
+  // requests are rejected. Catch this at the gateway with a clear message
+  // instead of forwarding and surfacing Anthropic's terse 400.
+  if (messages.length === 0) {
+    throw new ProviderValidationError(
+      "At least one user or assistant message is required (system-only messages are not supported by Anthropic).",
+    );
+  }
+
   // response_format: {type:"json_object"} has no direct Anthropic equivalent.
   // Best-effort: append an instruction to the system prompt.
   let finalSystem = system;
@@ -273,7 +291,12 @@ function translateRequest(req: OpenAIShapedRequest): Record<string, unknown> {
   };
 
   if (finalSystem) anthropicReq.system = finalSystem;
-  if (typeof req.temperature === "number") anthropicReq.temperature = req.temperature;
+  // OpenAI's temperature range is [0, 2]; Anthropic's is [0, 1]. Clamp so that
+  // an OpenAI-shaped client doesn't get a confusing 400 from the upstream.
+  // Drop non-finite values silently rather than forwarding NaN/Infinity.
+  if (typeof req.temperature === "number" && Number.isFinite(req.temperature)) {
+    anthropicReq.temperature = Math.min(Math.max(req.temperature, 0), 1);
+  }
   if (typeof req.top_p === "number") anthropicReq.top_p = req.top_p;
   const stopSequences = normalizeStopSequences(req.stop);
   if (stopSequences) anthropicReq.stop_sequences = stopSequences;
@@ -281,16 +304,38 @@ function translateRequest(req: OpenAIShapedRequest): Record<string, unknown> {
   if (tools) anthropicReq.tools = tools;
   if (toolChoice) anthropicReq.tool_choice = toolChoice;
 
-  // Pass-through for Anthropic-specific extensions (e.g. extended thinking).
+  // Pass-through for Anthropic-specific extensions only — keys that don't
+  // exist in the OpenAI Chat Completions shape but are valid on the Messages
+  // API. Blocking everything else prevents callers from accidentally (or
+  // deliberately) clobbering gateway-translated fields like model / messages /
+  // max_tokens / system / tools via provider_options.
   const anthropicOpts = req.provider_options?.anthropic;
   if (anthropicOpts && typeof anthropicOpts === "object") {
     for (const [k, v] of Object.entries(anthropicOpts)) {
-      if (v !== undefined) anthropicReq[k] = v;
+      if (v === undefined) continue;
+      if (!ANTHROPIC_PASSTHROUGH_KEYS.has(k)) continue;
+      anthropicReq[k] = v;
     }
   }
 
   return anthropicReq;
 }
+
+// Anthropic-only request fields users can set via provider_options.anthropic.
+// Add a key here only after confirming it's a valid top-level Messages API
+// field that has no OpenAI-shape equivalent. Keys that overlap with the
+// translated body (model, messages, max_tokens, system, tools, etc.) are
+// deliberately excluded.
+const ANTHROPIC_PASSTHROUGH_KEYS = new Set<string>([
+  "thinking",
+  "top_k",
+  "metadata",
+  "service_tier",
+  "container",
+  "inference_geo",
+  "output_config",
+  "cache_control",
+]);
 
 // ---------------------------------------------------------------------------
 // Response translation: Anthropic → OpenAI
@@ -348,11 +393,15 @@ function translateResponse(json: AnthropicMessageResponse): {
     if (block.type === "text" && typeof block.text === "string") {
       textParts.push(block.text);
     } else if (block.type === "tool_use") {
+      // Anthropic always populates id/name on tool_use blocks; if a malformed
+      // response somehow omits them, skip rather than emit an empty tool_call
+      // that the OpenAI SDK would surface as a corrupt completion.
+      if (!block.id || !block.name) continue;
       toolCalls.push({
-        id: block.id ?? "",
+        id: block.id,
         type: "function",
         function: {
-          name: block.name ?? "",
+          name: block.name,
           arguments: JSON.stringify(block.input ?? {}),
         },
       });
@@ -464,25 +513,33 @@ function createAnthropicStreamTranslator(): StreamTranslator {
           const index = typeof event.index === "number" ? event.index : -1;
           const block = (event.content_block ?? {}) as AnthropicContentBlock;
           if (block.type === "tool_use") {
-            const toolIndex = nextToolIndex++;
-            blocks.set(index, { type: "tool_use", openaiToolIndex: toolIndex });
-            chunks.push(
-              sseChunk(
-                baseChunk(
-                  {
-                    tool_calls: [
-                      {
-                        index: toolIndex,
-                        id: block.id ?? "",
-                        type: "function",
-                        function: { name: block.name ?? "", arguments: "" },
-                      },
-                    ],
-                  },
-                  null,
+            // Anthropic always populates id/name on tool_use; drop the block
+            // (and any subsequent input_json_delta — see the delta handler's
+            // openaiToolIndex check) if either is missing rather than emitting
+            // a corrupt tool_call with empty fields.
+            if (!block.id || !block.name) {
+              blocks.set(index, { type: "other" });
+            } else {
+              const toolIndex = nextToolIndex++;
+              blocks.set(index, { type: "tool_use", openaiToolIndex: toolIndex });
+              chunks.push(
+                sseChunk(
+                  baseChunk(
+                    {
+                      tool_calls: [
+                        {
+                          index: toolIndex,
+                          id: block.id,
+                          type: "function",
+                          function: { name: block.name, arguments: "" },
+                        },
+                      ],
+                    },
+                    null,
+                  ),
                 ),
-              ),
-            );
+              );
+            }
           } else if (block.type === "text") {
             blocks.set(index, { type: "text" });
           } else if (block.type === "thinking") {
@@ -574,17 +631,17 @@ function createAnthropicStreamTranslator(): StreamTranslator {
 
         case "error": {
           // Anthropic mid-stream error. Surface as a synthetic SSE error event
-          // so the OpenAI SDK can fail loudly rather than silently truncating.
+          // so the OpenAI SDK can fail loudly rather than silently truncating,
+          // AND return the error to the route so the request_logs row is
+          // marked status="error" instead of being silently counted as ok.
           const err = (event.error ?? {}) as { type?: string; message?: string };
-          const payload = {
-            error: {
-              message: err.message ?? "anthropic stream error",
-              type: err.type ?? "upstream_error",
-            },
-          };
-          chunks.push(`event: error\ndata: ${JSON.stringify(payload)}\n\n`);
+          const message = err.message ?? "anthropic stream error";
+          const type = err.type ?? "upstream_error";
+          chunks.push(
+            `event: error\ndata: ${JSON.stringify({ error: { message, type } })}\n\n`,
+          );
           chunks.push(`data: [DONE]\n\n`);
-          return { chunks };
+          return { chunks, error: { message, type } };
         }
 
         case "ping":
