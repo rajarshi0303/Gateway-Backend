@@ -1,14 +1,21 @@
-// Per-1K-token USD prices. Keep in sync with OpenAI's published pricing.
-// Source: https://developers.openai.com/api/docs/pricing (gpt-5.x rates
-// verified directly from this page) and https://openai.com/api/pricing
-// (gpt-4.x / o-series rates last verified 2026-05-25 via third-party
-// aggregator since the official page didn't render those SKUs).
+// Per-1K-token USD prices. Keep in sync with each provider's published pricing.
 //
-// `cached` is the rate for prompt-cache hits (prompt_tokens_details.cached_tokens).
-// If omitted, defaults to 50% of `input` — OpenAI's standard cache discount.
-// Legacy models (gpt-4, gpt-4-turbo, gpt-3.5-turbo, chatgpt-4o-latest) predate
-// prompt caching, so their cached_tokens will always be 0 — the default rate
-// is unused for those entries.
+// OpenAI source: https://developers.openai.com/api/docs/pricing (gpt-5.x rates
+// verified directly) and https://openai.com/api/pricing (gpt-4.x / o-series
+// rates last verified 2026-05-25 via third-party aggregator).
+//
+// Anthropic source: https://www.anthropic.com/pricing — values below reflect
+// training data as of 2026-01 and SHOULD be re-verified against the live page
+// before relying on cost_usd for billing. Anthropic publishes per-1M tokens;
+// values here are divided by 1000 to match the per-1K convention.
+//
+// `cached` is the rate for prompt-cache hits. Semantics differ by provider:
+//   - OpenAI: prompt_tokens_details.cached_tokens is a SUBSET of prompt_tokens.
+//     Default cached rate is 50% of input.
+//   - Anthropic: cache_read_input_tokens is SEPARATE from input_tokens (NOT a
+//     subset). Default cached rate is 10% of input — Anthropic's published
+//     cache-read discount.
+// Legacy models that predate prompt caching ignore the cached rate.
 interface ModelPrice {
   input: number;
   output: number;
@@ -52,43 +59,97 @@ const OPENAI_PRICES_PER_1K: Record<string, ModelPrice> = {
   "o4-mini":        { input: 0.0011,   output: 0.0044, cached: 0.000275 },
 };
 
+const ANTHROPIC_PRICES_PER_1K: Record<string, ModelPrice> = {
+  // --- Claude 4 family ---
+  "claude-opus-4-7":            { input: 0.015,   output: 0.075,   cached: 0.0015 },
+  "claude-opus-4-6":            { input: 0.015,   output: 0.075,   cached: 0.0015 },
+  "claude-opus-4-5":            { input: 0.015,   output: 0.075,   cached: 0.0015 },
+  "claude-sonnet-4-6":          { input: 0.003,   output: 0.015,   cached: 0.0003 },
+  "claude-sonnet-4-5":          { input: 0.003,   output: 0.015,   cached: 0.0003 },
+  "claude-haiku-4-5":           { input: 0.001,   output: 0.005,   cached: 0.0001 },
+  "claude-haiku-4-5-20251001":  { input: 0.001,   output: 0.005,   cached: 0.0001 },
+
+  // --- Claude 3.7 / 3.5 family ---
+  "claude-3-7-sonnet-latest":   { input: 0.003,   output: 0.015,   cached: 0.0003 },
+  "claude-3-5-sonnet-latest":   { input: 0.003,   output: 0.015,   cached: 0.0003 },
+  "claude-3-5-sonnet-20241022": { input: 0.003,   output: 0.015,   cached: 0.0003 },
+  "claude-3-5-sonnet-20240620": { input: 0.003,   output: 0.015,   cached: 0.0003 },
+  "claude-3-5-haiku-latest":    { input: 0.0008,  output: 0.004,   cached: 0.00008 },
+  "claude-3-5-haiku-20241022":  { input: 0.0008,  output: 0.004,   cached: 0.00008 },
+
+  // --- Claude 3 family ---
+  "claude-3-opus-latest":       { input: 0.015,   output: 0.075,   cached: 0.0015 },
+  "claude-3-opus-20240229":     { input: 0.015,   output: 0.075,   cached: 0.0015 },
+  "claude-3-haiku-20240307":    { input: 0.00025, output: 0.00125, cached: 0.00003 },
+};
+
 // One-shot warn-set so an unknown model logs once, not per request.
 const warnedMissingPrice = new Set<string>();
 
-export function calculateCostUsd(params: {
+export interface CostParams {
   provider: string;
   model: string;
   inputTokens: number;
   outputTokens: number;
   cachedInputTokens?: number;
-}): number | null {
-  if (params.provider !== "openai") return null;
-  const price = OPENAI_PRICES_PER_1K[params.model];
+}
+
+// OpenAI billing semantics: prompt_tokens_details.cached_tokens is a SUBSET of
+// prompt_tokens. Subtract to get the uncached portion and bill each at its
+// respective rate. Reasoning tokens are already inside outputTokens.
+function openaiCost(price: ModelPrice, params: CostParams): number {
+  const cachedRate = price.cached ?? price.input * 0.5;
+  const cached = Math.min(params.cachedInputTokens ?? 0, params.inputTokens);
+  const uncachedInput = params.inputTokens - cached;
+  return (
+    (uncachedInput / 1000) * price.input +
+    (cached / 1000) * cachedRate +
+    (params.outputTokens / 1000) * price.output
+  );
+}
+
+// Anthropic billing semantics: input_tokens is the FRESH non-cached input only.
+// cache_read_input_tokens is reported separately (NOT a subset). Both are
+// billable input — sum their costs, don't subtract. cache_creation tokens are
+// not tracked here, so cache-warm requests undercount by the write premium
+// (1.25x for 5m TTL, 2x for 1h) — acceptable approximation for v1.
+function anthropicCost(price: ModelPrice, params: CostParams): number {
+  const cacheReadRate = price.cached ?? price.input * 0.1;
+  const cached = params.cachedInputTokens ?? 0;
+  return (
+    (params.inputTokens / 1000) * price.input +
+    (cached / 1000) * cacheReadRate +
+    (params.outputTokens / 1000) * price.output
+  );
+}
+
+export function calculateCostUsd(params: CostParams): number | null {
+  let table: Record<string, ModelPrice>;
+  let formula: (price: ModelPrice, params: CostParams) => number;
+
+  if (params.provider === "openai") {
+    table = OPENAI_PRICES_PER_1K;
+    formula = openaiCost;
+  } else if (params.provider === "anthropic") {
+    table = ANTHROPIC_PRICES_PER_1K;
+    formula = anthropicCost;
+  } else {
+    return null;
+  }
+
+  const price = table[params.model];
   if (!price) {
-    if (!warnedMissingPrice.has(params.model)) {
-      warnedMissingPrice.add(params.model);
+    const warnKey = `${params.provider}:${params.model}`;
+    if (!warnedMissingPrice.has(warnKey)) {
+      warnedMissingPrice.add(warnKey);
       console.warn(
-        `[pricing] No price entry for openai model "${params.model}" — ` +
+        `[pricing] No price entry for ${params.provider} model "${params.model}" — ` +
           `cost_usd will be NULL until the table is updated.`,
       );
     }
     return null;
   }
 
-  // Cached tokens are a subset of inputTokens. Bill them at the cached rate
-  // and the remainder at the standard input rate. Clamp to inputTokens to
-  // guard against a misreporting upstream.
-  const cachedRate = price.cached ?? price.input * 0.5;
-  const cached = Math.min(params.cachedInputTokens ?? 0, params.inputTokens);
-  const uncachedInput = params.inputTokens - cached;
-
-  // Reasoning tokens are already counted inside outputTokens by OpenAI and
-  // billed at the standard output rate, so no separate term is needed.
-  const cost =
-    (uncachedInput / 1000) * price.input +
-    (cached / 1000) * cachedRate +
-    (params.outputTokens / 1000) * price.output;
-
   // Round to 6 decimal places to fit numeric(12, 6).
-  return Math.round(cost * 1_000_000) / 1_000_000;
+  return Math.round(formula(price, params) * 1_000_000) / 1_000_000;
 }

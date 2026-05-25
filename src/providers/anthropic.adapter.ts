@@ -296,16 +296,24 @@ function translateRequest(req: OpenAIShapedRequest): Record<string, unknown> {
 // Response translation: Anthropic → OpenAI
 // ---------------------------------------------------------------------------
 
-// `pause_turn` and unknown reasons fold to "stop" so OpenAI clients always
-// see a non-null finish_reason.
+// Anthropic stop_reason values (docs): end_turn, max_tokens, stop_sequence,
+// tool_use, pause_turn, refusal. Unknown/null also folds to "stop" so OpenAI
+// clients always see a non-null finish_reason.
+//   - refusal → content_filter: streaming classifier intervened for a policy
+//     violation. OpenAI's content_filter is the semantic equivalent.
+//   - pause_turn → stop: long-running turn paused. OpenAI shape has no resume
+//     concept; the caller would need to issue a new request to continue.
 function mapStopReason(reason: string | null | undefined): string {
   switch (reason) {
     case "max_tokens":
       return "length";
     case "tool_use":
       return "tool_calls";
+    case "refusal":
+      return "content_filter";
     case "end_turn":
     case "stop_sequence":
+    case "pause_turn":
     default:
       return "stop";
   }
@@ -406,7 +414,6 @@ function createAnthropicStreamTranslator(): StreamTranslator {
   let promptTokens = 0;
   let cachedTokens = 0;
   let completionTokens = 0;
-  let finishReason: string | null = null;
 
   function baseChunk(delta: Record<string, unknown>, finish: string | null): Record<string, unknown> {
     return {
@@ -524,9 +531,15 @@ function createAnthropicStreamTranslator(): StreamTranslator {
         case "message_delta": {
           const delta = (event.delta ?? {}) as { stop_reason?: string | null };
           const u = (event.usage ?? {}) as AnthropicUsage;
+          // usage on message_delta is cumulative per the streaming spec.
           if (typeof u.output_tokens === "number") completionTokens = u.output_tokens;
-          finishReason = mapStopReason(delta.stop_reason ?? null);
-          chunks.push(sseChunk(baseChunk({}, finishReason)));
+          // The spec permits "one or more message_delta events". Only the one
+          // that carries a non-null stop_reason terminates the choice — earlier
+          // ones (usage-only) must not emit a finish_reason chunk, otherwise an
+          // OpenAI SDK consumer may close the stream early.
+          if (delta.stop_reason != null) {
+            chunks.push(sseChunk(baseChunk({}, mapStopReason(delta.stop_reason))));
+          }
           return { chunks };
         }
 
