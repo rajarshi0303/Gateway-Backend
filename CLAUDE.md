@@ -1,0 +1,112 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Tech stack
+
+- **Runtime**: Node.js + TypeScript (compiled to `dist/`), `ts-node` + `nodemon` in dev
+- **Web**: Express 5, `cors`
+- **Auth**: Clerk (`@clerk/express`) for sessions; custom `ag_live_` bearer tokens for programmatic access
+- **DB**: Supabase (`@supabase/supabase-js`) with service-role key; raw SQL migrations in `migrations/`
+- **Validation**: Zod (env + request shapes)
+- **Crypto**: Node `crypto` — AES-256-GCM for provider keys, SHA-256 for gateway-key hashes
+- **Upstream calls**: native `fetch` with a custom retry wrapper (`src/lib/fetch-retry.ts`)
+
+## Folder structure
+
+```
+src/
+  index.ts              # Express bootstrap, route mounting, global error handler
+  config/
+    env.ts              # Zod-validated process.env; exits on invalid config
+    supabase.ts         # service-role Supabase client (server-only)
+  middleware/
+    clerk-auth.ts       # requireOrg — Clerk session, requires active org
+    gateway-auth.ts     # requireGatewayAuth — accepts ag_live_ key OR Clerk session
+  routes/
+    openai-proxy.route.ts   # POST /openai/v1/chat/completions (the gateway)
+    provider-keys.route.ts  # CRUD for org's upstream provider API keys
+    api-keys.route.ts       # CRUD for ag_live_ gateway keys
+  providers/
+    types.ts            # ProviderAdapter, NormalizedUsage, StreamHandling, ProviderValidationError
+    registry.ts         # selectAdapter() — prefix / provider_options / resolveModel
+    openai.adapter.ts   # passthrough adapter (identity reshape, observe-only streaming)
+    anthropic.adapter.ts # translate adapter (reshapes req + SSE into OpenAI form)
+  services/
+    provider-keys.service.ts  # encrypt/decrypt + Supabase IO for provider keys
+    gateway-keys.service.ts   # hash + lookup for ag_live_ keys
+  logging/
+    request-log.ts      # logRequest() → request_logs row with computed cost
+  lib/
+    crypto.ts           # AES-256-GCM encrypt/decrypt + key preview
+    gateway-keys.ts     # ag_live_ generation, hashing, prefix detection
+    fetch-retry.ts      # retry wrapper around fetch (respects AbortSignal)
+    pricing.ts          # per-provider/model token → USD cost table
+migrations/             # NNN_*.sql, applied manually in numeric order
+dist/                   # tsc output (gitignored)
+```
+
+## Commands
+
+- `npm run dev` — start the server with nodemon + ts-node (watches `src/`, entry `src/index.ts`)
+- `npm run build` — compile TypeScript to `dist/`
+- `npm start` — run the compiled server from `dist/`
+
+No test runner or linter is configured.
+
+## Required environment
+
+Validated by `src/config/env.ts` via Zod at startup; the process exits if any are missing/invalid:
+
+- `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` — service-role client (bypasses RLS; never expose to clients)
+- `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` — Clerk session auth
+- `ENCRYPTION_KEY` — 64-char hex (32 bytes) used by AES-256-GCM in `src/lib/crypto.ts`
+- `PORT` (default 5000), `NODE_ENV`
+
+Migrations live in `migrations/NNN_*.sql` and are applied manually to Supabase in numeric order.
+
+## Architecture
+
+This is an OpenAI-compatible AI gateway. Clients call `POST /openai/v1/chat/completions` with an OpenAI-shaped body; the gateway picks a provider, swaps in the org's stored API key, forwards the request, and logs token usage + cost.
+
+### Request lifecycle (`src/routes/openai-proxy.route.ts`)
+
+1. `requireGatewayAuth` accepts either a Clerk session **or** a gateway API key (`ag_live_…`). Both populate `req.gateway = { orgId, userId, ... }`. `orgId` is the multi-tenant boundary for every downstream lookup.
+2. `selectAdapter(model, override)` in `src/providers/registry.ts` resolves which provider handles the request. Resolution order:
+   - explicit `provider/model` prefix in `model` (e.g. `anthropic/claude-...`)
+   - single-key `provider_options` envelope on the body
+   - first adapter whose `resolveModel()` claims the canonical name
+3. The org's encrypted provider key is fetched via `getDecryptedProviderKey` and decrypted with the AES-256-GCM helpers.
+4. Adapter `buildUpstream()` translates the OpenAI-shaped body into the provider's native request. It may throw `ProviderValidationError` (→ 400 to the caller).
+5. A single `AbortController` governs both the upstream fetch and the stream reader; it trips on timeout (`UPSTREAM_TIMEOUT_MS = 300_000` — sized for reasoning models) **or** client disconnect. `timedOut` is set authoritatively by the timer so the catch block can distinguish 504 from 499.
+6. `fetchWithRetry` performs the upstream call. Rate-limit + `x-request-id` headers are forwarded to the client (`RATE_LIMIT_HEADERS`).
+7. Streaming has two modes on `ProviderAdapter.streamHandling`:
+   - **passthrough** (OpenAI): raw upstream bytes are written to the client; `observe(eventData)` only extracts usage.
+   - **translate** (Anthropic, future providers): `createTranslator()` returns a *fresh per-request* stateful translator that rewrites each event into OpenAI-shaped SSE chunks. Translation is stateful (message id, block-index → tool-call-index map, accumulated usage), so never reuse a translator across requests.
+8. Errors mid-stream from a translate adapter surface as `{ message, type }`; the translator emits synthetic SSE error chunks itself, the route only flips the log row to `status: "error"`.
+9. Every terminal path calls `logRequest` (`src/logging/request-log.ts`) which writes to `request_logs` with cost computed by `src/lib/pricing.ts`. Cost is null for `status: "error"`.
+
+### Adding a provider
+
+Implement `ProviderAdapter` in `src/providers/types.ts` and register it in the `ADAPTERS` array in `registry.ts`. Required surface:
+
+- `id: ProviderId` (extend the union in `types.ts`)
+- `resolveModel(canonical)` — return the upstream model name if you own this canonical id, else `null`
+- `buildUpstream(req, apiKey)` — strip `provider_options` and any gateway-only fields (e.g. `metadata` for non-OpenAI providers; see route comment) before forwarding
+- `parseResponse(json)` — return `{ openaiJson, usage }`; non-OpenAI adapters must reshape into OpenAI chat-completion form
+- `streamHandling` — `passthrough` if upstream SSE already matches OpenAI, else `translate` with stateful per-request translators
+
+`NormalizedUsage` carries optional `cachedInputTokens` (prompt-cache hits, billed at discount) and `reasoningTokens` (hidden o-series/GPT-5 reasoning). Surface them when the provider reports them — pricing depends on it.
+
+### Auth model
+
+Two ways to authenticate, both produce the same `req.gateway` shape (`src/middleware/clerk-auth.ts`):
+
+- **Clerk session** (`requireOrg`) for the dashboard routes (`/me`, `/provider-keys`, `/api-keys`). Requires an active org; otherwise 400.
+- **Gateway API key** (`requireGatewayAuth`, used on `/openai`). Detected by the `ag_live_` prefix (`src/lib/gateway-keys.ts`); the raw key is SHA-256 hashed and matched against `gateway_api_keys`. Falls back to Clerk session if no bearer token is present.
+
+`orgId` always comes from the auth layer — never trust client-supplied org ids.
+
+### Secrets handling
+
+Provider API keys are encrypted at rest with AES-256-GCM (`src/lib/crypto.ts`) using `ENCRYPTION_KEY`. The DB stores `{ encrypted, iv, authTag }` as hex plus a non-sensitive `makeKeyPreview()` display string. Gateway API keys are stored only as SHA-256 hashes; the raw key is shown to the user exactly once at creation.
