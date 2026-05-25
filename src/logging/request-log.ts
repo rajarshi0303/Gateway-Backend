@@ -10,6 +10,13 @@ export interface RequestLogEntry {
   inputTokens: number;
   outputTokens: number;
   totalTokens: number;
+  // Subset of inputTokens served from prompt cache (billed at discount).
+  cachedInputTokens?: number;
+  // Subset of outputTokens spent on hidden reasoning (o-series, GPT-5 reasoning).
+  reasoningTokens?: number;
+  // Upstream x-request-id (OpenAI tells customers to cite this in support
+  // tickets). Absent for early failures (timeout, abort, network error).
+  providerRequestId?: string;
   latencyMs: number;
   status: "ok" | "error";
   errorMessage?: string;
@@ -23,6 +30,7 @@ export async function logRequest(entry: RequestLogEntry): Promise<void> {
           model: entry.model,
           inputTokens: entry.inputTokens,
           outputTokens: entry.outputTokens,
+          cachedInputTokens: entry.cachedInputTokens,
         })
       : null;
 
@@ -35,6 +43,9 @@ export async function logRequest(entry: RequestLogEntry): Promise<void> {
     input_tokens: entry.inputTokens,
     output_tokens: entry.outputTokens,
     total_tokens: entry.totalTokens,
+    cached_input_tokens: entry.cachedInputTokens ?? 0,
+    reasoning_tokens: entry.reasoningTokens ?? 0,
+    provider_request_id: entry.providerRequestId ?? null,
     cost_usd: costUsd,
     latency_ms: entry.latencyMs,
     status: entry.status,

@@ -11,7 +11,9 @@ import openaiProxyRouter from "./routes/openai-proxy.route";
 const app = express();
 
 app.use(cors());
-app.use(express.json({ limit: "2mb" }));
+// 25mb accommodates base64-encoded vision images and small audio inputs.
+// OpenAI's vision guide accepts images that routinely exceed 5mb after base64.
+app.use(express.json({ limit: "25mb" }));
 app.use(clerkMiddleware());
 
 app.get("/", (_req: Request, res: Response) => {

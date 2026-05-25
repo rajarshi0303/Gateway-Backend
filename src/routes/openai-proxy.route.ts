@@ -4,10 +4,39 @@ import { getDecryptedProviderKey } from "../services/provider-keys.service";
 import { logRequest } from "../logging/request-log";
 import { selectAdapter } from "../providers/registry";
 import { PASSTHROUGH_OPENAI_HEADERS } from "../providers/openai.adapter";
+import { fetchWithRetry } from "../lib/fetch-retry";
 import type { NormalizedUsage, OpenAIShapedRequest, ProviderId } from "../providers/types";
 
+// Headers OpenAI returns that clients (and the OpenAI SDK) rely on for
+// adaptive concurrency and retry timing. Forward them verbatim.
+const RATE_LIMIT_HEADERS = [
+  "retry-after",
+  "x-ratelimit-limit-requests",
+  "x-ratelimit-limit-tokens",
+  "x-ratelimit-remaining-requests",
+  "x-ratelimit-remaining-tokens",
+  "x-ratelimit-reset-requests",
+  "x-ratelimit-reset-tokens",
+];
+
+function forwardObservabilityHeaders(
+  upstream: globalThis.Response,
+  res: Response,
+): string | undefined {
+  const requestId = upstream.headers.get("x-request-id") ?? undefined;
+  if (requestId) res.setHeader("X-Request-ID", requestId);
+  for (const name of RATE_LIMIT_HEADERS) {
+    const value = upstream.headers.get(name);
+    if (value) res.setHeader(name, value);
+  }
+  return requestId;
+}
+
 const router = Router();
-const UPSTREAM_TIMEOUT_MS = 60_000;
+// 5 minutes. Reasoning models (o1/o3/o4-mini) regularly take 30–120s+ to
+// produce a first token; 60s would cut long reasoning calls off mid-stream.
+// o3-pro is expected to use OpenAI's background mode rather than this path.
+const UPSTREAM_TIMEOUT_MS = 300_000;
 
 router.use(requireGatewayAuth);
 
@@ -44,9 +73,16 @@ router.post(
     const isStreaming = body.stream === true;
 
     // Single AbortController governs the upstream fetch + stream reader.
-    // Trips on either: timeout, or the client disconnecting.
+    // Trips on either: timeout, or the client disconnecting. `timedOut` is
+    // set authoritatively by the timer so the catch block can distinguish
+    // timeout from client-disconnect without inspecting req.destroyed
+    // (which races with the close handler).
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+    let timedOut = false;
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, UPSTREAM_TIMEOUT_MS);
     const onClientClose = () => controller.abort();
     req.on("close", onClientClose);
 
@@ -82,27 +118,9 @@ router.post(
         return;
       }
 
-      // For streamed requests, default include_usage to true so we can log tokens,
-      // but never override an explicit value the caller passed.
-      // (OpenAI-specific knob — the adapter ignores fields it doesn't understand.)
-      const existingStreamOptions =
-        typeof body.stream_options === "object" && body.stream_options !== null
-          ? body.stream_options
-          : {};
-      const callerSetIncludeUsage = Object.prototype.hasOwnProperty.call(
-        existingStreamOptions,
-        "include_usage",
-      );
       const requestForAdapter: OpenAIShapedRequest = {
         ...body,
         model: providerModel,
-        ...(isStreaming
-          ? {
-              stream_options: callerSetIncludeUsage
-                ? existingStreamOptions
-                : { ...existingStreamOptions, include_usage: true },
-            }
-          : {}),
       };
 
       const upstreamReq = adapter.buildUpstream(requestForAdapter, apiKey);
@@ -111,13 +129,17 @@ router.post(
         Object.assign(upstreamReq.headers, pickForwardedHeaders(req));
       }
 
-      const upstream = await fetch(upstreamReq.url, {
+      const upstream = await fetchWithRetry(upstreamReq.url, {
         method: "POST",
         headers: upstreamReq.headers,
         body: upstreamReq.body,
         signal: controller.signal,
       });
 
+      // Forward observability + rate-limit headers from upstream to client
+      // before res.status (which doesn't flush, but kept consistent for
+      // readability). Capture the request id for logging in both branches.
+      const providerRequestId = forwardObservabilityHeaders(upstream, res);
       res.status(upstream.status);
       const upstreamContentType = upstream.headers.get("content-type");
 
@@ -146,6 +168,7 @@ router.post(
           inputTokens: 0,
           outputTokens: 0,
           totalTokens: 0,
+          providerRequestId,
           latencyMs: Date.now() - t0,
           status: "error",
           errorMessage: `${adapter.id} ${upstream.status}: ${errorText.slice(0, 500)}`,
@@ -244,6 +267,9 @@ router.post(
           inputTokens: lastUsage?.inputTokens ?? 0,
           outputTokens: lastUsage?.outputTokens ?? 0,
           totalTokens: lastUsage?.totalTokens ?? 0,
+          cachedInputTokens: lastUsage?.cachedInputTokens ?? 0,
+          reasoningTokens: lastUsage?.reasoningTokens ?? 0,
+          providerRequestId,
           latencyMs: Date.now() - t0,
           status: clientGone ? "error" : "ok",
           errorMessage: clientGone ? "client_disconnected" : undefined,
@@ -265,16 +291,18 @@ router.post(
         inputTokens: usage.inputTokens,
         outputTokens: usage.outputTokens,
         totalTokens: usage.totalTokens,
+        cachedInputTokens: usage.cachedInputTokens ?? 0,
+        reasoningTokens: usage.reasoningTokens ?? 0,
+        providerRequestId,
         latencyMs: Date.now() - t0,
         status: "ok",
       });
     } catch (err) {
       const aborted = controller.signal.aborted;
-      const timedOut = aborted && !req.destroyed;
-      const message = aborted
-        ? timedOut
-          ? `Upstream timeout after ${UPSTREAM_TIMEOUT_MS}ms`
-          : "client_disconnected"
+      const message = timedOut
+        ? `Upstream timeout after ${UPSTREAM_TIMEOUT_MS}ms`
+        : aborted
+        ? "client_disconnected"
         : err instanceof Error
         ? err.message
         : String(err);
