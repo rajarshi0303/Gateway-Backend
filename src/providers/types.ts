@@ -4,6 +4,15 @@ export interface NormalizedUsage {
   inputTokens: number;
   outputTokens: number;
   totalTokens: number;
+  // Subset of inputTokens that were served from the provider's prompt cache.
+  // OpenAI bills these at ~50% of the standard input rate (>=1024-token
+  // prefixes only); other providers may bill differently or not at all.
+  // Always <= inputTokens. 0 when the provider doesn't report cache hits.
+  cachedInputTokens?: number;
+  // Subset of outputTokens that were "thinking" tokens on reasoning models
+  // (o-series, GPT-5 reasoning). Billed at the standard output rate but
+  // invisible in the message content. Always <= outputTokens.
+  reasoningTokens?: number;
 }
 
 export interface UpstreamRequest {
