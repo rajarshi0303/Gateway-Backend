@@ -196,6 +196,10 @@ router.post(
         let lastUsage: NormalizedUsage | null = null;
         let clientGone = false;
         const handling = adapter.streamHandling;
+        // Translate adapters carry per-request state (block index → tool index,
+        // accumulated usage). Build a fresh translator per request.
+        const translator =
+          handling.mode === "translate" ? handling.createTranslator() : null;
 
         try {
           while (true) {
@@ -240,7 +244,7 @@ router.post(
                 const usage = handling.observe(data);
                 if (usage) lastUsage = usage;
               } else {
-                const { chunks, usage } = handling.translate(data);
+                const { chunks, usage } = translator!.translate(data);
                 for (const chunk of chunks) {
                   if (!res.write(chunk)) {
                     clientGone = true;

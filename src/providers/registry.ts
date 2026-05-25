@@ -1,7 +1,8 @@
+import { anthropicAdapter } from "./anthropic.adapter";
 import { openaiAdapter } from "./openai.adapter";
 import type { ProviderAdapter, ProviderId } from "./types";
 
-const ADAPTERS: ProviderAdapter[] = [openaiAdapter];
+const ADAPTERS: ProviderAdapter[] = [openaiAdapter, anthropicAdapter];
 
 export interface AdapterSelection {
   adapter: ProviderAdapter;

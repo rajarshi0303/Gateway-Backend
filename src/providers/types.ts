@@ -27,7 +27,13 @@ export interface UpstreamRequest {
 //     provider's SSE format is already what the client expects (OpenAI).
 //   - "translate": adapter rewrites each event into OpenAI-shaped SSE
 //     chunks. The route writes the adapter's chunks instead of raw bytes.
-//     Used for non-OpenAI providers.
+//     Used for non-OpenAI providers. `createTranslator()` returns a fresh
+//     per-request translator since translation is stateful (carries the
+//     message id, block-index → tool-call-index mapping, usage so far, etc).
+export interface StreamTranslator {
+  translate(eventData: string): { chunks: string[]; usage?: NormalizedUsage };
+}
+
 export type StreamHandling =
   | {
       mode: "passthrough";
@@ -35,10 +41,7 @@ export type StreamHandling =
     }
   | {
       mode: "translate";
-      translate(eventData: string): {
-        chunks: string[];
-        usage?: NormalizedUsage;
-      };
+      createTranslator(): StreamTranslator;
     };
 
 export interface OpenAIShapedRequest {

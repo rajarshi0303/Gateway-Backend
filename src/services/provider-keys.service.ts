@@ -3,8 +3,8 @@ import { decrypt, encrypt, makeKeyPreview } from "../lib/crypto";
 import type { ProviderId } from "../providers/types";
 
 // Kept as an alias for compatibility with the existing routes/schema.
-// The DB-level CHECK constraint still restricts this to ('openai') until a
-// migration widens it for Phase 14.
+// The DB-level CHECK constraint admits ('openai', 'anthropic') after migration
+// 008. Add a new provider here only after a matching CHECK-widening migration.
 export type ProviderName = ProviderId;
 
 export interface SavedProviderKey {
