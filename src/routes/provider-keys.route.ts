@@ -10,12 +10,12 @@ import {
 const router = Router();
 
 const upsertBodySchema = z.object({
-  provider: z.literal("openai"),
+  provider: z.enum(["openai", "anthropic"]),
   apiKey: z.string().min(20, "API key looks too short"),
 });
 
 const providerParamSchema = z.object({
-  provider: z.literal("openai"),
+  provider: z.enum(["openai", "anthropic"]),
 });
 
 router.use(requireOrg);
