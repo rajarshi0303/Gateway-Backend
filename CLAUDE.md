@@ -85,6 +85,7 @@ This is an OpenAI-compatible AI gateway. Clients call `POST /openai/v1/chat/comp
    - **translate** (Anthropic, future providers): `createTranslator()` returns a *fresh per-request* stateful translator that rewrites each event into OpenAI-shaped SSE chunks. Translation is stateful (message id, block-index → tool-call-index map, accumulated usage), so never reuse a translator across requests.
 8. Errors mid-stream from a translate adapter surface as `{ message, type }`; the translator emits synthetic SSE error chunks itself, the route only flips the log row to `status: "error"`.
 9. Every terminal path calls `logRequest` (`src/logging/request-log.ts`) which writes to `request_logs` with cost computed by `src/lib/pricing.ts`. Cost is null for `status: "error"`.
+10. **Payload logging (opt-in).** If the org has `organizations.log_payloads = true` (read via `getOrgLogPayloads` in `src/services/org-settings.service.ts`, cached ~60s), the route also hands the full request body and assembled response body to `logRequest`, which writes them to the 1:1 `request_log_payloads` table (`on delete cascade` from `request_logs`). Streaming responses are stored as the raw assembled SSE text (`{ stream: true, body }`); non-streaming as the OpenAI-shaped JSON; errors as `{ error }`. Default is off, and disabled orgs incur no accumulation. Both inserts are best-effort — logging never fails the user's request.
 
 ### Adding a provider
 

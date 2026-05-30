@@ -1,6 +1,7 @@
 import { Router, Request, Response, NextFunction } from "express";
 import { getDecryptedProviderKey } from "../services/provider-keys.service";
 import { logRequest } from "../logging/request-log";
+import { getOrgLogPayloads } from "../services/org-settings.service";
 import { selectAdapter } from "../providers/registry";
 import {
   buildResponsesUpstream,
@@ -10,6 +11,7 @@ import { fetchWithRetry } from "../lib/fetch-retry";
 import type { NormalizedUsage, OpenAIShapedRequest, ProviderId } from "../providers/types";
 import {
   UPSTREAM_TIMEOUT_MS,
+  MAX_PAYLOAD_CAPTURE_CHARS,
   forwardObservabilityHeaders,
   pickForwardedHeaders,
   pickMetadata,
@@ -36,6 +38,12 @@ router.post(
     // natively supports `metadata`, so it's left on the forwarded body; we only
     // read it here for our own request_logs row.
     const metadata = pickMetadata(body);
+
+    // Per-org opt-in: persist full request/response bodies for debugging/audit.
+    // Resolved once; gates both the request body we attach and whether we
+    // accumulate the streamed response. Off → zero extra work or memory.
+    const logPayloads = await getOrgLogPayloads(orgId);
+    const requestBody = logPayloads ? body : undefined;
 
     // Single AbortController governs the upstream fetch + stream reader. Trips
     // on either timeout or client disconnect. `timedOut` is set by the timer so
@@ -140,6 +148,8 @@ router.post(
           latencyMs: Date.now() - t0,
           status: "error",
           errorMessage: `openai ${upstream.status}: ${errorText.slice(0, 500)}`,
+          requestBody,
+          responseBody: logPayloads ? { error: errorText } : undefined,
         });
         return;
       }
@@ -154,6 +164,23 @@ router.post(
         const reader = upstream.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
+        // Client-facing response stream, accumulated only when payload logging
+        // is on. Stored as the raw assembled SSE text (faithful & replayable),
+        // capped at MAX_PAYLOAD_CAPTURE_CHARS so a long stream can't grow memory
+        // or the stored jsonb row without bound. Past the cap we stop
+        // accumulating and flag the payload `truncated`. (Mirrors the chat route.)
+        const responseParts: string[] = [];
+        let responseChars = 0;
+        let responseTruncated = false;
+        const capturePayload = (text: string) => {
+          if (responseTruncated) return;
+          if (responseChars + text.length > MAX_PAYLOAD_CAPTURE_CHARS) {
+            responseTruncated = true;
+            return;
+          }
+          responseParts.push(text);
+          responseChars += text.length;
+        };
         let lastUsage: NormalizedUsage | null = null;
         let clientGone = false;
         // Set when upstream emits a terminal failure event mid-stream. The raw
@@ -177,7 +204,13 @@ router.post(
               break;
             }
 
-            buffer += decoder.decode(value, { stream: true });
+            // Single decode of this chunk — reused for parsing and payload
+            // capture. (Decoding twice on a streaming TextDecoder corrupts its
+            // multi-byte state.) This decoded text is exactly what was written
+            // raw to the client above.
+            const decoded = decoder.decode(value, { stream: true });
+            buffer += decoded;
+            if (logPayloads) capturePayload(decoded);
             // SSE events are delimited by a blank line. Within an event,
             // multiple data: lines are concatenated with "\n" per the spec.
             let sep: number;
@@ -243,6 +276,14 @@ router.post(
             : streamError
             ? `${streamError.type}: ${streamError.message}`
             : undefined,
+          requestBody,
+          responseBody: logPayloads
+            ? {
+                stream: true,
+                body: responseParts.join(""),
+                ...(responseTruncated ? { truncated: true } : {}),
+              }
+            : undefined,
         });
         return;
       }
@@ -268,6 +309,8 @@ router.post(
         metadata,
         latencyMs: Date.now() - t0,
         status: "ok",
+        requestBody,
+        responseBody: logPayloads ? providerJson : undefined,
       });
     } catch (err) {
       const aborted = controller.signal.aborted;
@@ -306,6 +349,8 @@ router.post(
         latencyMs: Date.now() - t0,
         status: "error",
         errorMessage: message,
+        requestBody,
+        responseBody: logPayloads ? { error: message } : undefined,
       });
     } finally {
       clearTimeout(timeout);

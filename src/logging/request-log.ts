@@ -23,6 +23,10 @@ export interface RequestLogEntry {
   latencyMs: number;
   status: "ok" | "error";
   errorMessage?: string;
+  // Full request/response bodies, written to request_log_payloads only when the
+  // org has opted in (the route gates this). Undefined → no payload row written.
+  requestBody?: unknown;
+  responseBody?: unknown;
 }
 
 export async function logRequest(entry: RequestLogEntry): Promise<void> {
@@ -37,26 +41,47 @@ export async function logRequest(entry: RequestLogEntry): Promise<void> {
         })
       : null;
 
-  const { error } = await supabase.from("request_logs").insert({
-    clerk_org_id: entry.orgId,
-    clerk_user_id: entry.userId,
-    provider: entry.provider,
-    model: entry.model,
-    input_tokens: entry.inputTokens,
-    output_tokens: entry.outputTokens,
-    total_tokens: entry.totalTokens,
-    cached_input_tokens: entry.cachedInputTokens ?? 0,
-    reasoning_tokens: entry.reasoningTokens ?? 0,
-    provider_request_id: entry.providerRequestId ?? null,
-    metadata: entry.metadata ?? null,
-    cost_usd: costUsd,
-    latency_ms: entry.latencyMs,
-    status: entry.status,
-    error_message: entry.errorMessage ?? null,
-  });
+  const { data, error } = await supabase
+    .from("request_logs")
+    .insert({
+      clerk_org_id: entry.orgId,
+      clerk_user_id: entry.userId,
+      provider: entry.provider,
+      model: entry.model,
+      input_tokens: entry.inputTokens,
+      output_tokens: entry.outputTokens,
+      total_tokens: entry.totalTokens,
+      cached_input_tokens: entry.cachedInputTokens ?? 0,
+      reasoning_tokens: entry.reasoningTokens ?? 0,
+      provider_request_id: entry.providerRequestId ?? null,
+      metadata: entry.metadata ?? null,
+      cost_usd: costUsd,
+      latency_ms: entry.latencyMs,
+      status: entry.status,
+      error_message: entry.errorMessage ?? null,
+    })
+    .select("id")
+    .single();
 
   if (error) {
     // Never fail the user's request because logging broke. Surface in server logs.
     console.error("Failed to write request_log:", error);
+    return;
+  }
+
+  // Payload capture is opt-in (the route only sets these when the org enabled
+  // it). Write the bodies to the 1:1 payloads table. Best-effort like above —
+  // a payload write failure must never surface to the user.
+  if (entry.requestBody !== undefined || entry.responseBody !== undefined) {
+    const { error: payloadError } = await supabase
+      .from("request_log_payloads")
+      .insert({
+        request_log_id: data.id,
+        request_body: entry.requestBody ?? null,
+        response_body: entry.responseBody ?? null,
+      });
+    if (payloadError) {
+      console.error("Failed to write request_log_payloads:", payloadError);
+    }
   }
 }
