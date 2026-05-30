@@ -48,7 +48,13 @@ export function forwardObservabilityHeaders(
   upstream: globalThis.Response,
   res: Response,
 ): string | undefined {
-  const requestId = upstream.headers.get("x-request-id") ?? undefined;
+  // OpenAI returns the upstream request id as `x-request-id`; Anthropic returns
+  // it as `request-id` (e.g. `req_011...`). Check both so provider_request_id is
+  // captured for every provider, not just OpenAI.
+  const requestId =
+    upstream.headers.get("x-request-id") ??
+    upstream.headers.get("request-id") ??
+    undefined;
   if (requestId) res.setHeader("X-Request-ID", requestId);
   for (const name of RATE_LIMIT_HEADERS) {
     const value = upstream.headers.get(name);

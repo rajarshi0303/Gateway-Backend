@@ -20,6 +20,9 @@ export interface RequestLogEntry {
   // JSONB for cost-attribution / tracing queries. Validated and size-capped
   // by the route before reaching here.
   metadata?: Record<string, string>;
+  // When the gateway began handling the request (route `t0`, ms epoch). Stored
+  // as started_at; completed_at is the DB insert time (≈ request end).
+  startedAtMs: number;
   latencyMs: number;
   status: "ok" | "error";
   errorMessage?: string;
@@ -30,8 +33,15 @@ export interface RequestLogEntry {
 }
 
 export async function logRequest(entry: RequestLogEntry): Promise<void> {
+  // Cost requires token counts. Compute it for successful requests, and also
+  // for errored requests that still consumed billable tokens — e.g. a mid-stream
+  // upstream error or client disconnect *after* usage was captured. The provider
+  // bills us for those tokens, so the log row should carry the cost too. Pure
+  // failures (validation, missing key, upstream 4xx/5xx, disconnect before any
+  // usage arrived) have 0 tokens and stay null.
+  const hasBillableUsage = entry.inputTokens > 0 || entry.outputTokens > 0;
   const costUsd =
-    entry.status === "ok"
+    entry.status === "ok" || hasBillableUsage
       ? calculateCostUsd({
           provider: entry.provider,
           model: entry.model,
@@ -56,6 +66,7 @@ export async function logRequest(entry: RequestLogEntry): Promise<void> {
       provider_request_id: entry.providerRequestId ?? null,
       metadata: entry.metadata ?? null,
       cost_usd: costUsd,
+      started_at: new Date(entry.startedAtMs).toISOString(),
       latency_ms: entry.latencyMs,
       status: entry.status,
       error_message: entry.errorMessage ?? null,

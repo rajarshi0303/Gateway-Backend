@@ -9,13 +9,16 @@
 // before relying on cost_usd for billing. Anthropic publishes per-1M tokens;
 // values here are divided by 1000 to match the per-1K convention.
 //
-// `cached` is the rate for prompt-cache hits. Semantics differ by provider:
-//   - OpenAI: prompt_tokens_details.cached_tokens is a SUBSET of prompt_tokens.
-//     Default cached rate is 50% of input.
-//   - Anthropic: cache_read_input_tokens is SEPARATE from input_tokens (NOT a
-//     subset). Default cached rate is 10% of input — Anthropic's published
+// `cached` is the rate for prompt-cache hits. By the NormalizedUsage contract,
+// cachedInputTokens is always a SUBSET of inputTokens regardless of provider:
+//   - OpenAI reports it that way natively (prompt_tokens_details.cached_tokens
+//     ⊆ prompt_tokens). Default cached rate is 50% of input.
+//   - Anthropic reports cache_read_input_tokens separately, but the adapter
+//     (toNormalizedUsage) folds it into inputTokens so the same subset rule
+//     holds. Default cached rate is 10% of input — Anthropic's published
 //     cache-read discount.
-// Legacy models that predate prompt caching ignore the cached rate.
+// Both cost formulas therefore subtract the cached subset and bill it at the
+// cached rate. Legacy models that predate prompt caching ignore the cached rate.
 interface ModelPrice {
   input: number;
   output: number;
@@ -108,16 +111,18 @@ function openaiCost(price: ModelPrice, params: CostParams): number {
   );
 }
 
-// Anthropic billing semantics: input_tokens is the FRESH non-cached input only.
-// cache_read_input_tokens is reported separately (NOT a subset). Both are
-// billable input — sum their costs, don't subtract. cache_creation tokens are
-// not tracked here, so cache-warm requests undercount by the write premium
-// (1.25x for 5m TTL, 2x for 1h) — acceptable approximation for v1.
+// Anthropic billing semantics (post-normalization): the adapter folds
+// cache_read_input_tokens INTO inputTokens, so cachedInputTokens is a subset
+// (same shape as OpenAI). Subtract the cached portion, bill it at the
+// cache-read rate, and bill the remainder at the standard input rate.
+// cache_creation tokens are not tracked here, so cache-warm requests undercount
+// by the write premium (1.25x for 5m TTL, 2x for 1h) — acceptable for v1.
 function anthropicCost(price: ModelPrice, params: CostParams): number {
   const cacheReadRate = price.cached ?? price.input * 0.1;
-  const cached = params.cachedInputTokens ?? 0;
+  const cached = Math.min(params.cachedInputTokens ?? 0, params.inputTokens);
+  const uncachedInput = params.inputTokens - cached;
   return (
-    (params.inputTokens / 1000) * price.input +
+    (uncachedInput / 1000) * price.input +
     (cached / 1000) * cacheReadRate +
     (params.outputTokens / 1000) * price.output
   );

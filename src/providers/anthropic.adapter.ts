@@ -365,15 +365,23 @@ function mapStopReason(reason: string | null | undefined): string {
 }
 
 function toNormalizedUsage(u: AnthropicUsage | undefined): NormalizedUsage {
-  const inputTokens = u?.input_tokens ?? 0;
+  // Anthropic reports cache_read_input_tokens SEPARATELY from input_tokens
+  // (input_tokens is the fresh, non-cached portion). The NormalizedUsage
+  // contract — matching OpenAI — is that cachedInputTokens is a SUBSET of
+  // inputTokens. So fold the cache reads into inputTokens here; pricing splits
+  // them back out at the cache-read rate. This keeps input_tokens comparable
+  // across providers ("total input, cached included") so SUM(input_tokens)
+  // means the same thing for OpenAI and Anthropic rows.
+  const cacheRead = u?.cache_read_input_tokens ?? 0;
+  const inputTokens = (u?.input_tokens ?? 0) + cacheRead;
   const outputTokens = u?.output_tokens ?? 0;
   return {
     inputTokens,
     outputTokens,
     totalTokens: inputTokens + outputTokens,
-    // Only cache *reads* are billed at the discount; cache *creation* is
-    // premium-priced, so we don't fold it into cachedInputTokens.
-    cachedInputTokens: u?.cache_read_input_tokens ?? 0,
+    // Only cache *reads* are the billable subset (at the discount rate); cache
+    // *creation* is premium-priced and not folded in.
+    cachedInputTokens: cacheRead,
     // Anthropic doesn't separately report thinking tokens in usage today;
     // they're billed within output_tokens.
     reasoningTokens: 0,
@@ -604,6 +612,11 @@ function createAnthropicStreamTranslator(): StreamTranslator {
           // Emit a final usage-only chunk (mirrors OpenAI's `include_usage` shape),
           // then the terminal [DONE]. Clients SDKs (incl. OpenAI's) rely on the
           // [DONE] sentinel to close the stream.
+          // promptTokens is Anthropic's fresh input; cachedTokens is the
+          // separately-reported cache read. OpenAI's contract is that
+          // prompt_tokens INCLUDES the cached subset, so report the total and
+          // expose cached_tokens as the subset — matching toNormalizedUsage.
+          const totalInput = promptTokens + cachedTokens;
           const usagePayload = {
             id,
             object: "chat.completion.chunk",
@@ -611,18 +624,18 @@ function createAnthropicStreamTranslator(): StreamTranslator {
             model,
             choices: [],
             usage: {
-              prompt_tokens: promptTokens,
+              prompt_tokens: totalInput,
               completion_tokens: completionTokens,
-              total_tokens: promptTokens + completionTokens,
+              total_tokens: totalInput + completionTokens,
               prompt_tokens_details: { cached_tokens: cachedTokens },
             },
           };
           chunks.push(sseChunk(usagePayload));
           chunks.push(`data: [DONE]\n\n`);
           const usage: NormalizedUsage = {
-            inputTokens: promptTokens,
+            inputTokens: totalInput,
             outputTokens: completionTokens,
-            totalTokens: promptTokens + completionTokens,
+            totalTokens: totalInput + completionTokens,
             cachedInputTokens: cachedTokens,
             reasoningTokens: 0,
           };

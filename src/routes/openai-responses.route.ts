@@ -74,6 +74,22 @@ router.post(
             code: "unknown_model",
           },
         });
+        await logRequest({
+          orgId,
+          userId,
+          provider,
+          model: canonicalModel,
+          inputTokens: 0,
+          outputTokens: 0,
+          totalTokens: 0,
+          metadata,
+          startedAtMs: t0,
+          latencyMs: Date.now() - t0,
+          status: "error",
+          errorMessage: `unknown_model: ${canonicalModel}`,
+          requestBody,
+          responseBody: logPayloads ? { error: `Unknown model: ${canonicalModel}` } : undefined,
+        });
         return;
       }
       if (selection.adapter.id !== "openai") {
@@ -84,6 +100,26 @@ router.post(
             type: "invalid_request_error",
             code: "unsupported_provider",
           },
+        });
+        // Log against the provider the model actually routes to, so the row
+        // reflects what was attempted rather than the route's default.
+        await logRequest({
+          orgId,
+          userId,
+          provider: selection.adapter.id,
+          model: selection.providerModel,
+          inputTokens: 0,
+          outputTokens: 0,
+          totalTokens: 0,
+          metadata,
+          startedAtMs: t0,
+          latencyMs: Date.now() - t0,
+          status: "error",
+          errorMessage: `unsupported_provider: Responses API is OpenAI-only (model routed to ${selection.adapter.id})`,
+          requestBody,
+          responseBody: logPayloads
+            ? { error: "The Responses API is only supported for OpenAI models on this gateway." }
+            : undefined,
         });
         return;
       }
@@ -98,6 +134,24 @@ router.post(
             type: "configuration_error",
             code: "missing_provider_key",
           },
+        });
+        await logRequest({
+          orgId,
+          userId,
+          provider,
+          model: providerModel,
+          inputTokens: 0,
+          outputTokens: 0,
+          totalTokens: 0,
+          metadata,
+          startedAtMs: t0,
+          latencyMs: Date.now() - t0,
+          status: "error",
+          errorMessage: "missing_provider_key: no openai API key configured",
+          requestBody,
+          responseBody: logPayloads
+            ? { error: "No openai API key configured for this organization." }
+            : undefined,
         });
         return;
       }
@@ -145,6 +199,7 @@ router.post(
           totalTokens: 0,
           providerRequestId,
           metadata,
+          startedAtMs: t0,
           latencyMs: Date.now() - t0,
           status: "error",
           errorMessage: `openai ${upstream.status}: ${errorText.slice(0, 500)}`,
@@ -269,6 +324,7 @@ router.post(
           reasoningTokens: lastUsage?.reasoningTokens ?? 0,
           providerRequestId,
           metadata,
+          startedAtMs: t0,
           latencyMs: Date.now() - t0,
           status: clientGone || streamError ? "error" : "ok",
           errorMessage: clientGone
@@ -307,6 +363,7 @@ router.post(
         reasoningTokens: usage.reasoningTokens ?? 0,
         providerRequestId,
         metadata,
+        startedAtMs: t0,
         latencyMs: Date.now() - t0,
         status: "ok",
         requestBody,
@@ -346,6 +403,7 @@ router.post(
         outputTokens: 0,
         totalTokens: 0,
         metadata,
+        startedAtMs: t0,
         latencyMs: Date.now() - t0,
         status: "error",
         errorMessage: message,

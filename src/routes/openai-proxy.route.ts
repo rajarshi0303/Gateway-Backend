@@ -64,7 +64,8 @@ router.post(
     let resolvedModel = canonicalModel;
 
     try {
-      const selection = selectAdapter(canonicalModel, pickProviderOverride(body));
+      const override = pickProviderOverride(body);
+      const selection = selectAdapter(canonicalModel, override);
       if (!selection) {
         res.status(400).json({
           error: {
@@ -72,6 +73,24 @@ router.post(
             type: "invalid_request_error",
             code: "unknown_model",
           },
+        });
+        // Log the rejection so error-rate dashboards see client misconfigs.
+        // No provider resolved — fall back to the override hint or the default.
+        await logRequest({
+          orgId,
+          userId,
+          provider: override ?? resolvedProvider,
+          model: canonicalModel,
+          inputTokens: 0,
+          outputTokens: 0,
+          totalTokens: 0,
+          metadata,
+          startedAtMs: t0,
+          latencyMs: Date.now() - t0,
+          status: "error",
+          errorMessage: `unknown_model: ${canonicalModel}`,
+          requestBody,
+          responseBody: logPayloads ? { error: `Unknown model: ${canonicalModel}` } : undefined,
         });
         return;
       }
@@ -89,6 +108,24 @@ router.post(
             type: "configuration_error",
             code: "missing_provider_key",
           },
+        });
+        await logRequest({
+          orgId,
+          userId,
+          provider: adapter.id,
+          model: providerModel,
+          inputTokens: 0,
+          outputTokens: 0,
+          totalTokens: 0,
+          metadata,
+          startedAtMs: t0,
+          latencyMs: Date.now() - t0,
+          status: "error",
+          errorMessage: `missing_provider_key: no ${adapter.id} API key configured`,
+          requestBody,
+          responseBody: logPayloads
+            ? { error: `No ${adapter.id} API key configured for this organization.` }
+            : undefined,
         });
         return;
       }
@@ -153,6 +190,7 @@ router.post(
           totalTokens: 0,
           providerRequestId,
           metadata,
+          startedAtMs: t0,
           latencyMs: Date.now() - t0,
           status: "error",
           errorMessage: `${adapter.id} ${upstream.status}: ${errorText.slice(0, 500)}`,
@@ -292,6 +330,7 @@ router.post(
           reasoningTokens: lastUsage?.reasoningTokens ?? 0,
           providerRequestId,
           metadata,
+          startedAtMs: t0,
           latencyMs: Date.now() - t0,
           status: clientGone || streamError ? "error" : "ok",
           errorMessage: clientGone
@@ -328,6 +367,7 @@ router.post(
         reasoningTokens: usage.reasoningTokens ?? 0,
         providerRequestId,
         metadata,
+        startedAtMs: t0,
         latencyMs: Date.now() - t0,
         status: "ok",
         requestBody,
@@ -380,6 +420,7 @@ router.post(
         outputTokens: 0,
         totalTokens: 0,
         metadata,
+        startedAtMs: t0,
         latencyMs: Date.now() - t0,
         status: "error",
         errorMessage: message,
