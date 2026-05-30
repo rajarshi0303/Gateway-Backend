@@ -20,9 +20,12 @@ export interface RequestLogEntry {
   // JSONB for cost-attribution / tracing queries. Validated and size-capped
   // by the route before reaching here.
   metadata?: Record<string, string>;
-  // When the gateway began handling the request (route `t0`, ms epoch). Stored
-  // as started_at; completed_at is the DB insert time (≈ request end).
+  // When the gateway began handling the request (route `t0`, ms epoch),
+  // stored as started_at. Paired with latencyMs (AI/upstream time) this is
+  // the full timing the system keeps — there is no gateway-completion column.
   startedAtMs: number;
+  // AI/upstream processing time in ms (measured from just before the provider
+  // fetch), NOT total gateway time. Stored as latency_ms.
   latencyMs: number;
   status: "ok" | "error";
   errorMessage?: string;

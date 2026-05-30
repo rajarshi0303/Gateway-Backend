@@ -60,6 +60,13 @@ router.post(
     // Resolved before the try so we can use them in the outer catch's logRequest.
     const provider: ProviderId = "openai";
     let resolvedModel = canonicalModel;
+    // Marks when we hand the request to the provider (just before fetch).
+    // latency_ms is measured from here so it reflects the AI/upstream time
+    // only, excluding gateway setup (org lookup, key decrypt). Stays null on
+    // pre-upstream failures (unknown model, missing key) → latency_ms = 0.
+    let upstreamStartMs: number | null = null;
+    const upstreamLatencyMs = () =>
+      upstreamStartMs === null ? 0 : Date.now() - upstreamStartMs;
 
     try {
       // Model guard. The Responses API is OpenAI-only; reuse the registry to
@@ -84,7 +91,7 @@ router.post(
           totalTokens: 0,
           metadata,
           startedAtMs: t0,
-          latencyMs: Date.now() - t0,
+          latencyMs: upstreamLatencyMs(),
           status: "error",
           errorMessage: `unknown_model: ${canonicalModel}`,
           requestBody,
@@ -113,7 +120,7 @@ router.post(
           totalTokens: 0,
           metadata,
           startedAtMs: t0,
-          latencyMs: Date.now() - t0,
+          latencyMs: upstreamLatencyMs(),
           status: "error",
           errorMessage: `unsupported_provider: Responses API is OpenAI-only (model routed to ${selection.adapter.id})`,
           requestBody,
@@ -145,7 +152,7 @@ router.post(
           totalTokens: 0,
           metadata,
           startedAtMs: t0,
-          latencyMs: Date.now() - t0,
+          latencyMs: upstreamLatencyMs(),
           status: "error",
           errorMessage: "missing_provider_key: no openai API key configured",
           requestBody,
@@ -162,6 +169,7 @@ router.post(
         pickForwardedHeaders(req),
       );
 
+      upstreamStartMs = Date.now();
       const upstream = await fetchWithRetry(upstreamReq.url, {
         method: "POST",
         headers: upstreamReq.headers,
@@ -200,7 +208,7 @@ router.post(
           providerRequestId,
           metadata,
           startedAtMs: t0,
-          latencyMs: Date.now() - t0,
+          latencyMs: upstreamLatencyMs(),
           status: "error",
           errorMessage: `openai ${upstream.status}: ${errorText.slice(0, 500)}`,
           requestBody,
@@ -325,7 +333,7 @@ router.post(
           providerRequestId,
           metadata,
           startedAtMs: t0,
-          latencyMs: Date.now() - t0,
+          latencyMs: upstreamLatencyMs(),
           status: clientGone || streamError ? "error" : "ok",
           errorMessage: clientGone
             ? "client_disconnected"
@@ -364,7 +372,7 @@ router.post(
         providerRequestId,
         metadata,
         startedAtMs: t0,
-        latencyMs: Date.now() - t0,
+        latencyMs: upstreamLatencyMs(),
         status: "ok",
         requestBody,
         responseBody: logPayloads ? providerJson : undefined,
@@ -404,7 +412,7 @@ router.post(
         totalTokens: 0,
         metadata,
         startedAtMs: t0,
-        latencyMs: Date.now() - t0,
+        latencyMs: upstreamLatencyMs(),
         status: "error",
         errorMessage: message,
         requestBody,
