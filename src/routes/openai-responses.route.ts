@@ -1,5 +1,4 @@
 import { Router, Request, Response, NextFunction } from "express";
-import { requireGatewayAuth } from "../middleware/gateway-auth";
 import { getDecryptedProviderKey } from "../services/provider-keys.service";
 import { logRequest } from "../logging/request-log";
 import { selectAdapter } from "../providers/registry";
@@ -22,8 +21,6 @@ import {
 // native SSE is exactly what the client's Responses SDK expects. Non-OpenAI
 // models are rejected early — only OpenAI has a Responses API.
 const router = Router();
-
-router.use(requireGatewayAuth);
 
 router.post(
   "/v1/responses",

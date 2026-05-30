@@ -167,3 +167,20 @@ export function buildResponsesUpstream(
     body: JSON.stringify(rest),
   };
 }
+
+// GET /v1/models — list available OpenAI models. No body; returns url + headers
+// only (the shared UpstreamRequest type carries a body, which doesn't apply to
+// a GET). The route forwards OpenAI's response verbatim.
+export function buildModelsUpstream(
+  apiKey: string,
+  forwardedHeaders: Record<string, string> = {},
+): { url: string; headers: Record<string, string> } {
+  return {
+    url: `${OPENAI_BASE}/models`,
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+      ...forwardedHeaders,
+    },
+  };
+}
