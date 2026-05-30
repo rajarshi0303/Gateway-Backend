@@ -4,10 +4,12 @@ import { clerkMiddleware } from "@clerk/express";
 import { env } from "./config/env";
 import { supabase } from "./config/supabase";
 import { requireOrg } from "./middleware/clerk-auth";
+import { requireGatewayAuth } from "./middleware/gateway-auth";
 import providerKeysRouter from "./routes/provider-keys.route";
 import apiKeysRouter from "./routes/api-keys.route";
 import openaiProxyRouter from "./routes/openai-proxy.route";
 import openaiResponsesRouter from "./routes/openai-responses.route";
+import openaiModelsRouter from "./routes/openai-models.route";
 
 const app = express();
 
@@ -35,8 +37,15 @@ app.get("/me", requireOrg, (req: Request, res: Response) => {
 
 app.use("/provider-keys", providerKeysRouter);
 app.use("/api-keys", apiKeysRouter);
+// Authenticate the whole /openai surface once. Mounting several routers on the
+// same path runs each router's middleware until a route matches, so a per-router
+// requireGatewayAuth ran 1–3× per request (3× for /v1/models). One mount here
+// means exactly one gateway-key lookup per request, and req.gateway persists to
+// whichever router ultimately matches.
+app.use("/openai", requireGatewayAuth);
 app.use("/openai", openaiProxyRouter);
 app.use("/openai", openaiResponsesRouter);
+app.use("/openai", openaiModelsRouter);
 
 app.use((err: unknown, _req: Request, res: Response, _next: express.NextFunction) => {
   console.error("Unhandled error:", err);

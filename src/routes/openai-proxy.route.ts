@@ -1,5 +1,4 @@
 import { Router, Request, Response, NextFunction } from "express";
-import { requireGatewayAuth } from "../middleware/gateway-auth";
 import { getDecryptedProviderKey } from "../services/provider-keys.service";
 import { logRequest } from "../logging/request-log";
 import { selectAdapter } from "../providers/registry";
@@ -14,8 +13,6 @@ import {
 } from "./proxy-shared";
 
 const router = Router();
-
-router.use(requireGatewayAuth);
 
 function pickProviderOverride(body: OpenAIShapedRequest): ProviderId | undefined {
   // If the caller specified a provider_options block, use its sole key as the
