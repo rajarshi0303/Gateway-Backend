@@ -7,6 +7,13 @@ import type { OpenAIShapedRequest } from "../providers/types";
 // o3-pro is expected to use OpenAI's background mode rather than this path.
 export const UPSTREAM_TIMEOUT_MS = 300_000;
 
+// Upper bound on the streamed response text accumulated for opt-in payload
+// logging. Past this we stop accumulating and flag the stored payload
+// `truncated`, so a pathologically long stream can't grow process memory or
+// produce an oversized request_log_payloads.response_body row without bound.
+// Request bodies are already bounded by the 25mb express.json limit (index.ts).
+export const MAX_PAYLOAD_CAPTURE_CHARS = 2_000_000;
+
 // Rate-limit and retry-timing headers that SDKs rely on for adaptive
 // concurrency. Forward them verbatim from any upstream that emits them.
 //   * retry-after — universal, used by both OpenAI and Anthropic
