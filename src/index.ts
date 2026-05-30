@@ -7,6 +7,7 @@ import { requireOrg } from "./middleware/clerk-auth";
 import providerKeysRouter from "./routes/provider-keys.route";
 import apiKeysRouter from "./routes/api-keys.route";
 import openaiProxyRouter from "./routes/openai-proxy.route";
+import openaiResponsesRouter from "./routes/openai-responses.route";
 
 const app = express();
 
@@ -35,6 +36,7 @@ app.get("/me", requireOrg, (req: Request, res: Response) => {
 app.use("/provider-keys", providerKeysRouter);
 app.use("/api-keys", apiKeysRouter);
 app.use("/openai", openaiProxyRouter);
+app.use("/openai", openaiResponsesRouter);
 
 app.use((err: unknown, _req: Request, res: Response, _next: express.NextFunction) => {
   console.error("Unhandled error:", err);

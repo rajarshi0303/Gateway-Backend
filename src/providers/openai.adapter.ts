@@ -5,7 +5,7 @@ import type {
   UpstreamRequest,
 } from "./types";
 
-const OPENAI_BASE = "https://api.openai.com/v1";
+export const OPENAI_BASE = "https://api.openai.com/v1";
 
 // Pass-through headers callers may set when using the OpenAI SDK.
 const PASSTHROUGH_HEADERS = ["openai-organization", "openai-project", "openai-beta"];
@@ -111,3 +111,59 @@ export const openaiAdapter: ProviderAdapter = {
     },
   },
 };
+
+// ---------------------------------------------------------------------------
+// Responses API (POST /v1/responses)
+//
+// OpenAI-only passthrough surface used by the dedicated responses route. The
+// Responses API is NOT a superset of Chat Completions: its usage object uses
+// input_tokens/output_tokens/total_tokens (not prompt_/completion_tokens) with
+// nested *_details, so it needs its own normalizer. Streaming usage arrives
+// only in the `response.completed` event (`event.response.usage`).
+// ---------------------------------------------------------------------------
+
+interface OpenAIResponsesUsage {
+  input_tokens?: number;
+  output_tokens?: number;
+  total_tokens?: number;
+  input_tokens_details?: {
+    cached_tokens?: number;
+  };
+  output_tokens_details?: {
+    reasoning_tokens?: number;
+  };
+}
+
+export function normalizeResponsesUsage(u: OpenAIResponsesUsage): NormalizedUsage {
+  const inputTokens = u.input_tokens ?? 0;
+  const outputTokens = u.output_tokens ?? 0;
+  return {
+    inputTokens,
+    outputTokens,
+    totalTokens: u.total_tokens ?? inputTokens + outputTokens,
+    cachedInputTokens: u.input_tokens_details?.cached_tokens ?? 0,
+    reasoningTokens: u.output_tokens_details?.reasoning_tokens ?? 0,
+  };
+}
+
+// Build the upstream POST /v1/responses request. The body is forwarded
+// verbatim (the Responses schema is the client's responsibility), minus the
+// gateway-only `provider_options` envelope. No stream_options.include_usage
+// injection — Responses always reports usage in the `response.completed` event.
+export function buildResponsesUpstream(
+  req: OpenAIShapedRequest,
+  apiKey: string,
+  forwardedHeaders: Record<string, string> = {},
+): UpstreamRequest {
+  const { provider_options: _drop, ...rest } = req;
+
+  return {
+    url: `${OPENAI_BASE}/responses`,
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+      ...forwardedHeaders,
+    },
+    body: JSON.stringify(rest),
+  };
+}

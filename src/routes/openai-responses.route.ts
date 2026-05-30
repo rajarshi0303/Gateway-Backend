@@ -1,0 +1,320 @@
+import { Router, Request, Response, NextFunction } from "express";
+import { requireGatewayAuth } from "../middleware/gateway-auth";
+import { getDecryptedProviderKey } from "../services/provider-keys.service";
+import { logRequest } from "../logging/request-log";
+import { selectAdapter } from "../providers/registry";
+import {
+  buildResponsesUpstream,
+  normalizeResponsesUsage,
+} from "../providers/openai.adapter";
+import { fetchWithRetry } from "../lib/fetch-retry";
+import type { NormalizedUsage, OpenAIShapedRequest, ProviderId } from "../providers/types";
+import {
+  UPSTREAM_TIMEOUT_MS,
+  forwardObservabilityHeaders,
+  pickForwardedHeaders,
+  pickMetadata,
+} from "./proxy-shared";
+
+// OpenAI-only passthrough for POST /openai/v1/responses. Mirrors the chat
+// route's passthrough path (auth, abort/timeout, header forwarding, retry,
+// logging) but targets OpenAI's Responses API and never translates: OpenAI's
+// native SSE is exactly what the client's Responses SDK expects. Non-OpenAI
+// models are rejected early — only OpenAI has a Responses API.
+const router = Router();
+
+router.use(requireGatewayAuth);
+
+router.post(
+  "/v1/responses",
+  async (req: Request, res: Response, _next: NextFunction) => {
+    const orgId = req.gateway!.orgId;
+    const userId = req.gateway!.userId;
+    const t0 = Date.now();
+
+    const body = (req.body ?? {}) as OpenAIShapedRequest;
+    const canonicalModel = typeof body.model === "string" ? body.model : "unknown";
+    const isStreaming = body.stream === true;
+    // Caller tags for cost-attribution / tracing. OpenAI's Responses API
+    // natively supports `metadata`, so it's left on the forwarded body; we only
+    // read it here for our own request_logs row.
+    const metadata = pickMetadata(body);
+
+    // Single AbortController governs the upstream fetch + stream reader. Trips
+    // on either timeout or client disconnect. `timedOut` is set by the timer so
+    // the catch block can distinguish 504 from 499.
+    const controller = new AbortController();
+    let timedOut = false;
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, UPSTREAM_TIMEOUT_MS);
+    const onClientClose = () => controller.abort();
+    req.on("close", onClientClose);
+
+    // Resolved before the try so we can use them in the outer catch's logRequest.
+    const provider: ProviderId = "openai";
+    let resolvedModel = canonicalModel;
+
+    try {
+      // Model guard. The Responses API is OpenAI-only; reuse the registry to
+      // resolve the model (honouring an `openai/`-prefixed name) and reject
+      // anything that routes to another provider before any upstream call.
+      const selection = selectAdapter(canonicalModel);
+      if (!selection) {
+        res.status(400).json({
+          error: {
+            message: `Unknown model: ${canonicalModel}`,
+            type: "invalid_request_error",
+            code: "unknown_model",
+          },
+        });
+        return;
+      }
+      if (selection.adapter.id !== "openai") {
+        res.status(400).json({
+          error: {
+            message:
+              "The Responses API is only supported for OpenAI models on this gateway.",
+            type: "invalid_request_error",
+            code: "unsupported_provider",
+          },
+        });
+        return;
+      }
+      const providerModel = selection.providerModel;
+      resolvedModel = providerModel;
+
+      const apiKey = await getDecryptedProviderKey({ orgId, provider });
+      if (!apiKey) {
+        res.status(400).json({
+          error: {
+            message: "No openai API key configured for this organization.",
+            type: "configuration_error",
+            code: "missing_provider_key",
+          },
+        });
+        return;
+      }
+
+      const upstreamReq = buildResponsesUpstream(
+        { ...body, model: providerModel },
+        apiKey,
+        pickForwardedHeaders(req),
+      );
+
+      const upstream = await fetchWithRetry(upstreamReq.url, {
+        method: "POST",
+        headers: upstreamReq.headers,
+        body: upstreamReq.body,
+        signal: controller.signal,
+      });
+
+      const providerRequestId = forwardObservabilityHeaders(upstream, res);
+      res.status(upstream.status);
+      const upstreamContentType = upstream.headers.get("content-type");
+
+      // Error path — log and forward. For streaming clients, wrap the error as
+      // a synthetic SSE event so their SSE parser doesn't choke on JSON.
+      if (!upstream.ok) {
+        const errorText = await upstream.text();
+        if (isStreaming) {
+          res.setHeader("Content-Type", "text/event-stream");
+          res.setHeader("Cache-Control", "no-cache");
+          res.setHeader("Connection", "keep-alive");
+          const payload = errorText.length > 0 ? errorText : `{"status":${upstream.status}}`;
+          res.write(`event: error\ndata: ${payload.replace(/\n/g, "\\n")}\n\n`);
+          res.write(`data: [DONE]\n\n`);
+          res.end();
+        } else {
+          if (upstreamContentType) res.setHeader("Content-Type", upstreamContentType);
+          res.send(errorText);
+        }
+        await logRequest({
+          orgId,
+          userId,
+          provider,
+          model: providerModel,
+          inputTokens: 0,
+          outputTokens: 0,
+          totalTokens: 0,
+          providerRequestId,
+          metadata,
+          latencyMs: Date.now() - t0,
+          status: "error",
+          errorMessage: `openai ${upstream.status}: ${errorText.slice(0, 500)}`,
+        });
+        return;
+      }
+
+      // Success — forward upstream's Content-Type (SSE or JSON) unchanged since
+      // this is a pure passthrough.
+      if (upstreamContentType) res.setHeader("Content-Type", upstreamContentType);
+
+      // Streaming path. Write raw upstream bytes immediately to preserve
+      // latency, and observe SSE events only to extract usage / detect errors.
+      if (isStreaming && upstream.body) {
+        const reader = upstream.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let lastUsage: NormalizedUsage | null = null;
+        let clientGone = false;
+        // Set when upstream emits a terminal failure event mid-stream. The raw
+        // bytes are already forwarded; this only flags the log row.
+        let streamError: { message: string; type: string } | null = null;
+
+        try {
+          while (true) {
+            if (controller.signal.aborted) {
+              clientGone = true;
+              await reader.cancel().catch(() => {});
+              break;
+            }
+            const { done, value } = await reader.read();
+            if (done) break;
+
+            if (!res.write(value)) {
+              clientGone = true;
+              controller.abort();
+              await reader.cancel().catch(() => {});
+              break;
+            }
+
+            buffer += decoder.decode(value, { stream: true });
+            // SSE events are delimited by a blank line. Within an event,
+            // multiple data: lines are concatenated with "\n" per the spec.
+            let sep: number;
+            while ((sep = buffer.indexOf("\n\n")) !== -1) {
+              const event = buffer.slice(0, sep);
+              buffer = buffer.slice(sep + 2);
+              const dataLines: string[] = [];
+              for (const rawLine of event.split("\n")) {
+                const line = rawLine.replace(/\r$/, "");
+                if (line.startsWith("data:")) {
+                  dataLines.push(line.slice(5).replace(/^ /, ""));
+                }
+              }
+              if (dataLines.length === 0) continue;
+              const data = dataLines.join("\n");
+              if (data === "[DONE]") continue;
+
+              try {
+                const parsed = JSON.parse(data) as {
+                  type?: string;
+                  response?: { usage?: Parameters<typeof normalizeResponsesUsage>[0] };
+                  error?: { message?: string; type?: string };
+                };
+                // Usage rides on the response object of terminal events
+                // (response.completed / .incomplete / .failed).
+                if (parsed.response?.usage) {
+                  lastUsage = normalizeResponsesUsage(parsed.response.usage);
+                }
+                if (
+                  (parsed.type === "response.failed" || parsed.type === "error") &&
+                  !streamError
+                ) {
+                  streamError = {
+                    message: parsed.error?.message ?? "openai responses stream error",
+                    type: parsed.error?.type ?? parsed.type,
+                  };
+                }
+              } catch {
+                // Non-JSON data line — ignore (passthrough already forwarded it).
+              }
+            }
+          }
+        } finally {
+          if (!res.writableEnded) res.end();
+        }
+
+        await logRequest({
+          orgId,
+          userId,
+          provider,
+          model: providerModel,
+          inputTokens: lastUsage?.inputTokens ?? 0,
+          outputTokens: lastUsage?.outputTokens ?? 0,
+          totalTokens: lastUsage?.totalTokens ?? 0,
+          cachedInputTokens: lastUsage?.cachedInputTokens ?? 0,
+          reasoningTokens: lastUsage?.reasoningTokens ?? 0,
+          providerRequestId,
+          metadata,
+          latencyMs: Date.now() - t0,
+          status: clientGone || streamError ? "error" : "ok",
+          errorMessage: clientGone
+            ? "client_disconnected"
+            : streamError
+            ? `${streamError.type}: ${streamError.message}`
+            : undefined,
+        });
+        return;
+      }
+
+      // Non-streaming path — forward the JSON body verbatim and surface usage.
+      const providerJson = (await upstream.json()) as {
+        usage?: Parameters<typeof normalizeResponsesUsage>[0];
+      };
+      const usage = normalizeResponsesUsage(providerJson.usage ?? {});
+      res.json(providerJson);
+
+      await logRequest({
+        orgId,
+        userId,
+        provider,
+        model: providerModel,
+        inputTokens: usage.inputTokens,
+        outputTokens: usage.outputTokens,
+        totalTokens: usage.totalTokens,
+        cachedInputTokens: usage.cachedInputTokens ?? 0,
+        reasoningTokens: usage.reasoningTokens ?? 0,
+        providerRequestId,
+        metadata,
+        latencyMs: Date.now() - t0,
+        status: "ok",
+      });
+    } catch (err) {
+      const aborted = controller.signal.aborted;
+      const message = timedOut
+        ? `Upstream timeout after ${UPSTREAM_TIMEOUT_MS}ms`
+        : aborted
+        ? "client_disconnected"
+        : err instanceof Error
+        ? err.message
+        : String(err);
+
+      if (!res.headersSent) {
+        const status = timedOut ? 504 : aborted ? 499 : 502;
+        res.status(status).json({
+          error: {
+            message: timedOut
+              ? message
+              : aborted
+              ? "Client closed request."
+              : `Upstream request failed: ${message}`,
+            type: "gateway_error",
+          },
+        });
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+      await logRequest({
+        orgId,
+        userId,
+        provider,
+        model: resolvedModel,
+        inputTokens: 0,
+        outputTokens: 0,
+        totalTokens: 0,
+        metadata,
+        latencyMs: Date.now() - t0,
+        status: "error",
+        errorMessage: message,
+      });
+    } finally {
+      clearTimeout(timeout);
+      req.off("close", onClientClose);
+    }
+  },
+);
+
+export default router;
