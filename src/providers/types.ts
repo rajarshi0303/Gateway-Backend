@@ -70,6 +70,14 @@ export interface OpenAIShapedRequest {
   stream?: boolean;
   stream_options?: Record<string, unknown>;
   provider_options?: Partial<Record<ProviderId, Record<string, unknown>>>;
+  // Gateway-only reliability layer (src/lib/fallback.ts). Stripped from the body
+  // before it's forwarded upstream — providers never see these. Documented here
+  // for typing; the strip in extractReliabilityConfig is what enforces removal.
+  fallback?: {
+    enabled?: boolean;
+    targets?: { provider: ProviderId; model: string }[];
+  };
+  retry?: { maxAttempts?: number };
   [key: string]: unknown;
 }
 

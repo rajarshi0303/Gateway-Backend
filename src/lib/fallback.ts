@@ -1,0 +1,370 @@
+// Reliability layer: per-request retry + provider fallback for the OpenAI proxy.
+//
+// `executeWithFallback` owns the attempt loop — it resolves each target's
+// adapter + key, builds the upstream request, and calls `fetchWithRetry`
+// (which does the per-attempt HTTP/network retries). On a fallback-eligible
+// failure it logs the failed attempt and tries the next target. It returns the
+// FIRST successful response, or the terminal failure for the route to forward.
+//
+// Hard invariant: this module NEVER writes to the Express response. The route
+// is the sole writer and only runs after the loop returns, so fallback can
+// only ever happen before the first byte reaches the client (pre-first-byte).
+
+import type { Request } from "express";
+import { ProviderValidationError } from "../providers/types";
+import type {
+  OpenAIShapedRequest,
+  ProviderAdapter,
+  ProviderId,
+  UpstreamRequest,
+} from "../providers/types";
+import { selectAdapter } from "../providers/registry";
+import { getDecryptedProviderKey } from "../services/provider-keys.service";
+import { fetchWithRetry } from "./fetch-retry";
+import { pickForwardedHeaders } from "../routes/proxy-shared";
+
+export interface FallbackTarget {
+  provider: ProviderId;
+  model: string;
+}
+
+export interface ReliabilityConfig {
+  fallback?: { enabled?: boolean; targets?: FallbackTarget[] };
+  retry?: { maxAttempts?: number };
+}
+
+interface Attempt {
+  // The explicit provider override for this target. Undefined for the primary
+  // when the caller didn't pin one (provider is then inferred from the model).
+  provider: ProviderId | undefined;
+  model: string;
+  isPrimary: boolean;
+}
+
+// Mutated by the orchestrator so the route's catch block and terminal log row
+// reflect the attempt that actually ran last (even when an error is thrown).
+export interface AttemptCtx {
+  resolvedProvider: ProviderId;
+  resolvedModel: string;
+  upstreamStartMs: number | null;
+}
+
+// Per-attempt failure surfaced to the route's logger for an intermediate
+// (failed-over or skipped) attempt. The route fills in the shared fields
+// (org/user/metadata/payload/timing-origin) and writes one request_logs row.
+export interface AttemptFailure {
+  provider: string;
+  model: string;
+  latencyMs: number;
+  errorMessage: string;
+  providerRequestId?: string;
+  // Body text for opt-in payload logging (the upstream error response, if any).
+  responseError?: string;
+}
+
+export type FallbackResult =
+  | { kind: "response"; adapter: ProviderAdapter; providerModel: string; upstream: Response }
+  | { kind: "preflight"; status: 400; code: string; message: string; provider: string; model: string };
+
+const MIN_ATTEMPTS = 1;
+const MAX_ATTEMPTS = 5;
+// Upper bound on the upstream error body we keep in an intermediate log row.
+const MAX_LOGGED_ERROR_CHARS = 500;
+// Upper bound on caller-supplied fallback targets. The targets array is fully
+// client-controlled; without a cap a failing primary plus a large list could
+// amplify one inbound request into many sequential upstream calls (cost against
+// the org's own keys) and many intermediate request_logs inserts. Extras past
+// this bound are dropped (with a warning) rather than rejecting the request.
+const MAX_FALLBACK_TARGETS = 5;
+
+// A request can carry a sole-key `provider_options` envelope as an explicit
+// provider override (the routing escape hatch). Moved here from the route so
+// the orchestrator can derive the primary provider.
+export function pickProviderOverride(body: OpenAIShapedRequest): ProviderId | undefined {
+  const opts = body.provider_options;
+  if (!opts) return undefined;
+  const keys = Object.keys(opts) as ProviderId[];
+  return keys.length === 1 ? keys[0] : undefined;
+}
+
+// Pull the gateway-only `fallback`/`retry` fields off the body. cleanBody is
+// what every attempt forwards upstream — providers must never see these
+// (OpenAI rejects unknown top-level fields; Anthropic would drop them anyway).
+export function extractReliabilityConfig(body: OpenAIShapedRequest): {
+  cleanBody: OpenAIShapedRequest;
+  config: ReliabilityConfig;
+} {
+  const { fallback, retry, ...rest } = body as OpenAIShapedRequest & {
+    fallback?: ReliabilityConfig["fallback"];
+    retry?: ReliabilityConfig["retry"];
+  };
+  return { cleanBody: rest as OpenAIShapedRequest, config: { fallback, retry } };
+}
+
+// Ordered attempt list: [primary, ...enabled+well-formed fallback targets].
+// Malformed targets (missing provider/model) are dropped here; targets naming
+// an unsupported provider or unknown model are kept and skipped+logged at run
+// time so the reason is visible per request.
+export function buildAttemptList(
+  primaryModel: string,
+  override: ProviderId | undefined,
+  config: ReliabilityConfig,
+): Attempt[] {
+  const attempts: Attempt[] = [{ provider: override, model: primaryModel, isPrimary: true }];
+
+  if (config.fallback?.enabled && Array.isArray(config.fallback.targets)) {
+    const targets = config.fallback.targets;
+    if (targets.length > MAX_FALLBACK_TARGETS) {
+      // Surface the truncation so a silently-dropped target is debuggable
+      // rather than looking like the fallback chain was never configured.
+      console.warn(
+        `fallback: ${targets.length} targets supplied, capping at ${MAX_FALLBACK_TARGETS}; extras dropped.`,
+      );
+    }
+    for (const t of targets.slice(0, MAX_FALLBACK_TARGETS)) {
+      if (t && typeof t.provider === "string" && typeof t.model === "string") {
+        attempts.push({ provider: t.provider as ProviderId, model: t.model, isPrimary: false });
+      }
+    }
+  }
+  return attempts;
+}
+
+function clampMaxAttempts(n: number | undefined): number | undefined {
+  if (typeof n !== "number" || !Number.isFinite(n)) return undefined; // → fetch-retry default
+  return Math.min(MAX_ATTEMPTS, Math.max(MIN_ATTEMPTS, Math.floor(n)));
+}
+
+// Same transient class fetch-retry already retried at the HTTP layer: if it was
+// worth retrying on one provider, it's worth failing over to another.
+//
+// 4xx client errors are deliberately NOT eligible (except 429). In particular a
+// primary 401/403 (bad/revoked/missing-scope key) is terminal: it's a config
+// error that another provider can't fix, and failing over would silently mask a
+// broken key instead of surfacing it to the operator. Only 429 and transient
+// 5xx (≠501) fail over.
+function isFallbackEligibleStatus(status: number): boolean {
+  return status === 429 || (status >= 500 && status !== 501);
+}
+
+function readRequestId(r: Response): string | undefined {
+  return r.headers.get("x-request-id") ?? r.headers.get("request-id") ?? undefined;
+}
+
+export async function executeWithFallback(args: {
+  attempts: Attempt[];
+  cleanBody: OpenAIShapedRequest;
+  maxAttempts?: number;
+  controller: AbortController;
+  req: Request;
+  orgId: string;
+  ctx: AttemptCtx;
+  logIntermediate: (failure: AttemptFailure) => Promise<void>;
+}): Promise<FallbackResult> {
+  const { attempts, cleanBody, controller, req, orgId, ctx, logIntermediate } = args;
+  const maxAttempts = clampMaxAttempts(args.maxAttempts);
+
+  // The most recent attempt that actually reached upstream and failed over.
+  // A fallback target is only ever reached after an earlier attempt failed at
+  // the network/HTTP layer, so if the loop later exhausts because every
+  // remaining target is *skipped* (unknown model, missing key, or a target the
+  // request can't be translated for), we surface THIS real error to the route
+  // instead of a misleading 400 no_valid_target — the original failure is
+  // retryable and the caller must see it as such.
+  let lastUpstreamFailure:
+    | { kind: "response"; adapter: ProviderAdapter; providerModel: string; upstream: Response }
+    | { kind: "error"; error: unknown; provider: ProviderId; model: string }
+    | null = null;
+
+  for (let i = 0; i < attempts.length; i++) {
+    const target = attempts[i];
+    const hasMore = i < attempts.length - 1;
+
+    // 1. Resolve adapter. selectAdapter returns null for unknown models and for
+    //    unsupported/unregistered providers (e.g. google) — both handled here.
+    const selection = selectAdapter(target.model, target.provider);
+    if (!selection) {
+      if (target.isPrimary) {
+        return {
+          kind: "preflight",
+          status: 400,
+          code: "unknown_model",
+          message: `Unknown model: ${target.model}`,
+          provider: target.provider ?? ctx.resolvedProvider,
+          model: target.model,
+        };
+      }
+      await logIntermediate({
+        provider: target.provider ?? "unknown",
+        model: target.model,
+        latencyMs: 0,
+        errorMessage: `fallback_skipped: unknown_model_or_unsupported_provider: ${target.provider ?? ""}/${target.model}`,
+      });
+      continue;
+    }
+    const { adapter, providerModel } = selection;
+    // Record the resolved target before the key check so a missing-key preflight
+    // (and any thrown ProviderValidationError) logs the right provider/model.
+    ctx.resolvedProvider = adapter.id;
+    ctx.resolvedModel = providerModel;
+
+    // 2. Fetch the org's key for this provider.
+    const apiKey = await getDecryptedProviderKey({ orgId, provider: adapter.id });
+    if (!apiKey) {
+      if (target.isPrimary) {
+        return {
+          kind: "preflight",
+          status: 400,
+          code: "missing_provider_key",
+          message: `No ${adapter.id} API key configured for this organization.`,
+          provider: adapter.id,
+          model: providerModel,
+        };
+      }
+      await logIntermediate({
+        provider: adapter.id,
+        model: providerModel,
+        latencyMs: 0,
+        errorMessage: `fallback_skipped: missing_provider_key: no ${adapter.id} API key configured`,
+      });
+      continue;
+    }
+
+    // 3. Build the upstream request from cleanBody (same reshaping the route did
+    //    inline). buildUpstream may throw ProviderValidationError — on the
+    //    primary it propagates (route returns 400, no fallback); on a fallback
+    //    target it's treated as a skip so the chain can continue (see catch).
+    let bodyForAdapter: OpenAIShapedRequest = cleanBody;
+    if (adapter.id !== "openai") {
+      const { metadata: _md, ...rest } = cleanBody;
+      bodyForAdapter = rest as OpenAIShapedRequest;
+    }
+    const requestForAdapter: OpenAIShapedRequest = { ...bodyForAdapter, model: providerModel };
+    let upstreamReq: UpstreamRequest;
+    try {
+      upstreamReq = adapter.buildUpstream(requestForAdapter, apiKey);
+    } catch (err) {
+      // A ProviderValidationError means the request can't be translated for THIS
+      // provider. On the primary it's a genuine 400 → propagate (route returns
+      // 400). On a fallback target it's just incompatible: skip+log and let the
+      // chain continue, so a primary blip doesn't get masked by the fallback's
+      // incompatibility. Any other (unexpected) error propagates regardless.
+      if (target.isPrimary || !(err instanceof ProviderValidationError)) throw err;
+      await logIntermediate({
+        provider: adapter.id,
+        model: providerModel,
+        latencyMs: 0,
+        errorMessage: `fallback_skipped: invalid_request_error: ${err.message}`,
+      });
+      continue;
+    }
+    if (adapter.id === "openai") {
+      Object.assign(upstreamReq.headers, pickForwardedHeaders(req));
+    }
+
+    // 4. Fire the upstream call. latency for this attempt is measured from here.
+    const attemptStart = Date.now();
+    ctx.upstreamStartMs = attemptStart;
+
+    let upstream: Response;
+    try {
+      upstream = await fetchWithRetry(
+        upstreamReq.url,
+        {
+          method: "POST",
+          headers: upstreamReq.headers,
+          body: upstreamReq.body,
+          signal: controller.signal,
+        },
+        { maxAttempts },
+      );
+    } catch (err) {
+      // Abort (shared deadline timeout or client disconnect) is terminal for the
+      // whole request, regardless of remaining targets — let the route classify it.
+      if (controller.signal.aborted) throw err;
+      // Network error after fetchWithRetry exhausted its own retries: fail over
+      // if we can, else propagate (route catch → 502).
+      if (hasMore) {
+        await logIntermediate({
+          provider: adapter.id,
+          model: providerModel,
+          latencyMs: Date.now() - attemptStart,
+          errorMessage: `fallback_failover: network_error: ${err instanceof Error ? err.message : String(err)}`,
+        });
+        // Remember the real failure: if every later target is skipped, this is
+        // what the route forwards (→ 502), not a generic 400.
+        lastUpstreamFailure = { kind: "error", error: err, provider: adapter.id, model: providerModel };
+        continue;
+      }
+      throw err;
+    }
+
+    // 5. Decide whether to fail over on the response status.
+    if (!upstream.ok) {
+      if (hasMore && isFallbackEligibleStatus(upstream.status)) {
+        // Drain the body (frees the socket) and capture it for the error log.
+        const errorText = await upstream.text().catch(() => "");
+        await logIntermediate({
+          provider: adapter.id,
+          model: providerModel,
+          latencyMs: Date.now() - attemptStart,
+          providerRequestId: readRequestId(upstream),
+          errorMessage: `fallback_failover: ${adapter.id} ${upstream.status}: ${errorText.slice(0, MAX_LOGGED_ERROR_CHARS)}`,
+          responseError: errorText,
+        });
+        // Remember the real upstream error (status + body + headers preserved).
+        // We've drained the original body to log it, so reconstruct an
+        // equivalent Response the route can forward verbatim if the fallback
+        // chain ends up exhausted by skips.
+        lastUpstreamFailure = {
+          kind: "response",
+          adapter,
+          providerModel,
+          upstream: new Response(errorText, {
+            status: upstream.status,
+            headers: upstream.headers,
+          }),
+        };
+        continue;
+      }
+      // Terminal: permanent client error (incl. 401/403), or a transient status
+      // with no targets left. The route forwards it via its !upstream.ok block
+      // (it reads the body), so we leave the body untouched here.
+      return { kind: "response", adapter, providerModel, upstream };
+    }
+
+    return { kind: "response", adapter, providerModel, upstream };
+  }
+
+  // The loop only reaches here when the primary failed over and every fallback
+  // target after it was skipped (unknown model / missing key / untranslatable).
+  // Surface the primary's (or last) REAL upstream failure rather than a
+  // misleading 400 — the failure was retryable and the caller must see it.
+  if (lastUpstreamFailure) {
+    if (lastUpstreamFailure.kind === "response") {
+      ctx.resolvedProvider = lastUpstreamFailure.adapter.id;
+      ctx.resolvedModel = lastUpstreamFailure.providerModel;
+      return {
+        kind: "response",
+        adapter: lastUpstreamFailure.adapter,
+        providerModel: lastUpstreamFailure.providerModel,
+        upstream: lastUpstreamFailure.upstream,
+      };
+    }
+    // Network failover with no HTTP response: re-throw so the route's catch
+    // classifies it (→ 502), with ctx pointing at the attempt that failed.
+    ctx.resolvedProvider = lastUpstreamFailure.provider;
+    ctx.resolvedModel = lastUpstreamFailure.model;
+    throw lastUpstreamFailure.error;
+  }
+
+  // Defensive: only reachable if `attempts` was somehow empty (no primary).
+  return {
+    kind: "preflight",
+    status: 400,
+    code: "no_valid_target",
+    message: "No valid provider target for this request.",
+    provider: ctx.resolvedProvider,
+    model: ctx.resolvedModel,
+  };
+}

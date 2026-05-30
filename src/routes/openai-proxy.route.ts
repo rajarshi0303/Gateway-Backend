@@ -1,29 +1,23 @@
 import { Router, Request, Response, NextFunction } from "express";
-import { getDecryptedProviderKey } from "../services/provider-keys.service";
 import { logRequest } from "../logging/request-log";
 import { getOrgLogPayloads } from "../services/org-settings.service";
-import { selectAdapter } from "../providers/registry";
-import { fetchWithRetry } from "../lib/fetch-retry";
 import { ProviderValidationError } from "../providers/types";
-import type { NormalizedUsage, OpenAIShapedRequest, ProviderId } from "../providers/types";
+import type { NormalizedUsage, OpenAIShapedRequest } from "../providers/types";
+import {
+  executeWithFallback,
+  extractReliabilityConfig,
+  buildAttemptList,
+  pickProviderOverride,
+} from "../lib/fallback";
+import type { AttemptCtx, AttemptFailure } from "../lib/fallback";
 import {
   UPSTREAM_TIMEOUT_MS,
   MAX_PAYLOAD_CAPTURE_CHARS,
   forwardObservabilityHeaders,
-  pickForwardedHeaders,
   pickMetadata,
 } from "./proxy-shared";
 
 const router = Router();
-
-function pickProviderOverride(body: OpenAIShapedRequest): ProviderId | undefined {
-  // If the caller specified a provider_options block, use its sole key as the
-  // explicit provider override. This is the escape hatch for routing.
-  const opts = body.provider_options;
-  if (!opts) return undefined;
-  const keys = Object.keys(opts) as ProviderId[];
-  return keys.length === 1 ? keys[0] : undefined;
-}
 
 router.post(
   "/v1/chat/completions",
@@ -33,23 +27,29 @@ router.post(
     const t0 = Date.now();
 
     const body = (req.body ?? {}) as OpenAIShapedRequest;
-    const canonicalModel = typeof body.model === "string" ? body.model : "unknown";
-    const isStreaming = body.stream === true;
+    // Pull the gateway-only fallback/retry config off the body. cleanBody is
+    // what every upstream attempt forwards; the original body is what we audit.
+    const { cleanBody, config } = extractReliabilityConfig(body);
+    const canonicalModel = typeof cleanBody.model === "string" ? cleanBody.model : "unknown";
+    const isStreaming = cleanBody.stream === true;
     // Caller tags for cost-attribution / tracing. Stripped from the upstream
     // body — this is gateway-level observability, not a provider param.
-    const metadata = pickMetadata(body);
+    const metadata = pickMetadata(cleanBody);
 
     // Per-org opt-in: persist full request/response bodies for debugging/audit.
     // Resolved once; gates both the request body we attach and whether we
-    // accumulate the streamed response. Off → zero extra work or memory.
+    // accumulate the streamed response. Off → zero extra work or memory. We log
+    // the ORIGINAL body (incl. fallback/retry) so the audit reflects what the
+    // caller actually sent.
     const logPayloads = await getOrgLogPayloads(orgId);
     const requestBody = logPayloads ? body : undefined;
 
-    // Single AbortController governs the upstream fetch + stream reader.
-    // Trips on either: timeout, or the client disconnecting. `timedOut` is
-    // set authoritatively by the timer so the catch block can distinguish
-    // timeout from client-disconnect without inspecting req.destroyed
-    // (which races with the close handler).
+    // Single AbortController governs every upstream attempt + the stream reader.
+    // Trips on either: the shared timeout deadline (covering the primary and all
+    // fallback attempts), or the client disconnecting. `timedOut` is set
+    // authoritatively by the timer so the catch block can distinguish timeout
+    // from client-disconnect without inspecting req.destroyed (which races with
+    // the close handler).
     const controller = new AbortController();
     let timedOut = false;
     const timeout = setTimeout(() => {
@@ -59,112 +59,90 @@ router.post(
     const onClientClose = () => controller.abort();
     req.on("close", onClientClose);
 
-    // Resolved before the try so we can use them in the outer catch's logRequest.
-    let resolvedProvider: ProviderId = "openai";
-    let resolvedModel = canonicalModel;
-    // Marks when we hand the request to the provider (just before fetch).
-    // latency_ms is measured from here so it reflects the AI/upstream time
-    // only, excluding gateway setup (org lookup, key decrypt, translation).
-    // Stays null on pre-upstream failures (unknown model, missing key) →
-    // latency_ms = 0, since the provider never ran.
-    let upstreamStartMs: number | null = null;
+    // Mutated by the orchestrator to reflect the attempt that ran last, so the
+    // catch block and terminal log row carry the right provider/model/latency
+    // even when an error is thrown. latency_ms is measured from each attempt's
+    // upstreamStartMs (AI/upstream time only, excluding gateway setup); it stays
+    // null on a pre-upstream failure (unknown model, missing key) → latency 0.
+    const ctx: AttemptCtx = {
+      resolvedProvider: "openai",
+      resolvedModel: canonicalModel,
+      upstreamStartMs: null,
+    };
     const upstreamLatencyMs = () =>
-      upstreamStartMs === null ? 0 : Date.now() - upstreamStartMs;
+      ctx.upstreamStartMs === null ? 0 : Date.now() - ctx.upstreamStartMs;
 
     try {
-      const override = pickProviderOverride(body);
-      const selection = selectAdapter(canonicalModel, override);
-      if (!selection) {
-        res.status(400).json({
-          error: {
-            message: `Unknown model: ${canonicalModel}`,
-            type: "invalid_request_error",
-            code: "unknown_model",
-          },
-        });
-        // Log the rejection so error-rate dashboards see client misconfigs.
-        // No provider resolved — fall back to the override hint or the default.
-        await logRequest({
+      const override = pickProviderOverride(cleanBody);
+      const attempts = buildAttemptList(canonicalModel, override, config);
+
+      // Logs an intermediate (skipped / failed-over) attempt as its own
+      // request_logs row (status="error", zero tokens). The terminal attempt is
+      // logged by the route's own success/error paths below.
+      const logIntermediate = (f: AttemptFailure): Promise<void> =>
+        logRequest({
           orgId,
           userId,
-          provider: override ?? resolvedProvider,
-          model: canonicalModel,
+          provider: f.provider,
+          model: f.model,
           inputTokens: 0,
           outputTokens: 0,
           totalTokens: 0,
+          providerRequestId: f.providerRequestId,
           metadata,
           startedAtMs: t0,
-          latencyMs: upstreamLatencyMs(),
+          latencyMs: f.latencyMs,
           status: "error",
-          errorMessage: `unknown_model: ${canonicalModel}`,
+          errorMessage: f.errorMessage,
           requestBody,
-          responseBody: logPayloads ? { error: `Unknown model: ${canonicalModel}` } : undefined,
+          responseBody: logPayloads ? { error: f.responseError ?? f.errorMessage } : undefined,
         });
-        return;
-      }
-      const { adapter, providerModel } = selection;
-      resolvedProvider = adapter.id;
-      // Log the actual upstream model name (without any `provider/` prefix)
-      // so analytics don't fragment by routing-syntax variation.
-      resolvedModel = providerModel;
 
-      const apiKey = await getDecryptedProviderKey({ orgId, provider: adapter.id });
-      if (!apiKey) {
-        res.status(400).json({
-          error: {
-            message: `No ${adapter.id} API key configured for this organization.`,
-            type: "configuration_error",
-            code: "missing_provider_key",
-          },
-        });
-        await logRequest({
-          orgId,
-          userId,
-          provider: adapter.id,
-          model: providerModel,
-          inputTokens: 0,
-          outputTokens: 0,
-          totalTokens: 0,
-          metadata,
-          startedAtMs: t0,
-          latencyMs: upstreamLatencyMs(),
-          status: "error",
-          errorMessage: `missing_provider_key: no ${adapter.id} API key configured`,
-          requestBody,
-          responseBody: logPayloads
-            ? { error: `No ${adapter.id} API key configured for this organization.` }
-            : undefined,
-        });
-        return;
-      }
-
-      // OpenAI natively supports a top-level `metadata` field (used in its
-      // dashboard), so forward it for that adapter. For everyone else, strip
-      // it — Anthropic rejects unknown top-level fields, and the gateway has
-      // already consumed metadata for its own logging.
-      let bodyForAdapter: OpenAIShapedRequest = body;
-      if (adapter.id !== "openai") {
-        const { metadata: _md, ...rest } = body;
-        bodyForAdapter = rest as OpenAIShapedRequest;
-      }
-      const requestForAdapter: OpenAIShapedRequest = {
-        ...bodyForAdapter,
-        model: providerModel,
-      };
-
-      const upstreamReq = adapter.buildUpstream(requestForAdapter, apiKey);
-      // OpenAI passthrough headers are only relevant for the OpenAI adapter.
-      if (adapter.id === "openai") {
-        Object.assign(upstreamReq.headers, pickForwardedHeaders(req));
-      }
-
-      upstreamStartMs = Date.now();
-      const upstream = await fetchWithRetry(upstreamReq.url, {
-        method: "POST",
-        headers: upstreamReq.headers,
-        body: upstreamReq.body,
-        signal: controller.signal,
+      const result = await executeWithFallback({
+        attempts,
+        cleanBody,
+        maxAttempts: config.retry?.maxAttempts,
+        controller,
+        req,
+        orgId,
+        ctx,
+        logIntermediate,
       });
+
+      // Pre-upstream failure on the primary (unknown model / missing key): the
+      // orchestrator never reached a provider. Mirror the prior 400 + log.
+      if (result.kind === "preflight") {
+        res.status(result.status).json({
+          error: {
+            message: result.message,
+            type:
+              result.code === "missing_provider_key"
+                ? "configuration_error"
+                : "invalid_request_error",
+            code: result.code,
+          },
+        });
+        await logRequest({
+          orgId,
+          userId,
+          provider: result.provider,
+          model: result.model,
+          inputTokens: 0,
+          outputTokens: 0,
+          totalTokens: 0,
+          metadata,
+          startedAtMs: t0,
+          latencyMs: upstreamLatencyMs(),
+          status: "error",
+          errorMessage: `${result.code}: ${result.message}`,
+          requestBody,
+          responseBody: logPayloads ? { error: result.message } : undefined,
+        });
+        return;
+      }
+
+      // Terminal attempt (first success, or the last failure to forward).
+      const { adapter, providerModel, upstream } = result;
 
       // Forward observability + rate-limit headers from upstream to client
       // before res.status (which doesn't flush, but kept consistent for
@@ -423,8 +401,8 @@ router.post(
       await logRequest({
         orgId,
         userId,
-        provider: resolvedProvider,
-        model: resolvedModel,
+        provider: ctx.resolvedProvider,
+        model: ctx.resolvedModel,
         inputTokens: 0,
         outputTokens: 0,
         totalTokens: 0,
