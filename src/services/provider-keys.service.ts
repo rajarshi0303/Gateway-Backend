@@ -20,10 +20,11 @@ export async function upsertProviderKey(params: {
   userId: string;
   provider: ProviderName;
   apiKey: string;
+  signal?: AbortSignal;
 }): Promise<SavedProviderKey> {
   const { encrypted, iv, authTag } = encrypt(params.apiKey);
 
-  const { data, error } = await supabase
+  const query = supabase
     .from("provider_keys")
     .upsert(
       {
@@ -37,19 +38,26 @@ export async function upsertProviderKey(params: {
       },
       { onConflict: "clerk_org_id,provider" }
     )
-    .select("id, provider, key_preview, created_at, updated_at")
-    .single();
+    .select("id, provider, key_preview, created_at, updated_at");
+
+  // .abortSignal() lives on the filter/transform builder, so apply it before .single().
+  const { data, error } = await (params.signal ? query.abortSignal(params.signal) : query).single();
 
   if (error) throw error;
   return data as SavedProviderKey;
 }
 
-export async function listProviderKeys(orgId: string): Promise<SavedProviderKey[]> {
-  const { data, error } = await supabase
+export async function listProviderKeys(
+  orgId: string,
+  signal?: AbortSignal
+): Promise<SavedProviderKey[]> {
+  const query = supabase
     .from("provider_keys")
     .select("id, provider, key_preview, created_at, updated_at")
     .eq("clerk_org_id", orgId)
     .order("created_at", { ascending: false });
+
+  const { data, error } = await (signal ? query.abortSignal(signal) : query);
 
   if (error) throw error;
   return (data ?? []) as SavedProviderKey[];
@@ -58,12 +66,15 @@ export async function listProviderKeys(orgId: string): Promise<SavedProviderKey[
 export async function deleteProviderKey(params: {
   orgId: string;
   provider: ProviderName;
+  signal?: AbortSignal;
 }): Promise<boolean> {
-  const { error, count } = await supabase
+  const query = supabase
     .from("provider_keys")
     .delete({ count: "exact" })
     .eq("clerk_org_id", params.orgId)
     .eq("provider", params.provider);
+
+  const { error, count } = await (params.signal ? query.abortSignal(params.signal) : query);
 
   if (error) throw error;
   return (count ?? 0) > 0;

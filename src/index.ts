@@ -1,4 +1,4 @@
-import express, { Request, Response } from "express";
+import express, { NextFunction, Request, Response } from "express";
 import cors from "cors";
 import { clerkMiddleware } from "@clerk/express";
 import { env } from "./config/env";
@@ -19,12 +19,41 @@ app.use(cors());
 app.use(express.json({ limit: "25mb" }));
 app.use(clerkMiddleware());
 
+// Handler/response timeout for the lightweight, non-/openai routes (/, /health,
+// /me, /provider-keys, /api-keys). Each does a Supabase round-trip, so a stalled
+// DB call would otherwise hold the connection open with no application bound —
+// server.requestTimeout (below) only covers request *receipt*, not how long a
+// handler runs. On timeout we abort an AbortController (cancelling the in-flight
+// PostgREST request, which cancels the underlying SQL statement) AND return 503,
+// so both the client connection and the DB work are bounded. Handlers reach the
+// signal via res.locals.abortSignal and forward it to PostgREST .abortSignal().
+// The /openai surface is exempt: it self-manages per-attempt and whole-request
+// deadlines and streams responses that legitimately outlast this window.
+const ROUTE_TIMEOUT_MS = 15_000;
+
+app.use((req: Request, res: Response, next: NextFunction) => {
+  if (req.path === "/openai" || req.path.startsWith("/openai/")) return next();
+  const ac = new AbortController();
+  res.locals.abortSignal = ac.signal;
+  const timer = setTimeout(() => {
+    ac.abort(); // cancel the in-flight Supabase round-trip
+    if (res.headersSent) return; // response already underway — let it finish
+    res.status(503).json({ error: "Request timed out" });
+  }, ROUTE_TIMEOUT_MS);
+  res.on("finish", () => clearTimeout(timer));
+  res.on("close", () => clearTimeout(timer));
+  next();
+});
+
 app.get("/", (_req: Request, res: Response) => {
   res.send("AI Gateway backend is running.");
 });
 
 app.get("/health", async (_req: Request, res: Response) => {
-  const { error } = await supabase.from("users").select("clerk_user_id").limit(1);
+  const query = supabase.from("users").select("clerk_user_id").limit(1);
+  const { error } = await (res.locals.abortSignal
+    ? query.abortSignal(res.locals.abortSignal)
+    : query);
   if (error) {
     return res.status(500).json({ status: "error", db: error.message });
   }
@@ -47,11 +76,28 @@ app.use("/openai", openaiProxyRouter);
 app.use("/openai", openaiResponsesRouter);
 app.use("/openai", openaiModelsRouter);
 
-app.use((err: unknown, _req: Request, res: Response, _next: express.NextFunction) => {
+app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+  // If the response already went out (e.g. the route-timeout middleware sent 503
+  // and then the aborted Supabase call rejected), let Express's default handler
+  // close the socket — a second write would only throw ERR_HTTP_HEADERS_SENT.
+  if (res.headersSent) return next(err);
   console.error("Unhandled error:", err);
   res.status(500).json({ error: "Internal server error" });
 });
 
-app.listen(env.PORT, () => {
+const server = app.listen(env.PORT, () => {
   console.log(`Server running on http://localhost:${env.PORT}`);
 });
+
+// Socket-level HTTP server hardening (applies to every route). These bound how
+// long the CLIENT may take to deliver its request — protection against slow /
+// malicious peers (slowloris, trickled bodies) that hold a connection open. They
+// do NOT bound handler execution time (see the route timeout middleware above).
+// headersTimeout and requestTimeout match the Node 18+ defaults; set explicitly
+// to document intent and survive future default changes. keepAliveTimeout below
+// is deliberately raised above its 5s default (see its own note).
+server.headersTimeout = 60_000; // receive complete request headers (slowloris guard)
+server.requestTimeout = 300_000; // receive the full request, incl. the 25mb body cap
+// Idle keep-alive. Kept above the common 60s load-balancer idle so the LB never
+// reuses a socket Node just closed (a classic source of sporadic 502s).
+server.keepAliveTimeout = 65_000;

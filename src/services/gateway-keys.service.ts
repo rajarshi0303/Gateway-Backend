@@ -18,10 +18,11 @@ export async function createGatewayKey(params: {
   orgId: string;
   userId: string;
   name: string;
+  signal?: AbortSignal;
 }): Promise<CreatedGatewayKey> {
   const { raw, hash, prefix, last4 } = generateGatewayKey();
 
-  const { data, error } = await supabase
+  const query = supabase
     .from("gateway_api_keys")
     .insert({
       clerk_org_id: params.orgId,
@@ -31,20 +32,27 @@ export async function createGatewayKey(params: {
       last4,
       created_by: params.userId,
     })
-    .select("id, name, key_prefix, last4, created_at, last_used_at")
-    .single();
+    .select("id, name, key_prefix, last4, created_at, last_used_at");
+
+  // .abortSignal() lives on the filter/transform builder, so apply it before .single().
+  const { data, error } = await (params.signal ? query.abortSignal(params.signal) : query).single();
 
   if (error) throw error;
   return { ...(data as GatewayKeyMetadata), key: raw };
 }
 
-export async function listGatewayKeys(orgId: string): Promise<GatewayKeyMetadata[]> {
-  const { data, error } = await supabase
+export async function listGatewayKeys(
+  orgId: string,
+  signal?: AbortSignal
+): Promise<GatewayKeyMetadata[]> {
+  const query = supabase
     .from("gateway_api_keys")
     .select("id, name, key_prefix, last4, created_at, last_used_at")
     .eq("clerk_org_id", orgId)
     .is("revoked_at", null)
     .order("created_at", { ascending: false });
+
+  const { data, error } = await (signal ? query.abortSignal(signal) : query);
 
   if (error) throw error;
   return (data ?? []) as GatewayKeyMetadata[];
@@ -53,13 +61,16 @@ export async function listGatewayKeys(orgId: string): Promise<GatewayKeyMetadata
 export async function revokeGatewayKey(params: {
   orgId: string;
   id: string;
+  signal?: AbortSignal;
 }): Promise<boolean> {
-  const { error, count } = await supabase
+  const query = supabase
     .from("gateway_api_keys")
     .update({ revoked_at: new Date().toISOString() }, { count: "exact" })
     .eq("clerk_org_id", params.orgId)
     .eq("id", params.id)
     .is("revoked_at", null);
+
+  const { error, count } = await (params.signal ? query.abortSignal(params.signal) : query);
 
   if (error) throw error;
   return (count ?? 0) > 0;

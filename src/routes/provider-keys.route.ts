@@ -22,7 +22,7 @@ router.use(requireOrg);
 
 router.get("/", async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const keys = await listProviderKeys(req.gateway!.orgId);
+    const keys = await listProviderKeys(req.gateway!.orgId, res.locals.abortSignal);
     res.json({ data: keys });
   } catch (err) {
     next(err);
@@ -41,6 +41,7 @@ router.post("/", async (req: Request, res: Response, next: NextFunction) => {
       userId: req.gateway!.userId!,
       provider: parsed.data.provider,
       apiKey: parsed.data.apiKey,
+      signal: res.locals.abortSignal,
     });
     res.status(201).json({ data: saved });
   } catch (err) {
@@ -58,6 +59,7 @@ router.delete("/:provider", async (req: Request, res: Response, next: NextFuncti
     const deleted = await deleteProviderKey({
       orgId: req.gateway!.orgId,
       provider: parsed.data.provider,
+      signal: res.locals.abortSignal,
     });
     if (!deleted) return res.status(404).json({ error: "Not found" });
     res.status(204).send();

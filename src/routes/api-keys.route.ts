@@ -21,7 +21,7 @@ router.use(requireOrg);
 
 router.get("/", async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const keys = await listGatewayKeys(req.gateway!.orgId);
+    const keys = await listGatewayKeys(req.gateway!.orgId, res.locals.abortSignal);
     res.json({ data: keys });
   } catch (err) {
     next(err);
@@ -39,6 +39,7 @@ router.post("/", async (req: Request, res: Response, next: NextFunction) => {
       orgId: req.gateway!.orgId,
       userId: req.gateway!.userId!,
       name: parsed.data.name,
+      signal: res.locals.abortSignal,
     });
     res.status(201).json({ data: created });
   } catch (err) {
@@ -56,6 +57,7 @@ router.delete("/:id", async (req: Request, res: Response, next: NextFunction) =>
     const ok = await revokeGatewayKey({
       orgId: req.gateway!.orgId,
       id: parsed.data.id,
+      signal: res.locals.abortSignal,
     });
     if (!ok) return res.status(404).json({ error: "Not found" });
     res.status(204).send();
