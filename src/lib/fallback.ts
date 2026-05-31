@@ -22,6 +22,11 @@ import { selectAdapter } from "../providers/registry";
 import { getDecryptedProviderKey } from "../services/provider-keys.service";
 import { fetchWithRetry } from "./fetch-retry";
 import {
+  extractRateLimitSnapshot,
+  classifyUpstreamError,
+} from "./rate-limit";
+import type { ErrorType, RateLimitSnapshot } from "./rate-limit";
+import {
   pickForwardedHeaders,
   createAttemptDeadline,
   DEFAULT_PER_ATTEMPT_TIMEOUT_MS,
@@ -53,6 +58,13 @@ export interface AttemptCtx {
   resolvedProvider: ProviderId;
   resolvedModel: string;
   upstreamStartMs: number | null;
+  // Set true when the terminal failure handed back to the route was ALREADY
+  // written as an intermediate failover row (the chain exhausted by skips after
+  // a real failure — see the re-surface block at the end of executeWithFallback).
+  // The route then omits provider_status_code/error_type/rate_limit on its
+  // terminal row, so that single failure isn't counted twice in the rate-limit /
+  // error_type dashboards. False on every normal terminal path.
+  alreadyLoggedTerminalFailure: boolean;
 }
 
 // Per-attempt failure surfaced to the route's logger for an intermediate
@@ -66,6 +78,14 @@ export interface AttemptFailure {
   providerRequestId?: string;
   // Body text for opt-in payload logging (the upstream error response, if any).
   responseError?: string;
+  // Rate-limit intelligence for this failed-over attempt. provider_status_code
+  // + error_type let the terminal/intermediate rows be aggregated without
+  // parsing error_message; rateLimit captures the normalized header snapshot
+  // (incl. retry-after) for an HTTP failover. All absent for a pre-upstream
+  // skip (unknown model / missing key / untranslatable) where no attempt ran.
+  providerStatusCode?: number;
+  errorType?: ErrorType;
+  rateLimit?: RateLimitSnapshot;
 }
 
 export type FallbackResult =
@@ -319,6 +339,7 @@ export async function executeWithFallback(args: {
           errorMessage: attemptTimedOut
             ? `fallback_failover: per_attempt_timeout: aborted after ${perAttemptTimeoutMs}ms`
             : `fallback_failover: network_error: ${err instanceof Error ? err.message : String(err)}`,
+          errorType: attemptTimedOut ? "timeout" : "network_error",
         });
         // Remember the real failure: if every later target is skipped, this is
         // what the route surfaces (timeout → 504, network → 502), not a 400.
@@ -349,6 +370,9 @@ export async function executeWithFallback(args: {
         deadline.dispose();
         // Drain the body (frees the socket) and capture it for the error log.
         const errorText = await upstream.text().catch(() => "");
+        // Capture rate-limit intelligence for this failed-over attempt before
+        // the original Response is discarded (headers stay readable post-drain).
+        const rateLimit = extractRateLimitSnapshot(upstream, adapter.id) ?? undefined;
         logIntermediate({
           provider: adapter.id,
           model: providerModel,
@@ -356,6 +380,9 @@ export async function executeWithFallback(args: {
           providerRequestId: readRequestId(upstream),
           errorMessage: `fallback_failover: ${adapter.id} ${upstream.status}: ${errorText.slice(0, MAX_LOGGED_ERROR_CHARS)}`,
           responseError: errorText,
+          providerStatusCode: upstream.status,
+          errorType: classifyUpstreamError(upstream.status, errorText),
+          rateLimit,
         });
         // Remember the real upstream error (status + body + headers preserved).
         // We've drained the original body to log it, so reconstruct an
@@ -386,6 +413,11 @@ export async function executeWithFallback(args: {
   // Surface the primary's (or last) REAL upstream failure rather than a
   // misleading 400 — the failure was retryable and the caller must see it.
   if (lastUpstreamFailure) {
+    // Every kind reachable here was already emitted as an intermediate failover
+    // row above (response at the 429/5xx failover, timeout/error at the
+    // network-failover branch). Flag it so the route's terminal log doesn't
+    // re-count the same failure in the rate-limit / error_type dashboards.
+    ctx.alreadyLoggedTerminalFailure = true;
     if (lastUpstreamFailure.kind === "response") {
       ctx.resolvedProvider = lastUpstreamFailure.adapter.id;
       ctx.resolvedModel = lastUpstreamFailure.providerModel;

@@ -4,6 +4,11 @@ import { getOrgLogPayloads } from "../services/org-settings.service";
 import { ProviderValidationError } from "../providers/types";
 import type { NormalizedUsage, OpenAIShapedRequest } from "../providers/types";
 import {
+  extractRateLimitSnapshot,
+  classifyUpstreamError,
+} from "../lib/rate-limit";
+import type { ErrorType } from "../lib/rate-limit";
+import {
   executeWithFallback,
   extractReliabilityConfig,
   buildAttemptList,
@@ -79,6 +84,7 @@ router.post(
       resolvedProvider: "openai",
       resolvedModel: canonicalModel,
       upstreamStartMs: null,
+      alreadyLoggedTerminalFailure: false,
     };
     const upstreamLatencyMs = () =>
       ctx.upstreamStartMs === null ? 0 : Date.now() - ctx.upstreamStartMs;
@@ -124,6 +130,9 @@ router.post(
               latencyMs: f.latencyMs,
               status: "error",
               errorMessage: f.errorMessage,
+              providerStatusCode: f.providerStatusCode,
+              errorType: f.errorType,
+              rateLimit: f.rateLimit,
               responseBody: logPayloads ? { error: f.responseError ?? f.errorMessage } : undefined,
             }),
           )
@@ -172,6 +181,8 @@ router.post(
           latencyMs: upstreamLatencyMs(),
           status: "error",
           errorMessage: `${result.code}: ${result.message}`,
+          errorType:
+            result.code === "missing_provider_key" ? "configuration" : "invalid_request",
           requestBody: logPayloads ? body : undefined,
           responseBody: logPayloads ? { error: result.message } : undefined,
         });
@@ -191,6 +202,12 @@ router.post(
       // before res.status (which doesn't flush, but kept consistent for
       // readability). Capture the request id for logging in both branches.
       const providerRequestId = forwardObservabilityHeaders(upstream, res);
+      // Normalized rate-limit header snapshot for this terminal response. The
+      // headers arrive with the response head (before any streamed body), so
+      // this is captured correctly for streaming and non-streaming alike.
+      // Provider remains the source of truth — this is observation only.
+      const rateLimit = extractRateLimitSnapshot(upstream, adapter.id);
+      const providerStatusCode = upstream.status;
       res.status(upstream.status);
       const upstreamContentType = upstream.headers.get("content-type");
 
@@ -224,6 +241,15 @@ router.post(
           latencyMs: upstreamLatencyMs(),
           status: "error",
           errorMessage: `${adapter.id} ${upstream.status}: ${errorText.slice(0, 500)}`,
+          // When this terminal response was re-surfaced from the fallback chain
+          // (every later target skipped), it was already written as an
+          // intermediate failover row with these same dimensions — omit them
+          // here so the failure is counted once, not twice, by the dashboards.
+          providerStatusCode: ctx.alreadyLoggedTerminalFailure ? undefined : providerStatusCode,
+          errorType: ctx.alreadyLoggedTerminalFailure
+            ? undefined
+            : classifyUpstreamError(upstream.status, errorText),
+          rateLimit: ctx.alreadyLoggedTerminalFailure ? undefined : rateLimit,
           requestBody,
           responseBody: logPayloads ? { error: errorText } : undefined,
         });
@@ -368,6 +394,13 @@ router.post(
             : streamError
             ? `${streamError.type}: ${streamError.message}`
             : undefined,
+          providerStatusCode,
+          errorType: clientGone
+            ? "client_disconnect"
+            : streamError
+            ? "upstream_error"
+            : undefined,
+          rateLimit,
           requestBody,
           responseBody: logPayloads
             ? {
@@ -400,6 +433,8 @@ router.post(
         startedAtMs: t0,
         latencyMs: upstreamLatencyMs(),
         status: "ok",
+        providerStatusCode,
+        rateLimit,
         requestBody,
         responseBody: logPayloads ? openaiJson : undefined,
       });
@@ -452,6 +487,20 @@ router.post(
       } else if (!res.writableEnded) {
         res.end();
       }
+      // Normalized classification for this gateway-level failure (no upstream
+      // HTTP response reached us here, so provider_status_code stays null).
+      // Re-thrown from an exhausted fallback chain (timeout/network)? The failing
+      // attempt was already logged as an intermediate row with its error_type, so
+      // leave it off here to avoid double-counting in the error_type dashboard.
+      const errorType: ErrorType | undefined = ctx.alreadyLoggedTerminalFailure
+        ? undefined
+        : validationErr
+        ? "invalid_request"
+        : timedOut || perAttemptTimeout
+        ? "timeout"
+        : aborted
+        ? "client_disconnect"
+        : "network_error";
       // Response already sent; resolve the payload flag only now (for logging).
       const logPayloads = await logPayloadsPromise;
       logRequestInBackground({
@@ -467,6 +516,7 @@ router.post(
         latencyMs: upstreamLatencyMs(),
         status: "error",
         errorMessage: message,
+        errorType,
         requestBody: logPayloads ? body : undefined,
         responseBody: logPayloads ? { error: message } : undefined,
       });

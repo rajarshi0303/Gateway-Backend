@@ -1,6 +1,7 @@
 import { supabase } from "../config/supabase";
 import { calculateCostUsd } from "../lib/pricing";
 import { runBackgroundTask } from "../lib/background-tasks";
+import type { ErrorType, RateLimitSnapshot } from "../lib/rate-limit";
 
 export interface RequestLogEntry {
   orgId: string;
@@ -30,6 +31,17 @@ export interface RequestLogEntry {
   latencyMs: number;
   status: "ok" | "error";
   errorMessage?: string;
+  // Upstream HTTP status of the terminal attempt (e.g. 200, 429, 503). Stored
+  // as provider_status_code. Null/absent when there was no HTTP response
+  // (timeout, client disconnect, network error, pre-upstream preflight).
+  providerStatusCode?: number | null;
+  // Normalized failure classification for analytics (rate_limit, timeout, …),
+  // stored as error_type. Absent/null on success.
+  errorType?: ErrorType | null;
+  // Normalized rate-limit header snapshot captured from the upstream response,
+  // stored as rate_limit (jsonb). Null/absent when the provider sent no
+  // recognized rate-limit headers (or there was no HTTP response).
+  rateLimit?: RateLimitSnapshot | null;
   // Full request/response bodies, written to request_log_payloads only when the
   // org has opted in (the route gates this). Undefined → no payload row written.
   requestBody?: unknown;
@@ -74,6 +86,9 @@ export async function logRequest(entry: RequestLogEntry): Promise<void> {
       latency_ms: entry.latencyMs,
       status: entry.status,
       error_message: entry.errorMessage ?? null,
+      provider_status_code: entry.providerStatusCode ?? null,
+      error_type: entry.errorType ?? null,
+      rate_limit: entry.rateLimit ?? null,
     })
     .select("id")
     .single();
