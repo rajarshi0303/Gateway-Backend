@@ -1,5 +1,6 @@
 import { supabase } from "../config/supabase";
 import { calculateCostUsd } from "../lib/pricing";
+import { runBackgroundTask } from "../lib/background-tasks";
 
 export interface RequestLogEntry {
   orgId: string;
@@ -98,4 +99,31 @@ export async function logRequest(entry: RequestLogEntry): Promise<void> {
       console.error("Failed to write request_log_payloads:", payloadError);
     }
   }
+}
+
+/**
+ * Fire-and-forget variant for the request hot path. Schedules the log write
+ * without awaiting it, so the request handler returns the moment the client
+ * response has been flushed instead of holding the async context (and a pooled
+ * DB connection) open for the duration of the insert. logRequest already
+ * swallows expected DB errors; the .catch here guards against any *unexpected*
+ * throw becoming an unhandledRejection (which crashes the process on Node ≥15).
+ *
+ * Safe only in this long-lived `app.listen` server, where the background write
+ * runs to completion after the handler returns. A serverless/edge runtime could
+ * freeze or recycle the process before the write lands — do NOT use it there
+ * without an explicit flush hook.
+ *
+ * Routed through `runBackgroundTask`, which (a) caps how many of these run
+ * concurrently so a degraded DB can't let detached writes grow the heap without
+ * bound, and (b) tracks them so the shutdown handler in index.ts can drain the
+ * in-flight tail before exit. A row is still best-effort: it may be dropped
+ * under extreme DB backpressure or if the drain window elapses on shutdown —
+ * never on the user's critical path.
+ */
+export function logRequestInBackground(entry: RequestLogEntry): void {
+  runBackgroundTask(
+    () => logRequest(entry),
+    (err) => console.error("Unexpected error in background logRequest:", err),
+  );
 }

@@ -1,6 +1,6 @@
 import { Router, Request, Response, NextFunction } from "express";
 import { getDecryptedProviderKey } from "../services/provider-keys.service";
-import { logRequest } from "../logging/request-log";
+import { logRequestInBackground } from "../logging/request-log";
 import { getOrgLogPayloads } from "../services/org-settings.service";
 import { selectAdapter } from "../providers/registry";
 import {
@@ -61,10 +61,15 @@ router.post(
     const metadata = pickMetadata(cleanBody);
 
     // Per-org opt-in: persist full request/response bodies for debugging/audit.
-    // Resolved once; gates both the request body we attach and whether we
-    // accumulate the streamed response. Off → zero extra work or memory.
-    const logPayloads = await getOrgLogPayloads(orgId);
-    const requestBody = logPayloads ? body : undefined;
+    // Gates both the request body we attach and whether we accumulate the
+    // streamed response. Off → zero extra work or memory.
+    //
+    // Kick the flag read off here but DON'T await it: it only needs orgId, so it
+    // runs concurrently with the provider-key fetch + the AI call instead of
+    // adding a serial DB round trip before them. Resolved (awaited) only at the
+    // terminal log sites below — always after the client response has been
+    // written. getOrgLogPayloads never rejects (it fails closed → false).
+    const logPayloadsPromise = getOrgLogPayloads(orgId);
 
     // Single AbortController governs the upstream fetch + stream reader. Trips
     // on either timeout or client disconnect. `timedOut` is set by the timer so
@@ -78,7 +83,7 @@ router.post(
     const onClientClose = () => controller.abort();
     req.on("close", onClientClose);
 
-    // Resolved before the try so we can use them in the outer catch's logRequest.
+    // Resolved before the try so the outer catch's log write can reference them.
     const provider: ProviderId = "openai";
     let resolvedModel = canonicalModel;
     // Marks when we hand the request to the provider (just before fetch).
@@ -106,7 +111,9 @@ router.post(
             code: "unknown_model",
           },
         });
-        await logRequest({
+        // Response already sent; resolve the payload flag only now (for logging).
+        const logPayloads = await logPayloadsPromise;
+        logRequestInBackground({
           orgId,
           userId,
           provider,
@@ -119,7 +126,7 @@ router.post(
           latencyMs: upstreamLatencyMs(),
           status: "error",
           errorMessage: `unknown_model: ${canonicalModel}`,
-          requestBody,
+          requestBody: logPayloads ? body : undefined,
           responseBody: logPayloads ? { error: `Unknown model: ${canonicalModel}` } : undefined,
         });
         return;
@@ -135,7 +142,9 @@ router.post(
         });
         // Log against the provider the model actually routes to, so the row
         // reflects what was attempted rather than the route's default.
-        await logRequest({
+        // Response already sent; resolve the payload flag only now (for logging).
+        const logPayloads = await logPayloadsPromise;
+        logRequestInBackground({
           orgId,
           userId,
           provider: selection.adapter.id,
@@ -148,7 +157,7 @@ router.post(
           latencyMs: upstreamLatencyMs(),
           status: "error",
           errorMessage: `unsupported_provider: Responses API is OpenAI-only (model routed to ${selection.adapter.id})`,
-          requestBody,
+          requestBody: logPayloads ? body : undefined,
           responseBody: logPayloads
             ? { error: "The Responses API is only supported for OpenAI models on this gateway." }
             : undefined,
@@ -159,6 +168,11 @@ router.post(
       resolvedModel = providerModel;
 
       const apiKey = await getDecryptedProviderKey({ orgId, provider });
+      // The key fetch (a DB round trip) just completed, so the flag read kicked
+      // off earlier is already resolved here; this await is free. Covers every
+      // terminal path below (missing-key, upstream-error, streaming, non-stream).
+      const logPayloads = await logPayloadsPromise;
+      const requestBody = logPayloads ? body : undefined;
       if (!apiKey) {
         res.status(400).json({
           error: {
@@ -167,7 +181,7 @@ router.post(
             code: "missing_provider_key",
           },
         });
-        await logRequest({
+        logRequestInBackground({
           orgId,
           userId,
           provider,
@@ -227,7 +241,7 @@ router.post(
           if (upstreamContentType) res.setHeader("Content-Type", upstreamContentType);
           res.send(errorText);
         }
-        await logRequest({
+        logRequestInBackground({
           orgId,
           userId,
           provider,
@@ -350,7 +364,7 @@ router.post(
           if (!res.writableEnded) res.end();
         }
 
-        await logRequest({
+        logRequestInBackground({
           orgId,
           userId,
           provider,
@@ -389,7 +403,7 @@ router.post(
       const usage = normalizeResponsesUsage(providerJson.usage ?? {});
       res.json(providerJson);
 
-      await logRequest({
+      logRequestInBackground({
         orgId,
         userId,
         provider,
@@ -438,7 +452,9 @@ router.post(
       } else if (!res.writableEnded) {
         res.end();
       }
-      await logRequest({
+      // Response already sent; resolve the payload flag only now (for logging).
+      const logPayloads = await logPayloadsPromise;
+      logRequestInBackground({
         orgId,
         userId,
         provider,
@@ -451,7 +467,7 @@ router.post(
         latencyMs: upstreamLatencyMs(),
         status: "error",
         errorMessage: message,
-        requestBody,
+        requestBody: logPayloads ? body : undefined,
         responseBody: logPayloads ? { error: message } : undefined,
       });
     } finally {

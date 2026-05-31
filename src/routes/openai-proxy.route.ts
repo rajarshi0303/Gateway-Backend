@@ -1,5 +1,5 @@
 import { Router, Request, Response, NextFunction } from "express";
-import { logRequest } from "../logging/request-log";
+import { logRequestInBackground } from "../logging/request-log";
 import { getOrgLogPayloads } from "../services/org-settings.service";
 import { ProviderValidationError } from "../providers/types";
 import type { NormalizedUsage, OpenAIShapedRequest } from "../providers/types";
@@ -43,12 +43,17 @@ router.post(
     const metadata = pickMetadata(cleanBody);
 
     // Per-org opt-in: persist full request/response bodies for debugging/audit.
-    // Resolved once; gates both the request body we attach and whether we
-    // accumulate the streamed response. Off → zero extra work or memory. We log
-    // the ORIGINAL body (incl. fallback/retry) so the audit reflects what the
-    // caller actually sent.
-    const logPayloads = await getOrgLogPayloads(orgId);
-    const requestBody = logPayloads ? body : undefined;
+    // Gates both the request body we attach and whether we accumulate the
+    // streamed response. Off → zero extra work or memory. We log the ORIGINAL
+    // body (incl. fallback/retry) so the audit reflects what the caller sent.
+    //
+    // Kick the flag read off here but DON'T await it: it only needs orgId, so it
+    // runs concurrently with the upstream path (provider-key fetch + the AI call,
+    // both inside executeWithFallback) instead of adding a serial DB round trip
+    // before them. It's resolved (awaited) only at the terminal log sites below —
+    // always after the client response has been written, so it never delays a
+    // response. getOrgLogPayloads never rejects (it fails closed → false).
+    const logPayloadsPromise = getOrgLogPayloads(orgId);
 
     // Single AbortController governs every upstream attempt + the stream reader.
     // Trips on either: the shared timeout deadline (covering the primary and all
@@ -92,31 +97,40 @@ router.post(
       );
 
       // Logs an intermediate (skipped / failed-over) attempt as its own
-      // request_logs row (status="error", zero tokens). The terminal attempt is
-      // logged by the route's own success/error paths below.
+      // request_logs row (status="error", zero tokens). Fire-and-forget: a failed
+      // attempt must NOT block failover to the next provider on a DB write, so the
+      // orchestrator calls this and moves on without awaiting. The terminal
+      // attempt is logged by the route's own success/error paths below.
       //
       // Note: the request body is deliberately NOT attached here. It's identical
       // for every attempt (the same original `body`), so storing it on each
       // failover row would duplicate a potentially large payload (up to the 25mb
       // express.json limit) across the whole chain. The terminal row captures it
       // once; the per-attempt response error is what's useful to keep here.
-      const logIntermediate = (f: AttemptFailure): Promise<void> =>
-        logRequest({
-          orgId,
-          userId,
-          provider: f.provider,
-          model: f.model,
-          inputTokens: 0,
-          outputTokens: 0,
-          totalTokens: 0,
-          providerRequestId: f.providerRequestId,
-          metadata,
-          startedAtMs: t0,
-          latencyMs: f.latencyMs,
-          status: "error",
-          errorMessage: f.errorMessage,
-          responseBody: logPayloads ? { error: f.responseError ?? f.errorMessage } : undefined,
-        });
+      const logIntermediate = (f: AttemptFailure): void => {
+        void logPayloadsPromise
+          .then((logPayloads) =>
+            logRequestInBackground({
+              orgId,
+              userId,
+              provider: f.provider,
+              model: f.model,
+              inputTokens: 0,
+              outputTokens: 0,
+              totalTokens: 0,
+              providerRequestId: f.providerRequestId,
+              metadata,
+              startedAtMs: t0,
+              latencyMs: f.latencyMs,
+              status: "error",
+              errorMessage: f.errorMessage,
+              responseBody: logPayloads ? { error: f.responseError ?? f.errorMessage } : undefined,
+            }),
+          )
+          .catch((err) =>
+            console.error("Unexpected error in background logIntermediate:", err),
+          );
+      };
 
       const result = await executeWithFallback({
         attempts,
@@ -143,7 +157,9 @@ router.post(
             code: result.code,
           },
         });
-        await logRequest({
+        // Response already sent; resolve the payload flag only now (for logging).
+        const logPayloads = await logPayloadsPromise;
+        logRequestInBackground({
           orgId,
           userId,
           provider: result.provider,
@@ -156,7 +172,7 @@ router.post(
           latencyMs: upstreamLatencyMs(),
           status: "error",
           errorMessage: `${result.code}: ${result.message}`,
-          requestBody,
+          requestBody: logPayloads ? body : undefined,
           responseBody: logPayloads ? { error: result.message } : undefined,
         });
         return;
@@ -164,6 +180,12 @@ router.post(
 
       // Terminal attempt (first success, or the last failure to forward).
       const { adapter, providerModel, upstream } = result;
+      // We have an upstream HTTP response, so the AI call completed — the flag
+      // read (kicked off before executeWithFallback) is already resolved here;
+      // this await is free. Covers every terminal path below (upstream-error,
+      // streaming, non-streaming).
+      const logPayloads = await logPayloadsPromise;
+      const requestBody = logPayloads ? body : undefined;
 
       // Forward observability + rate-limit headers from upstream to client
       // before res.status (which doesn't flush, but kept consistent for
@@ -188,7 +210,7 @@ router.post(
           if (upstreamContentType) res.setHeader("Content-Type", upstreamContentType);
           res.send(errorText);
         }
-        await logRequest({
+        logRequestInBackground({
           orgId,
           userId,
           provider: adapter.id,
@@ -326,7 +348,7 @@ router.post(
           if (!res.writableEnded) res.end();
         }
 
-        await logRequest({
+        logRequestInBackground({
           orgId,
           userId,
           provider: adapter.id,
@@ -363,7 +385,7 @@ router.post(
       const { openaiJson, usage } = adapter.parseResponse(providerJson);
       res.json(openaiJson);
 
-      await logRequest({
+      logRequestInBackground({
         orgId,
         userId,
         provider: adapter.id,
@@ -430,7 +452,9 @@ router.post(
       } else if (!res.writableEnded) {
         res.end();
       }
-      await logRequest({
+      // Response already sent; resolve the payload flag only now (for logging).
+      const logPayloads = await logPayloadsPromise;
+      logRequestInBackground({
         orgId,
         userId,
         provider: ctx.resolvedProvider,
@@ -443,7 +467,7 @@ router.post(
         latencyMs: upstreamLatencyMs(),
         status: "error",
         errorMessage: message,
-        requestBody,
+        requestBody: logPayloads ? body : undefined,
         responseBody: logPayloads ? { error: message } : undefined,
       });
     } finally {

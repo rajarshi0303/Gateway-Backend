@@ -167,7 +167,11 @@ export async function executeWithFallback(args: {
   req: Request;
   orgId: string;
   ctx: AttemptCtx;
-  logIntermediate: (failure: AttemptFailure) => Promise<void>;
+  // Fire-and-forget: logging a skipped/failed-over attempt must not block the
+  // loop from advancing to the next provider, so this returns void (not a
+  // promise to await). The route's implementation schedules the write in the
+  // background.
+  logIntermediate: (failure: AttemptFailure) => void;
 }): Promise<FallbackResult> {
   const { attempts, cleanBody, controller, req, orgId, ctx, logIntermediate } = args;
   const maxAttempts = clampMaxAttempts(args.maxAttempts);
@@ -207,7 +211,7 @@ export async function executeWithFallback(args: {
           model: target.model,
         };
       }
-      await logIntermediate({
+      logIntermediate({
         provider: target.provider ?? "unknown",
         model: target.model,
         latencyMs: 0,
@@ -234,7 +238,7 @@ export async function executeWithFallback(args: {
           model: providerModel,
         };
       }
-      await logIntermediate({
+      logIntermediate({
         provider: adapter.id,
         model: providerModel,
         latencyMs: 0,
@@ -263,7 +267,7 @@ export async function executeWithFallback(args: {
       // chain continue, so a primary blip doesn't get masked by the fallback's
       // incompatibility. Any other (unexpected) error propagates regardless.
       if (target.isPrimary || !(err instanceof ProviderValidationError)) throw err;
-      await logIntermediate({
+      logIntermediate({
         provider: adapter.id,
         model: providerModel,
         latencyMs: 0,
@@ -308,7 +312,7 @@ export async function executeWithFallback(args: {
       // network error. Both fail over if we can, else propagate.
       const attemptTimedOut = deadline.timedOut();
       if (hasMore) {
-        await logIntermediate({
+        logIntermediate({
           provider: adapter.id,
           model: providerModel,
           latencyMs: Date.now() - attemptStart,
@@ -345,7 +349,7 @@ export async function executeWithFallback(args: {
         deadline.dispose();
         // Drain the body (frees the socket) and capture it for the error log.
         const errorText = await upstream.text().catch(() => "");
-        await logIntermediate({
+        logIntermediate({
           provider: adapter.id,
           model: providerModel,
           latencyMs: Date.now() - attemptStart,

@@ -10,6 +10,7 @@ import apiKeysRouter from "./routes/api-keys.route";
 import openaiProxyRouter from "./routes/openai-proxy.route";
 import openaiResponsesRouter from "./routes/openai-responses.route";
 import openaiModelsRouter from "./routes/openai-models.route";
+import { drainBackgroundTasks } from "./lib/background-tasks";
 
 const app = express();
 
@@ -101,3 +102,24 @@ server.requestTimeout = 300_000; // receive the full request, incl. the 25mb bod
 // Idle keep-alive. Kept above the common 60s load-balancer idle so the LB never
 // reuses a socket Node just closed (a classic source of sporadic 502s).
 server.keepAliveTimeout = 65_000;
+
+// Graceful shutdown. On SIGTERM/SIGINT (every rolling deploy sends SIGTERM)
+// Node's default action is to terminate immediately — which would drop the
+// in-flight tail of detached request_logs writes. Instead: stop accepting new
+// connections, drain the background log writes (bounded by SHUTDOWN_DRAIN_MS so
+// shutdown can't hang on a wedged DB or a long-lived SSE stream), then exit.
+const SHUTDOWN_DRAIN_MS = 5_000;
+let shuttingDown = false;
+async function shutdown(signal: string): Promise<void> {
+  if (shuttingDown) return; // ignore a second signal
+  shuttingDown = true;
+  console.log(`${signal} received: closing server and draining background tasks...`);
+  // Stop accepting new connections; existing ones are allowed to finish (or are
+  // cut off when we exit below). We don't await the callback — the drain window
+  // is the authoritative shutdown bound.
+  server.close();
+  await drainBackgroundTasks(SHUTDOWN_DRAIN_MS);
+  process.exit(0);
+}
+process.on("SIGTERM", () => void shutdown("SIGTERM"));
+process.on("SIGINT", () => void shutdown("SIGINT"));
