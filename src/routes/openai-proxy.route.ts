@@ -11,8 +11,10 @@ import {
 } from "../lib/fallback";
 import type { AttemptCtx, AttemptFailure } from "../lib/fallback";
 import {
-  UPSTREAM_TIMEOUT_MS,
   MAX_PAYLOAD_CAPTURE_CHARS,
+  PerAttemptTimeoutError,
+  resolveTotalTimeoutMs,
+  resolvePerAttemptTimeoutMs,
   forwardObservabilityHeaders,
   pickMetadata,
 } from "./proxy-shared";
@@ -30,6 +32,10 @@ router.post(
     // Pull the gateway-only fallback/retry config off the body. cleanBody is
     // what every upstream attempt forwards; the original body is what we audit.
     const { cleanBody, config } = extractReliabilityConfig(body);
+    // Global ceiling (the AbortController timer below). The per-provider
+    // per-attempt budget is resolved after the attempt list is built, since its
+    // implicit default depends on whether a fallback chain is actually active.
+    const totalTimeoutMs = resolveTotalTimeoutMs(config.timeout?.totalMs);
     const canonicalModel = typeof cleanBody.model === "string" ? cleanBody.model : "unknown";
     const isStreaming = cleanBody.stream === true;
     // Caller tags for cost-attribution / tracing. Stripped from the upstream
@@ -55,7 +61,7 @@ router.post(
     const timeout = setTimeout(() => {
       timedOut = true;
       controller.abort();
-    }, UPSTREAM_TIMEOUT_MS);
+    }, totalTimeoutMs);
     const onClientClose = () => controller.abort();
     req.on("close", onClientClose);
 
@@ -75,10 +81,25 @@ router.post(
     try {
       const override = pickProviderOverride(cleanBody);
       const attempts = buildAttemptList(canonicalModel, override, config);
+      // Per-provider budget, clamped to <= totalTimeoutMs. Tightened to the
+      // sub-total default only when a fallback chain is active (>1 attempt); a
+      // lone attempt keeps the full whole-request ceiling so slow non-streaming
+      // reasoning models aren't cut off early. See resolvePerAttemptTimeoutMs.
+      const perAttemptTimeoutMs = resolvePerAttemptTimeoutMs(
+        config.timeout?.perAttemptMs,
+        totalTimeoutMs,
+        attempts.length > 1,
+      );
 
       // Logs an intermediate (skipped / failed-over) attempt as its own
       // request_logs row (status="error", zero tokens). The terminal attempt is
       // logged by the route's own success/error paths below.
+      //
+      // Note: the request body is deliberately NOT attached here. It's identical
+      // for every attempt (the same original `body`), so storing it on each
+      // failover row would duplicate a potentially large payload (up to the 25mb
+      // express.json limit) across the whole chain. The terminal row captures it
+      // once; the per-attempt response error is what's useful to keep here.
       const logIntermediate = (f: AttemptFailure): Promise<void> =>
         logRequest({
           orgId,
@@ -94,7 +115,6 @@ router.post(
           latencyMs: f.latencyMs,
           status: "error",
           errorMessage: f.errorMessage,
-          requestBody,
           responseBody: logPayloads ? { error: f.responseError ?? f.errorMessage } : undefined,
         });
 
@@ -102,6 +122,7 @@ router.post(
         attempts,
         cleanBody,
         maxAttempts: config.retry?.maxAttempts,
+        perAttemptTimeoutMs,
         controller,
         req,
         orgId,
@@ -366,8 +387,15 @@ router.post(
       // upstream failures — surface them as such with the adapter's message.
       const validationErr =
         err instanceof ProviderValidationError ? err : null;
+      // A per-attempt timeout that exhausted the fallback chain. Distinct from
+      // the global timeout (which aborts `controller` → `timedOut`); here the
+      // global controller is NOT aborted, so it's checked explicitly → 504.
+      const perAttemptTimeout =
+        err instanceof PerAttemptTimeoutError ? err : null;
       const message = timedOut
-        ? `Upstream timeout after ${UPSTREAM_TIMEOUT_MS}ms`
+        ? `Upstream timeout after ${totalTimeoutMs}ms`
+        : perAttemptTimeout
+        ? perAttemptTimeout.message
         : aborted
         ? "client_disconnected"
         : err instanceof Error
@@ -379,6 +407,8 @@ router.post(
           ? 400
           : timedOut
           ? 504
+          : perAttemptTimeout
+          ? 504
           : aborted
           ? 499
           : 502;
@@ -387,6 +417,8 @@ router.post(
             message: validationErr
               ? message
               : timedOut
+              ? message
+              : perAttemptTimeout
               ? message
               : aborted
               ? "Client closed request."

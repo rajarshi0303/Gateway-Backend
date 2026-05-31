@@ -8,14 +8,18 @@ import {
   normalizeResponsesUsage,
 } from "../providers/openai.adapter";
 import { fetchWithRetry } from "../lib/fetch-retry";
+import { extractReliabilityConfig } from "../lib/fallback";
 import type { NormalizedUsage, OpenAIShapedRequest, ProviderId } from "../providers/types";
 import {
-  UPSTREAM_TIMEOUT_MS,
   MAX_PAYLOAD_CAPTURE_CHARS,
+  createAttemptDeadline,
+  resolveTotalTimeoutMs,
+  resolvePerAttemptTimeoutMs,
   forwardObservabilityHeaders,
   pickForwardedHeaders,
   pickMetadata,
 } from "./proxy-shared";
+import type { AttemptDeadline } from "./proxy-shared";
 
 // OpenAI-only passthrough for POST /openai/v1/responses. Mirrors the chat
 // route's passthrough path (auth, abort/timeout, header forwarding, retry,
@@ -32,12 +36,29 @@ router.post(
     const t0 = Date.now();
 
     const body = (req.body ?? {}) as OpenAIShapedRequest;
-    const canonicalModel = typeof body.model === "string" ? body.model : "unknown";
-    const isStreaming = body.stream === true;
+    // Strip gateway-only reliability fields (fallback/retry/timeout) off the
+    // body so they're never forwarded to OpenAI's Responses API (which rejects
+    // unknown top-level fields). This route has no fallback chain, so only the
+    // per-attempt timeout from `config` is used; cleanBody is what we forward.
+    const { cleanBody, config } = extractReliabilityConfig(body);
+    // Whole-request ceiling (the global controller timer) + per-attempt budget.
+    // This route has a single upstream attempt, so perAttemptMs effectively
+    // tightens the deadline; it's clamped to <= totalTimeoutMs.
+    const totalTimeoutMs = resolveTotalTimeoutMs(config.timeout?.totalMs);
+    // No fallback chain on this route, so the per-attempt budget defaults to the
+    // full totalTimeoutMs (fallbackActive=false) — a lone attempt is never
+    // tightened below the global ceiling unless the caller opts in explicitly.
+    const perAttemptMs = resolvePerAttemptTimeoutMs(
+      config.timeout?.perAttemptMs,
+      totalTimeoutMs,
+      false,
+    );
+    const canonicalModel = typeof cleanBody.model === "string" ? cleanBody.model : "unknown";
+    const isStreaming = cleanBody.stream === true;
     // Caller tags for cost-attribution / tracing. OpenAI's Responses API
     // natively supports `metadata`, so it's left on the forwarded body; we only
     // read it here for our own request_logs row.
-    const metadata = pickMetadata(body);
+    const metadata = pickMetadata(cleanBody);
 
     // Per-org opt-in: persist full request/response bodies for debugging/audit.
     // Resolved once; gates both the request body we attach and whether we
@@ -53,7 +74,7 @@ router.post(
     const timeout = setTimeout(() => {
       timedOut = true;
       controller.abort();
-    }, UPSTREAM_TIMEOUT_MS);
+    }, totalTimeoutMs);
     const onClientClose = () => controller.abort();
     req.on("close", onClientClose);
 
@@ -67,6 +88,10 @@ router.post(
     let upstreamStartMs: number | null = null;
     const upstreamLatencyMs = () =>
       upstreamStartMs === null ? 0 : Date.now() - upstreamStartMs;
+    // Per-attempt deadline for the single upstream attempt. Linked to the global
+    // controller so a global timeout / client-disconnect still propagates down.
+    // Declared here so the catch (classification) and finally (cleanup) reach it.
+    let deadline: AttemptDeadline | null = null;
 
     try {
       // Model guard. The Responses API is OpenAI-only; reuse the registry to
@@ -164,18 +189,23 @@ router.post(
       }
 
       const upstreamReq = buildResponsesUpstream(
-        { ...body, model: providerModel },
+        { ...cleanBody, model: providerModel },
         apiKey,
         pickForwardedHeaders(req),
       );
 
       upstreamStartMs = Date.now();
+      deadline = createAttemptDeadline(controller.signal, perAttemptMs);
       const upstream = await fetchWithRetry(upstreamReq.url, {
         method: "POST",
         headers: upstreamReq.headers,
         body: upstreamReq.body,
-        signal: controller.signal,
+        signal: deadline.signal,
       });
+      // Headers received — stop the per-attempt timer so it can't fire during a
+      // long streaming body read (governed only by the global deadline). Keep
+      // the parent link so a global abort still tears down the streaming body.
+      deadline.clearTimer();
 
       const providerRequestId = forwardObservabilityHeaders(upstream, res);
       res.status(upstream.status);
@@ -379,8 +409,14 @@ router.post(
       });
     } catch (err) {
       const aborted = controller.signal.aborted;
+      // The per-attempt timer aborts only the child deadline, not the global
+      // controller — so it's checked separately. With no fallback chain here, a
+      // per-attempt timeout is always terminal → 504.
+      const perAttemptTimedOut = !timedOut && (deadline?.timedOut() ?? false);
       const message = timedOut
-        ? `Upstream timeout after ${UPSTREAM_TIMEOUT_MS}ms`
+        ? `Upstream timeout after ${totalTimeoutMs}ms`
+        : perAttemptTimedOut
+        ? `Per-attempt upstream timeout after ${perAttemptMs}ms`
         : aborted
         ? "client_disconnected"
         : err instanceof Error
@@ -388,10 +424,10 @@ router.post(
         : String(err);
 
       if (!res.headersSent) {
-        const status = timedOut ? 504 : aborted ? 499 : 502;
+        const status = timedOut || perAttemptTimedOut ? 504 : aborted ? 499 : 502;
         res.status(status).json({
           error: {
-            message: timedOut
+            message: timedOut || perAttemptTimedOut
               ? message
               : aborted
               ? "Client closed request."
@@ -420,6 +456,7 @@ router.post(
       });
     } finally {
       clearTimeout(timeout);
+      deadline?.dispose();
       req.off("close", onClientClose);
     }
   },

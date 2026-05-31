@@ -2,10 +2,118 @@ import { Request, Response } from "express";
 import { PASSTHROUGH_OPENAI_HEADERS } from "../providers/openai.adapter";
 import type { OpenAIShapedRequest } from "../providers/types";
 
-// 5 minutes. Reasoning models (o1/o3/o4-mini) regularly take 30–120s+ to
-// produce a first token; 60s would cut long reasoning calls off mid-stream.
-// o3-pro is expected to use OpenAI's background mode rather than this path.
-export const UPSTREAM_TIMEOUT_MS = 300_000;
+// Whole-request (global) timeout — the absolute ceiling covering the primary +
+// every fallback attempt + every internal retry. Caller-configurable on the
+// chat/responses routes via `timeout.totalMs`; clamped to [MIN, MAX]. Defaults
+// to 5 minutes: reasoning models (o1/o3/o4-mini) regularly take 30–120s+ to
+// produce a first token, so a shorter ceiling would cut long calls off.
+// UPSTREAM_TIMEOUT_MS doubles as the FIXED timeout for body-less routes (e.g.
+// GET /v1/models) that have nothing for a caller to configure.
+export const DEFAULT_TOTAL_TIMEOUT_MS = 300_000; // 5 min
+export const MIN_TOTAL_TIMEOUT_MS = 1_000;
+export const MAX_TOTAL_TIMEOUT_MS = 600_000; // 10 min hard cap
+export const UPSTREAM_TIMEOUT_MS = DEFAULT_TOTAL_TIMEOUT_MS;
+
+// Resolve the caller's `timeout.totalMs`: default when unset/invalid, else
+// clamped into [MIN, MAX]. Mirrors clampMaxAttempts.
+export function resolveTotalTimeoutMs(n: number | undefined): number {
+  if (typeof n !== "number" || !Number.isFinite(n)) return DEFAULT_TOTAL_TIMEOUT_MS;
+  return Math.min(MAX_TOTAL_TIMEOUT_MS, Math.max(MIN_TOTAL_TIMEOUT_MS, Math.floor(n)));
+}
+
+// Per-attempt (per-provider) timeout: a tighter budget applied to each upstream
+// attempt independently, so a slow/hanging primary can't consume the whole
+// global budget and starve fallback targets. Caller-configurable via the
+// request body's `timeout.perAttemptMs`. The implicit default (when the caller
+// doesn't set one) is half the default global ceiling — but ONLY when a
+// fallback chain is active; see resolvePerAttemptTimeoutMs.
+export const DEFAULT_PER_ATTEMPT_TIMEOUT_MS = 150_000;
+export const MIN_PER_ATTEMPT_TIMEOUT_MS = 1_000;
+
+// Resolve the caller's `timeout.perAttemptMs`, clamped into [MIN, totalMs]. The
+// upper bound is the resolved whole-request budget — a per-attempt limit larger
+// than the total is meaningless (the global deadline would fire first), and MIN
+// guards against a footgun tiny value that would time out every attempt.
+//
+// When the caller doesn't specify a per-attempt limit, the default depends on
+// whether a fallback chain is active:
+//   - fallback active → DEFAULT_PER_ATTEMPT_TIMEOUT_MS, so a slow/hanging
+//     primary can't eat the whole global budget and starve fallback targets.
+//   - lone attempt (no fallback) → totalMs, i.e. NO extra tightening. The single
+//     attempt keeps the full whole-request ceiling. A fixed sub-total default
+//     here would silently cut off slow non-streaming reasoning models (o1/o3),
+//     whose headers — and thus fetch resolution — only arrive once the full
+//     completion is ready, well within the intended 300s ceiling.
+export function resolvePerAttemptTimeoutMs(
+  n: number | undefined,
+  totalMs: number,
+  fallbackActive: boolean,
+): number {
+  const base =
+    typeof n === "number" && Number.isFinite(n)
+      ? Math.floor(n)
+      : fallbackActive
+      ? DEFAULT_PER_ATTEMPT_TIMEOUT_MS
+      : totalMs;
+  return Math.min(totalMs, Math.max(MIN_PER_ATTEMPT_TIMEOUT_MS, base));
+}
+
+// Thrown when the LAST upstream attempt exceeds its per-attempt deadline (no
+// fallback target left to try). Distinct from a global timeout (which aborts the
+// shared controller) and from a client disconnect. The route maps it to 504.
+export class PerAttemptTimeoutError extends Error {
+  readonly provider: string;
+  readonly model: string;
+  readonly perAttemptMs: number;
+  constructor(provider: string, model: string, perAttemptMs: number) {
+    super(`Per-attempt upstream timeout after ${perAttemptMs}ms`);
+    this.name = "PerAttemptTimeoutError";
+    this.provider = provider;
+    this.model = model;
+    this.perAttemptMs = perAttemptMs;
+  }
+}
+
+// A per-attempt deadline bound to a child AbortController. The child is linked
+// to a `parent` signal (the request's global timeout / client-disconnect) so a
+// parent abort propagates down — this keeps the winning attempt's streaming
+// body, which fetch ties to the child signal, under the global deadline even
+// after the per-attempt timer has been cleared.
+export interface AttemptDeadline {
+  signal: AbortSignal;
+  // True iff THIS attempt's per-attempt timer fired (vs. a parent/global abort).
+  timedOut(): boolean;
+  // Stop the per-attempt timer. Call once response headers arrive: the long
+  // streaming body read is then governed only by the parent (global) deadline.
+  clearTimer(): void;
+  // Clear the timer AND unlink from the parent. Call when discarding this
+  // attempt (fail-over) so listeners don't accumulate on the parent signal.
+  dispose(): void;
+}
+
+export function createAttemptDeadline(
+  parent: AbortSignal,
+  perAttemptMs: number,
+): AttemptDeadline {
+  const child = new AbortController();
+  let didTimeout = false;
+  const onParentAbort = () => child.abort();
+  if (parent.aborted) child.abort();
+  else parent.addEventListener("abort", onParentAbort, { once: true });
+  const timer = setTimeout(() => {
+    didTimeout = true;
+    child.abort();
+  }, perAttemptMs);
+  return {
+    signal: child.signal,
+    timedOut: () => didTimeout,
+    clearTimer: () => clearTimeout(timer),
+    dispose: () => {
+      clearTimeout(timer);
+      parent.removeEventListener("abort", onParentAbort);
+    },
+  };
+}
 
 // Upper bound on the streamed response text accumulated for opt-in payload
 // logging. Past this we stop accumulating and flag the stored payload

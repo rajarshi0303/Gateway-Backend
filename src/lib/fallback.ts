@@ -21,7 +21,12 @@ import type {
 import { selectAdapter } from "../providers/registry";
 import { getDecryptedProviderKey } from "../services/provider-keys.service";
 import { fetchWithRetry } from "./fetch-retry";
-import { pickForwardedHeaders } from "../routes/proxy-shared";
+import {
+  pickForwardedHeaders,
+  createAttemptDeadline,
+  DEFAULT_PER_ATTEMPT_TIMEOUT_MS,
+  PerAttemptTimeoutError,
+} from "../routes/proxy-shared";
 
 export interface FallbackTarget {
   provider: ProviderId;
@@ -31,6 +36,7 @@ export interface FallbackTarget {
 export interface ReliabilityConfig {
   fallback?: { enabled?: boolean; targets?: FallbackTarget[] };
   retry?: { maxAttempts?: number };
+  timeout?: { perAttemptMs?: number; totalMs?: number };
 }
 
 interface Attempt {
@@ -94,11 +100,12 @@ export function extractReliabilityConfig(body: OpenAIShapedRequest): {
   cleanBody: OpenAIShapedRequest;
   config: ReliabilityConfig;
 } {
-  const { fallback, retry, ...rest } = body as OpenAIShapedRequest & {
+  const { fallback, retry, timeout, ...rest } = body as OpenAIShapedRequest & {
     fallback?: ReliabilityConfig["fallback"];
     retry?: ReliabilityConfig["retry"];
+    timeout?: ReliabilityConfig["timeout"];
   };
-  return { cleanBody: rest as OpenAIShapedRequest, config: { fallback, retry } };
+  return { cleanBody: rest as OpenAIShapedRequest, config: { fallback, retry, timeout } };
 }
 
 // Ordered attempt list: [primary, ...enabled+well-formed fallback targets].
@@ -155,6 +162,7 @@ export async function executeWithFallback(args: {
   attempts: Attempt[];
   cleanBody: OpenAIShapedRequest;
   maxAttempts?: number;
+  perAttemptTimeoutMs?: number;
   controller: AbortController;
   req: Request;
   orgId: string;
@@ -163,6 +171,10 @@ export async function executeWithFallback(args: {
 }): Promise<FallbackResult> {
   const { attempts, cleanBody, controller, req, orgId, ctx, logIntermediate } = args;
   const maxAttempts = clampMaxAttempts(args.maxAttempts);
+  // Per-attempt deadline applied independently to each attempt. The route
+  // resolves/clamps this against the whole-request budget and passes the final
+  // value; default defensively in case a caller omits it.
+  const perAttemptTimeoutMs = args.perAttemptTimeoutMs ?? DEFAULT_PER_ATTEMPT_TIMEOUT_MS;
 
   // The most recent attempt that actually reached upstream and failed over.
   // A fallback target is only ever reached after an earlier attempt failed at
@@ -174,6 +186,7 @@ export async function executeWithFallback(args: {
   let lastUpstreamFailure:
     | { kind: "response"; adapter: ProviderAdapter; providerModel: string; upstream: Response }
     | { kind: "error"; error: unknown; provider: ProviderId; model: string }
+    | { kind: "timeout"; provider: ProviderId; model: string; perAttemptMs: number }
     | null = null;
 
   for (let i = 0; i < attempts.length; i++) {
@@ -266,6 +279,12 @@ export async function executeWithFallback(args: {
     const attemptStart = Date.now();
     ctx.upstreamStartMs = attemptStart;
 
+    // Per-attempt deadline: bounds THIS attempt independently of the global one.
+    // Linked to controller.signal so a global timeout / client-disconnect still
+    // propagates down (and, for the winning attempt, tears down its streaming
+    // body, which fetch ties to deadline.signal).
+    const deadline = createAttemptDeadline(controller.signal, perAttemptTimeoutMs);
+
     let upstream: Response;
     try {
       upstream = await fetchWithRetry(
@@ -274,34 +293,56 @@ export async function executeWithFallback(args: {
           method: "POST",
           headers: upstreamReq.headers,
           body: upstreamReq.body,
-          signal: controller.signal,
+          signal: deadline.signal,
         },
         { maxAttempts },
       );
     } catch (err) {
-      // Abort (shared deadline timeout or client disconnect) is terminal for the
-      // whole request, regardless of remaining targets — let the route classify it.
+      deadline.dispose();
+      // Abort of the GLOBAL controller (shared deadline timeout or client
+      // disconnect) is terminal for the whole request, regardless of remaining
+      // targets — let the route classify it.
       if (controller.signal.aborted) throw err;
-      // Network error after fetchWithRetry exhausted its own retries: fail over
-      // if we can, else propagate (route catch → 502).
+      // Otherwise this attempt failed on its own: either it hit the per-attempt
+      // timeout (deadline.timedOut) or fetchWithRetry exhausted its retries on a
+      // network error. Both fail over if we can, else propagate.
+      const attemptTimedOut = deadline.timedOut();
       if (hasMore) {
         await logIntermediate({
           provider: adapter.id,
           model: providerModel,
           latencyMs: Date.now() - attemptStart,
-          errorMessage: `fallback_failover: network_error: ${err instanceof Error ? err.message : String(err)}`,
+          errorMessage: attemptTimedOut
+            ? `fallback_failover: per_attempt_timeout: aborted after ${perAttemptTimeoutMs}ms`
+            : `fallback_failover: network_error: ${err instanceof Error ? err.message : String(err)}`,
         });
         // Remember the real failure: if every later target is skipped, this is
-        // what the route forwards (→ 502), not a generic 400.
-        lastUpstreamFailure = { kind: "error", error: err, provider: adapter.id, model: providerModel };
+        // what the route surfaces (timeout → 504, network → 502), not a 400.
+        lastUpstreamFailure = attemptTimedOut
+          ? { kind: "timeout", provider: adapter.id, model: providerModel, perAttemptMs: perAttemptTimeoutMs }
+          : { kind: "error", error: err, provider: adapter.id, model: providerModel };
         continue;
+      }
+      // Last attempt: a per-attempt timeout is surfaced as a typed 504; any other
+      // network error propagates to the route's catch (→ 502).
+      if (attemptTimedOut) {
+        throw new PerAttemptTimeoutError(adapter.id, providerModel, perAttemptTimeoutMs);
       }
       throw err;
     }
 
+    // Headers received — the attempt established. Stop the per-attempt timer so
+    // it can't fire during a long streaming body read (governed only by the
+    // global deadline). Keep the parent→child link: for the winning attempt the
+    // global deadline must still be able to tear down the streaming body.
+    deadline.clearTimer();
+
     // 5. Decide whether to fail over on the response status.
     if (!upstream.ok) {
       if (hasMore && isFallbackEligibleStatus(upstream.status)) {
+        // This attempt is discarded — unlink its deadline from the parent so the
+        // listener doesn't accumulate on the global controller across attempts.
+        deadline.dispose();
         // Drain the body (frees the socket) and capture it for the error log.
         const errorText = await upstream.text().catch(() => "");
         await logIntermediate({
@@ -350,6 +391,17 @@ export async function executeWithFallback(args: {
         providerModel: lastUpstreamFailure.providerModel,
         upstream: lastUpstreamFailure.upstream,
       };
+    }
+    if (lastUpstreamFailure.kind === "timeout") {
+      // Per-attempt timeout with every later target skipped: surface as a typed
+      // 504 (the route maps PerAttemptTimeoutError → 504), not a generic 400.
+      ctx.resolvedProvider = lastUpstreamFailure.provider;
+      ctx.resolvedModel = lastUpstreamFailure.model;
+      throw new PerAttemptTimeoutError(
+        lastUpstreamFailure.provider,
+        lastUpstreamFailure.model,
+        lastUpstreamFailure.perAttemptMs,
+      );
     }
     // Network failover with no HTTP response: re-throw so the route's catch
     // classifies it (→ 502), with ctx pointing at the attempt that failed.

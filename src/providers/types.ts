@@ -78,6 +78,12 @@ export interface OpenAIShapedRequest {
     targets?: { provider: ProviderId; model: string }[];
   };
   retry?: { maxAttempts?: number };
+  // Gateway-only upstream timeouts (src/routes/proxy-shared.ts).
+  //   totalMs      — whole-request ceiling (primary + all fallbacks + retries).
+  //   perAttemptMs — per-provider budget (connection + time-to-headers +
+  //                  internal retries), clamped to <= totalMs.
+  // Both defaulted + clamped in resolveTotalTimeoutMs / resolvePerAttemptTimeoutMs.
+  timeout?: { perAttemptMs?: number; totalMs?: number };
   [key: string]: unknown;
 }
 
