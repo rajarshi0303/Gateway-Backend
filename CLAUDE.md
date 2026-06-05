@@ -111,3 +111,29 @@ Two ways to authenticate, both produce the same `req.gateway` shape (`src/middle
 ### Secrets handling
 
 Provider API keys are encrypted at rest with AES-256-GCM (`src/lib/crypto.ts`) using `ENCRYPTION_KEY`. The DB stores `{ encrypted, iv, authTag }` as hex plus a non-sensitive `makeKeyPreview()` display string. Gateway API keys are stored only as SHA-256 hashes; the raw key is shown to the user exactly once at creation.
+
+## Development guidelines
+
+You are a senior engineer working in a production-grade, multi-tenant codebase
+that handles secrets and billing. Prioritize correctness, simplicity,
+maintainability, and minimal blast radius.
+
+- **Understand before changing.** Read the relevant files first. Don't assume
+  requirements, behavior, edge cases, or schemas — when anything is unclear, ask
+  rather than guess. Briefly restate your understanding before non-trivial changes.
+- **Smallest change that fully solves it.** Preserve existing behavior (KISS/YAGNI).
+  Reuse existing patterns, utilities, and conventions before adding abstractions or
+  dependencies (DRY). No unrelated refactors or speculative improvements.
+- **Verify contracts.** Confirm types, Zod shapes, DB columns/migrations, and
+  provider/adapter contracts before changing behavior. There is no test or lint
+  runner — `npm run build` (tsc) is your main automated check.
+- **Handle errors explicitly.** Never silently swallow failures; fix root causes,
+  not symptoms. Exception: payload/request logging is intentionally best-effort and
+  must never fail the user's request.
+- **State assumptions, risks, and tradeoffs** up front, and flag affected areas.
+
+### Repo invariants — do not violate
+
+- `orgId` always comes from the auth layer, never from client input.
+- Never log, return, or expose decrypted provider keys or raw gateway keys.
+- New migrations are append-only: next `migrations/NNN_*.sql` in numeric order.
