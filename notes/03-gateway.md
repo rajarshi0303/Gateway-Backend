@@ -1,0 +1,108 @@
+# 03 — Gateway / Proxy Routes
+
+## Purpose
+The HTTP surface clients hit. Three routes under `/openai`, all authenticated
+once by `requireGatewayAuth` (see [02-auth.md](02-auth.md)). The chat route is
+the full multi-provider gateway; the other two are OpenAI-only passthroughs.
+
+## Key files
+- [src/routes/openai-proxy.route.ts](../src/routes/openai-proxy.route.ts) — `POST /openai/v1/chat/completions`
+- [src/routes/openai-responses.route.ts](../src/routes/openai-responses.route.ts) — `POST /openai/v1/responses`
+- [src/routes/openai-models.route.ts](../src/routes/openai-models.route.ts) — `GET /openai/v1/models`
+- [src/routes/proxy-shared.ts](../src/routes/proxy-shared.ts) — shared helpers
+- [src/index.ts](../src/index.ts) — mounting + server hardening
+
+---
+
+## Route 1 — `POST /v1/chat/completions` (the gateway)
+The only route with **provider routing, translation, and fallback**. Full
+lifecycle in [01-architecture.md](01-architecture.md).
+
+### Streaming (two modes)
+Set on `ProviderAdapter.streamHandling`:
+- **passthrough** (OpenAI): raw upstream SSE bytes are written to the client
+  immediately (lowest latency); each event is decoded once and `observe()`d only
+  to extract usage from the final chunk.
+- **translate** (Anthropic): a **fresh per-request** stateful translator rewrites
+  each event into OpenAI-shaped SSE chunks before writing. Never reuse a
+  translator across requests (it carries message id, block→tool-index map,
+  accumulated usage).
+
+### SSE parsing detail
+Events are split on blank line (`\n\n`); `data:` lines within an event are joined
+with `\n` (per spec, a single leading space after `data:` is stripped). A single
+`TextDecoder.decode(value, {stream:true})` per chunk — decoding twice corrupts
+multi-byte state.
+
+### Error handling on this route
+- Adapter `buildUpstream` may throw `ProviderValidationError` → **400** (e.g.
+  Anthropic rejects empty messages).
+- `!upstream.ok` → forward upstream status + body; for streaming clients the
+  error is wrapped as a synthetic `event: error` + `[DONE]` SSE frame so their
+  parser doesn't choke on JSON.
+- Mid-stream translate errors: the translator emits synthetic error chunks
+  itself; the route only flips the log row to `status:"error"`.
+- Client disconnect → `499`; global timeout → `504`; per-attempt timeout (no
+  fallback left) → typed `504`; other thrown errors → `502`.
+
+### Payload capture (opt-in)
+If `organizations.log_payloads = true` (cached ~60s via `getOrgLogPayloads`),
+the full request body + assembled response are written to
+`request_log_payloads`. Streaming responses stored as raw assembled SSE text,
+capped at `MAX_PAYLOAD_CAPTURE_CHARS` (2 MB) then flagged `truncated`. The flag
+read is kicked off **without await** so it runs concurrently with the upstream
+call; it's only awaited at the terminal log site (always after the response is
+written). Fails closed → false.
+
+---
+
+## Route 2 — `POST /v1/responses` (OpenAI-only)
+Mirrors the chat route's passthrough path (auth, abort/timeout, header
+forwarding, retry, logging) but targets OpenAI's **Responses API** and **never
+translates** — OpenAI's native SSE is already what the client's Responses SDK
+expects. Non-OpenAI models are rejected early (**400 `unsupported_provider`**).
+
+Key differences from chat:
+- **No fallback chain** (single upstream attempt); per-attempt timeout defaults
+  to the full `totalMs`.
+- Different usage shape: Responses uses `input_tokens`/`output_tokens` with
+  nested `*_details` — normalized by `normalizeResponsesUsage` (not the chat
+  normalizer). Streaming usage arrives only on the `response.completed` event.
+- `metadata` is **left on** the forwarded body (Responses supports it natively),
+  but still read for our own log row.
+
+---
+
+## Route 3 — `GET /v1/models` (OpenAI-only)
+Pure passthrough: forwards the org's OpenAI key to OpenAI's `/v1/models`, returns
+the body verbatim (also validates the stored key — a bad key surfaces as
+OpenAI's 401). **No request_logs write** — it's a control-plane read with no
+tokens/model/cost. Fixed timeout (`UPSTREAM_TIMEOUT_MS`), no body.
+
+---
+
+## Shared helpers ([proxy-shared.ts](../src/routes/proxy-shared.ts))
+- `resolveTotalTimeoutMs` / `resolvePerAttemptTimeoutMs` — clamp caller timeouts
+  (see [05-reliability.md](05-reliability.md)).
+- `createAttemptDeadline` — per-attempt child AbortController linked to the
+  global signal.
+- `forwardObservabilityHeaders` — forwards `x-request-id`/`request-id` (captures
+  `provider_request_id`) + all `RATE_LIMIT_HEADERS` to the client.
+- `pickForwardedHeaders` — forwards `openai-organization`/`-project`/`-beta`.
+- `pickMetadata` — validates caller `metadata` (≤16 keys, 64-char keys, 512-char
+  values; extras dropped silently). Coerces primitives to string.
+- `PerAttemptTimeoutError`, `MAX_PAYLOAD_CAPTURE_CHARS`, `RATE_LIMIT_HEADERS`.
+
+## Server hardening ([index.ts](../src/index.ts))
+- Non-`/openai` routes get a **15s handler timeout** (`ROUTE_TIMEOUT_MS`) that
+  aborts the in-flight Supabase call and returns 503. `/openai` is exempt (it
+  self-manages deadlines and streams).
+- `server.headersTimeout = 60s`, `requestTimeout = 300s` (slowloris guards),
+  `keepAliveTimeout = 65s` (above the common 60s LB idle to avoid sporadic 502s).
+- Global error handler returns 500 unless headers were already sent.
+
+## Edge cases worth knowing
+- 25 MB `express.json` limit (vision images are base64-inlined).
+- The chat route logs **intermediate failover attempts** as their own
+  `request_logs` rows (zero tokens); the terminal row may omit
+  status-code/error-type to avoid double-counting. See [06-request-logs.md](06-request-logs.md).

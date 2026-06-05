@@ -1,0 +1,40 @@
+# Backend Notes — Index
+
+Developer-focused notes for the **AI Gateway backend**: an OpenAI-compatible,
+multi-tenant gateway that accepts OpenAI-shaped requests, routes them to a
+provider (OpenAI / Anthropic) using the org's stored key, and logs token usage +
+cost. Read these instead of the whole codebase to get productive fast.
+
+## Start here
+- [01 — Architecture & Request Lifecycle](01-architecture.md) — the 10-step
+  flow, tech stack, folder map. **Read this first.**
+
+## Domain notes
+| # | Domain | What it covers |
+|---|--------|----------------|
+| 02 | [Auth](02-auth.md) | Clerk sessions + `ag_live_` gateway keys, `req.gateway` |
+| 03 | [Gateway / Proxy Routes](03-gateway.md) | `/openai/v1/chat/completions`, `/responses`, `/models` |
+| 04 | [Providers & Adapters](04-providers.md) | registry, OpenAI passthrough, Anthropic translation, streaming |
+| 05 | [Reliability](05-reliability.md) | retries, fallback, timeouts, background tasks, shutdown |
+| 06 | [Request Logs](06-request-logs.md) | `request_logs` + `request_log_payloads`, what's logged where |
+| 07 | [Analytics](07-analytics.md) | the `analytics_overview` SQL RPC (the dashboard engine) |
+| 08 | [Billing / Pricing](08-billing.md) | `pricing.ts`, cost formulas, cache discounts |
+| 09 | [Gateway API Keys](09-api-keys.md) | `ag_live_` key lifecycle, hashing, `last_used_at` |
+| 10 | [Provider Keys (BYOK)](10-provider-keys.md) | AES-256-GCM encryption, key storage |
+| 11 | [Organizations & Users](11-organizations.md) | multi-tenancy, org settings, Clerk mirroring |
+| 12 | [Database](12-database.md) | schema, migrations, indexes, conventions |
+| 13 | [Rate-Limit Intelligence](13-rate-limiting.md) | header normalization, error classification |
+
+## The one-paragraph mental model
+A client calls `POST /openai/v1/chat/completions` with an OpenAI body and an
+`ag_live_…` bearer token. Auth resolves the **org** (the tenant boundary). The
+**registry** picks a provider adapter from the model name. The org's **encrypted
+provider key** is decrypted and the adapter **translates** the request to the
+provider's native shape. A **reliability layer** (retry + fallback + timeouts)
+makes the upstream call. The response is streamed/forwarded back, and a
+**fire-and-forget log write** records tokens, cost, latency, and error
+classification to `request_logs`. A SQL **analytics RPC** aggregates those rows
+for the dashboard. `orgId` always comes from auth, never the client.
+
+> Conventions: `orgId` is the multi-tenant boundary on every query. Never log or
+> return decrypted provider keys / raw gateway keys. Migrations are append-only.

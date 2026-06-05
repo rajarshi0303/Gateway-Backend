@@ -1,0 +1,77 @@
+# 12 — Database
+
+## Purpose
+Reference for the Postgres (Supabase) schema, migration conventions, and indexes.
+
+## Conventions
+- **Engine**: Supabase Postgres. The server connects with the **service-role
+  key** (bypasses RLS — server-only, never exposed to clients).
+- **Migrations**: raw SQL in `migrations/NNN_*.sql`, applied **manually in
+  numeric order**. **Append-only** — never edit a shipped migration; add the next
+  number. SQL functions can't be `ALTER`ed, so they're re-shipped via
+  `create or replace` (see the analytics chain 016→021).
+- **RLS** is enabled on every table; the service-role client is the only writer.
+- `updated_at` is auto-maintained by a shared `set_updated_at()` trigger
+  (defined in 001).
+- Tenant key is `clerk_org_id` (text, Clerk's id) on every tenant-scoped table.
+
+## Tables
+| Table | Migration | Purpose | Tenant FK |
+|---|---|---|---|
+| `users` | 001 | mirror of Clerk users | — |
+| `organizations` | 002 | mirror of Clerk orgs + `log_payloads` | PK |
+| `organization_members` | 002 | org membership + role | cascade |
+| `provider_keys` | 003, 008 | BYOK encrypted provider keys | cascade |
+| `request_logs` | 004, 006-007, 009-010, 013-015 | one row per request | cascade |
+| `gateway_api_keys` | 005 | `ag_live_` keys (hashed) | cascade |
+| `request_log_payloads` | 012 | 1:1 full bodies (opt-in) | via request_logs cascade |
+
+## `request_logs` (current shape)
+PK `id` uuid. Tenant `clerk_org_id` (FK cascade), `clerk_user_id` (FK set null).
+`provider`, `model`, `input/output/total_tokens` (default 0),
+`cached_input_tokens`, `reasoning_tokens`, `cost_usd numeric(12,6)` (nullable),
+`latency_ms`, `status` (CHECK `ok|error`), `error_message`, `provider_request_id`,
+`metadata jsonb`, `started_at`, `provider_status_code`, `error_type`,
+`rate_limit jsonb`. Column-by-column source in [06-request-logs.md](06-request-logs.md).
+
+### Notable schema history
+- 010 **dropped `feature`** (never written; replaced by `metadata.feature`).
+- 013 renamed `created_at`→`completed_at` + added `started_at`; 014 **dropped
+  `completed_at`** — system keeps only `started_at` + `latency_ms`.
+- 015 added rate-limit intelligence columns (`provider_status_code`,
+  `error_type`, `rate_limit`). `error_type` has **no CHECK** — it's an open
+  observability dimension enforced by the TS union in `rate-limit.ts`.
+
+## Indexes
+| Index | Table | Purpose |
+|---|---|---|
+| `request_logs_org_started_idx` (org, started_at desc) | request_logs | recent-requests listing **and** the analytics range scan |
+| `request_logs_org_model_idx` (org, model) | request_logs | per-model lookups |
+| `request_logs_provider_request_id_idx` (partial, not null) | request_logs | support debugging by upstream request id |
+| `request_logs_metadata_idx` GIN (partial) | request_logs | `metadata @> …` containment (env/feature filters) |
+| `request_logs_org_rate_limited_idx` (partial, status=429) | request_logs | 429 dashboards |
+| `request_logs_org_error_type_idx` (partial, not null) | request_logs | error-type breakdowns |
+| `provider_keys_org_idx`, `gateway_api_keys_org_time_idx` | keys | org-scoped listing |
+| `organizations_slug_idx`, `users_username_idx` | — | lookups |
+
+Most analytics-supporting indexes are **partial** — the filtered column (429,
+error_type, metadata, provider_request_id) is null/absent on most rows, so a full
+index would mostly store nulls.
+
+## Functions
+- `set_updated_at()` — trigger fn (001).
+- `analytics_overview(...)` — the dashboard aggregation RPC (016→021); see
+  [07-analytics.md](07-analytics.md).
+
+## Referential integrity highlights
+- `organizations.created_by` → `users` **restrict** (can't delete a founding
+  user).
+- `request_logs.clerk_user_id` → `users` **set null** (logs outlive users).
+- `request_log_payloads.request_log_id` → `request_logs` **cascade** (PK=FK).
+- Most org-scoped children → `organizations` **cascade** on org delete.
+
+## Gotchas
+- No migration runner / ORM — migrations are applied by hand. Verify columns
+  before changing behavior (`npm run build` is the only automated check).
+- `request_log_payloads` rows can be large (base64 vision images, raw SSE) — kept
+  in a separate table so the analytics scan stays lean.
