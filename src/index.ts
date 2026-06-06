@@ -72,10 +72,10 @@ app.use("/api-keys", apiKeysRouter);
 // requireGatewayAuth ran 1–3× per request (3× for /v1/models). One mount here
 // means exactly one gateway-key lookup per request, and req.gateway persists to
 // whichever router ultimately matches.
-app.use("/openai", requireGatewayAuth);
-app.use("/openai", openaiProxyRouter);
-app.use("/openai", openaiResponsesRouter);
-app.use("/openai", openaiModelsRouter);
+app.use("/openai", requireGatewayAuth); // Authenticate the whole /openai surface once (for all three routes)
+app.use("/openai", openaiProxyRouter); // Contains the Main completions gateway — multi-provider, fallback, streaming (POST /openai/v1/chat/completions)
+app.use("/openai", openaiResponsesRouter); // OpenAI-only passthrough for Responses API (POST /openai/v1/responses)
+app.use("/openai", openaiModelsRouter); // OpenAI-only passthrough for Models API (GET /openai/v1/models)
 
 app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
   // If the response already went out (e.g. the route-timeout middleware sent 503
@@ -113,7 +113,9 @@ let shuttingDown = false;
 async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return; // ignore a second signal
   shuttingDown = true;
-  console.log(`${signal} received: closing server and draining background tasks...`);
+  console.log(
+    `${signal} received: closing server and draining background tasks...`,
+  );
   // Stop accepting new connections; existing ones are allowed to finish (or are
   // cut off when we exit below). We don't await the callback — the drain window
   // is the authoritative shutdown bound.
