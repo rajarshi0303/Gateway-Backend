@@ -132,30 +132,30 @@ maintainability, and minimal blast radius.
   must never fail the user's request.
 - **State assumptions, risks, and tradeoffs** up front, and flag affected areas.
 
-### Keep notes in sync
+### Keep documentation in sync
 
-`notes/` holds domain-grouped architecture docs (one file per domain, indexed in
-`notes/README.md`). They exist so a new engineer understands the system without
+`documentation/` holds domain-grouped architecture docs (one file per domain, indexed in
+`documentation/README.md`). They exist so a new engineer understands the system without
 reading all the code — keep them accurate.
 
-When a change alters behavior a note describes, update that note **in the same
-change** (don't leave it for later). Match the change to its note:
+When a change alters behavior a doc describes, update that doc **in the same
+change** (don't leave it for later). Match the change to its doc:
 
-- auth / middleware → `notes/02-auth.md`
-- `/openai` routes, streaming, timeouts → `notes/03-gateway.md`
-- adapters / registry / translation → `notes/04-providers.md`
-- retry / fallback / background tasks → `notes/05-reliability.md`
-- `request_logs` / payload logging → `notes/06-request-logs.md`
-- `analytics_overview` migrations → `notes/07-analytics.md`
-- pricing tables / cost → `notes/08-billing.md`
-- gateway keys → `notes/09-api-keys.md`; provider keys/crypto → `notes/10-provider-keys.md`
-- orgs / users / settings → `notes/11-organizations.md`
-- schema / migrations / indexes → `notes/12-database.md`
-- rate-limit classification → `notes/13-rate-limiting.md`
+- auth / middleware → `documentation/02-auth.md`
+- `/openai` routes, streaming, timeouts → `documentation/03-gateway.md`
+- adapters / registry / translation → `documentation/04-providers.md`
+- retry / fallback / background tasks → `documentation/05-reliability.md`
+- `request_logs` / payload logging → `documentation/06-request-logs.md`
+- `analytics_overview` migrations → `documentation/07-analytics.md`
+- pricing tables / cost → `documentation/08-billing.md`
+- gateway keys → `documentation/09-api-keys.md`; provider keys/crypto → `documentation/10-provider-keys.md`
+- orgs / users / settings → `documentation/11-organizations.md`
+- schema / migrations / indexes → `documentation/12-database.md`
+- rate-limit classification → `documentation/13-rate-limiting.md`
 
-New domain or file? Add the note **and** its one-line entry in `notes/README.md`.
-Notes are docs, not enforced — if a note contradicts the code, the code wins;
-fix the note.
+New domain or file? Add the doc **and** its one-line entry in `documentation/README.md`.
+Docs are not enforced — if a doc contradicts the code, the code wins;
+fix the doc.
 
 ### Repo invariants — do not violate
 

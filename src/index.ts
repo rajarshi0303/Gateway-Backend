@@ -76,6 +76,16 @@ app.use("/openai", requireGatewayAuth); // Authenticate the whole /openai surfac
 app.use("/openai", openaiProxyRouter); // Contains the Main completions gateway — multi-provider, fallback, streaming (POST /openai/v1/chat/completions)
 app.use("/openai", openaiResponsesRouter); // OpenAI-only passthrough for Responses API (POST /openai/v1/responses)
 app.use("/openai", openaiModelsRouter); // OpenAI-only passthrough for Models API (GET /openai/v1/models)
+// Catch-all for unrecognized /openai/* paths — must come after all supported route mounts.
+app.use("/openai", (req: Request, res: Response) => {
+  res.status(501).json({
+    error: {
+      message: `The endpoint ${req.method} ${req.path} is not supported by this gateway.`,
+      type: "invalid_request_error",
+      code: "unsupported_endpoint",
+    },
+  });
+});
 
 app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
   // If the response already went out (e.g. the route-timeout middleware sent 503

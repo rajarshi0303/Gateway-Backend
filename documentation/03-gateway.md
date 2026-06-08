@@ -93,6 +93,14 @@ tokens/model/cost. Fixed timeout (`UPSTREAM_TIMEOUT_MS`), no body.
   values; extras dropped silently). Coerces primitives to string.
 - `PerAttemptTimeoutError`, `MAX_PAYLOAD_CAPTURE_CHARS`, `RATE_LIMIT_HEADERS`.
 
+## Catch-all for unsupported endpoints ([index.ts](../src/index.ts))
+Any `/openai/*` path not matched by the three routes above returns **501** with
+an OpenAI-style error body (auth still applies — unauthenticated callers get 401
+first):
+```json
+{ "error": { "message": "...", "type": "invalid_request_error", "code": "unsupported_endpoint" } }
+```
+
 ## Server hardening ([index.ts](../src/index.ts))
 - Non-`/openai` routes get a **15s handler timeout** (`ROUTE_TIMEOUT_MS`) that
   aborts the in-flight Supabase call and returns 503. `/openai` is exempt (it
