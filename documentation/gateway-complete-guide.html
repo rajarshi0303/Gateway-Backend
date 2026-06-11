@@ -112,6 +112,7 @@
   <a href="#anthropic">Anthropic Routing</a>
   <a href="#fallback">Fallback</a>
   <a href="#streaming">Streaming</a>
+  <a href="#cost">Cost Formula</a>
   <a href="#other">Other Endpoints</a>
 </nav>
 
@@ -314,8 +315,8 @@ request_logs table
 Stores:
   • Organization
   • Model + Provider
-  • Tokens (input / output)
-  • Cost (estimated USD)
+  • Tokens (input / output / cached / reasoning)
+  • Cost in USD  (same value returned to the caller)
   • Latency
   • Status (ok / error)
   • Metadata tags
@@ -507,6 +508,98 @@ When stream ends → log tokens + cost in background</pre>
 // data: {"choices":[{"delta":{"content":" rain"}}]}
 // ...
 // data: [DONE]</code></pre>
+</section>
+
+<!-- COST FORMULA -->
+<section id="cost">
+  <h2>Cost Formula</h2>
+  <p>After every successful request the gateway calculates <code>cost_usd</code> and returns it to the caller inside the <code>usage</code> object — no extra round-trip needed.</p>
+
+  <h3>The formula</h3>
+  <pre class="flow">Total Cost  =  Normal Input Cost
+             +  Cached Input Cost
+             +  Output Cost
+
+uncachedInput = inputTokens - cachedInputTokens
+
+cost = (uncachedInput  / 1000) × input_rate
+     + (cachedTokens   / 1000) × cached_rate
+     + (outputTokens   / 1000) × output_rate</pre>
+
+  <h3>Why Input Cost = Normal Input Cost + Cached Input Cost</h3>
+  <p>Not all input tokens cost the same. Tokens served from the provider's prompt cache are billed at a <strong>discounted rate</strong>, not the full input rate. So the input line must be split:</p>
+
+  <pre class="flow">Input Cost  =  Normal Input Cost    (uncached tokens × full input rate)
+            +  Cached Input Cost    (cached tokens   × discounted rate)</pre>
+
+  <p>If you ignored the split and charged all input tokens at the full rate, every cache-hit request would be <strong>overcharged</strong>.</p>
+
+  <h3>Why cached tokens cannot be ignored</h3>
+  <p><code>cachedInputTokens</code> is always a <em>subset</em> of <code>inputTokens</code> — the provider already counts them in the total. Skipping the discount means billing them at full price instead of the cheaper cache rate:</p>
+
+  <pre class="flow">Provider    Cached rate         If ignored → overcharge by
+─────────────────────────────────────────────────────────
+OpenAI      50% of input rate   2× on every cached token
+Anthropic   10% of input rate   10× on every cached token</pre>
+
+  <div class="callout warn">
+    Anthropic's cache discount is <strong>90% off</strong>. Ignoring it on a Claude
+    request with a long cached system prompt would multiply that portion of the
+    input cost by 10.
+  </div>
+
+  <p>Concrete example — 1 000 cached tokens on <code>gpt-4o</code> ($0.0025 / 1K input):</p>
+  <pre><code>Correct:  1000/1000 × $0.00125  =  $0.00125   (50% cached rate)
+Wrong:    1000/1000 × $0.00250  =  $0.00250   (full rate — overcharge by $0.00125)</code></pre>
+
+  <p>Cached tokens are a <strong>subset</strong> of input tokens and billed at a discount:</p>
+  <ul>
+    <li><strong>OpenAI</strong> — 50% of input rate</li>
+    <li><strong>Anthropic</strong> — 10% of input rate</li>
+  </ul>
+
+  <h3>What are <code>reasoning_tokens</code>?</h3>
+  <p>Some models (<code>o1</code>, <code>o3</code>, <code>o4-mini</code>, GPT-5 series) think silently before answering. Those hidden thinking tokens are called <strong>reasoning tokens</strong> — you never see them in the response text.</p>
+
+  <pre class="flow">output_tokens  =  reasoning_tokens  +  visible answer tokens
+                   (hidden thinking)     (what you see in the response)</pre>
+
+  <div class="callout">
+    <strong>reasoning_tokens are already inside output_tokens.</strong>
+    The provider bills them at the standard output rate — no separate cost line.
+    The gateway stores <code>reasoning_tokens</code> in <code>request_logs</code> as a
+    <em>diagnostic</em> column only, so you can see how much of your output cost came
+    from thinking vs. actual answer.
+  </div>
+
+  <h3>Where cost appears in the response</h3>
+  <pre><code>// Non-streaming — cost_usd is in the usage object:
+{
+  "usage": {
+    "prompt_tokens": 100,
+    "completion_tokens": 50,
+    "total_tokens": 150,
+    "cost_usd": 0.000750
+  }
+}
+
+// Streaming (Anthropic) — gateway_metadata event before [DONE]:
+event: gateway_metadata
+data: {"cost_usd":0.000750,"usage":{...}}
+
+data: [DONE]
+
+// Streaming (OpenAI) — gateway_metadata event after [DONE]:
+data: [DONE]
+
+event: gateway_metadata
+data: {"cost_usd":0.000750,"usage":{...}}</code></pre>
+
+  <div class="callout warn">
+    <code>cost_usd</code> is <strong>null</strong> when the model is not in the built-in
+    price table or the request had zero tokens (e.g. a pure error). The gateway logs
+    a one-time server warning for any unknown model.
+  </div>
 </section>
 
 <!-- OTHER ENDPOINTS -->

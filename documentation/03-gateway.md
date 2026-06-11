@@ -28,6 +28,20 @@ Set on `ProviderAdapter.streamHandling`:
   translator across requests (it carries message id, block→tool-index map,
   accumulated usage).
 
+### Cost in streaming responses (`gateway_metadata` event)
+
+After stream completion the gateway emits a custom SSE event carrying the request's `cost_usd` and final usage counts:
+
+```
+event: gateway_metadata
+data: {"cost_usd":0.000750,"usage":{"prompt_tokens":100,"completion_tokens":50,"total_tokens":150,"cached_tokens":0}}
+```
+
+- **Translate mode (Anthropic):** injected immediately **before** `data: [DONE]`. Visible to all compliant SSE parsers.
+- **Passthrough mode (OpenAI):** injected **after** `data: [DONE]` (before `res.end()`). The gateway cannot intercept `[DONE]` in the raw byte stream without buffering. Standard OpenAI SDKs stop consuming at `[DONE]` and will not see this event; custom clients that read past the sentinel will.
+
+`cost_usd` is `null` when the model is not in the pricing table (see [08-billing.md](08-billing.md)).
+
 ### SSE parsing detail
 Events are split on blank line (`\n\n`); `data:` lines within an event are joined
 with `\n` (per spec, a single leading space after `data:` is stripped). A single

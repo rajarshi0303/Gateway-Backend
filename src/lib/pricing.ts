@@ -52,14 +52,26 @@ const OPENAI_PRICES_PER_1K: Record<string, ModelPrice> = {
   "gpt-4":          { input: 0.03,     output: 0.06 },
   "gpt-3.5-turbo":  { input: 0.0005,   output: 0.001 },
 
+  // --- GPT-4o date-versioned aliases ---
+  "gpt-4o-2024-05-13":       { input: 0.005,    output: 0.015 }, // first GA price (no caching at launch)
+
+  // --- GPT-4.1 date-versioned aliases ---
+  "gpt-4.1-2025-04-14":      { input: 0.002,    output: 0.008,   cached: 0.0005 },
+  "gpt-4.1-mini-2025-04-14": { input: 0.0002,   output: 0.0008,  cached: 0.0001 },
+  "gpt-4.1-nano-2025-04-14": { input: 0.00005,  output: 0.0002,  cached: 0.000025 },
+
   // --- o-series reasoning models ---
-  "o1":             { input: 0.015,    output: 0.06,   cached: 0.0075 },
-  "o1-mini":        { input: 0.00055,  output: 0.0022 },
-  "o1-pro":         { input: 0.15,     output: 0.6,    cached: 0.075 },
-  "o3":             { input: 0.002,    output: 0.008,  cached: 0.0005 },
-  "o3-mini":        { input: 0.0011,   output: 0.0044, cached: 0.00055 },
-  "o3-pro":         { input: 0.02,     output: 0.08 },
-  "o4-mini":        { input: 0.0011,   output: 0.0044, cached: 0.000275 },
+  "o1":                  { input: 0.015,    output: 0.06,   cached: 0.0075 },
+  "o1-2024-12-17":       { input: 0.015,    output: 0.06,   cached: 0.0075 },
+  "o1-mini":             { input: 0.00055,  output: 0.0022, cached: 0.000275 }, // explicit cached rate
+  "o1-mini-2024-09-12":  { input: 0.00055,  output: 0.0022, cached: 0.000275 },
+  "o1-pro":              { input: 0.15,     output: 0.6,    cached: 0.075 },
+  "o3":                  { input: 0.002,    output: 0.008,  cached: 0.0005 },
+  "o3-2025-04-16":       { input: 0.002,    output: 0.008,  cached: 0.0005 },
+  "o3-mini":             { input: 0.0011,   output: 0.0044, cached: 0.00055 },
+  "o3-pro":              { input: 0.02,     output: 0.08 },
+  "o4-mini":             { input: 0.0011,   output: 0.0044, cached: 0.000275 },
+  "o4-mini-2025-04-16":  { input: 0.0011,   output: 0.0044, cached: 0.000275 },
 };
 
 const ANTHROPIC_PRICES_PER_1K: Record<string, ModelPrice> = {
@@ -73,8 +85,9 @@ const ANTHROPIC_PRICES_PER_1K: Record<string, ModelPrice> = {
   "claude-haiku-4-5-20251001":  { input: 0.001,   output: 0.005,   cached: 0.0001 },
 
   // --- Claude 3.7 / 3.5 family ---
-  "claude-3-7-sonnet-latest":   { input: 0.003,   output: 0.015,   cached: 0.0003 },
-  "claude-3-5-sonnet-latest":   { input: 0.003,   output: 0.015,   cached: 0.0003 },
+  "claude-3-7-sonnet-latest":    { input: 0.003,   output: 0.015,   cached: 0.0003 },
+  "claude-3-7-sonnet-20250219":  { input: 0.003,   output: 0.015,   cached: 0.0003 },
+  "claude-3-5-sonnet-latest":    { input: 0.003,   output: 0.015,   cached: 0.0003 },
   "claude-3-5-sonnet-20241022": { input: 0.003,   output: 0.015,   cached: 0.0003 },
   "claude-3-5-sonnet-20240620": { input: 0.003,   output: 0.015,   cached: 0.0003 },
   "claude-3-5-haiku-latest":    { input: 0.0008,  output: 0.004,   cached: 0.00008 },
@@ -83,6 +96,7 @@ const ANTHROPIC_PRICES_PER_1K: Record<string, ModelPrice> = {
   // --- Claude 3 family ---
   "claude-3-opus-latest":       { input: 0.015,   output: 0.075,   cached: 0.0015 },
   "claude-3-opus-20240229":     { input: 0.015,   output: 0.075,   cached: 0.0015 },
+  "claude-3-sonnet-20240229":   { input: 0.003,   output: 0.015,   cached: 0.0003 },
   "claude-3-haiku-20240307":    { input: 0.00025, output: 0.00125, cached: 0.00003 },
 };
 

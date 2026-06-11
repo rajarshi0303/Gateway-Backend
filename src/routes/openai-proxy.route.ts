@@ -23,6 +23,7 @@ import {
   forwardObservabilityHeaders,
   pickMetadata,
 } from "./proxy-shared";
+import { calculateCostUsd } from "../lib/pricing";
 
 const router = Router();
 
@@ -291,6 +292,11 @@ router.post(
           responseChars += text.length;
         };
         let lastUsage: NormalizedUsage | null = null;
+        // Set on the success path (translate: when [DONE] is emitted; passthrough:
+        // in the finally block) to the same value injected into gateway_metadata.
+        // Passed to logRequestInBackground so the DB row stores exactly what the
+        // caller received instead of recalculating independently.
+        let lastCostUsd: number | null | undefined;
         let clientGone = false;
         // Set when the translator surfaces a structured upstream error event.
         // The translator has already emitted the synthetic SSE error chunks;
@@ -353,6 +359,29 @@ router.post(
               } else {
                 const { chunks, usage, error } = translator!.translate(data);
                 for (const chunk of chunks) {
+                  // Inject gateway_metadata cost event immediately before [DONE]
+                  // so clients receive cost without an extra round-trip.
+                  if (chunk === `data: [DONE]\n\n` && usage) {
+                    const metaCost = calculateCostUsd({
+                      provider: adapter.id,
+                      model: providerModel,
+                      inputTokens: usage.inputTokens,
+                      outputTokens: usage.outputTokens,
+                      cachedInputTokens: usage.cachedInputTokens,
+                    });
+                    lastCostUsd = metaCost;
+                    const metaChunk = `event: gateway_metadata\ndata: ${JSON.stringify({
+                      cost_usd: metaCost,
+                      usage: {
+                        prompt_tokens: usage.inputTokens,
+                        completion_tokens: usage.outputTokens,
+                        total_tokens: usage.totalTokens,
+                        cached_tokens: usage.cachedInputTokens ?? 0,
+                      },
+                    })}\n\n`;
+                    if (logPayloads) capturePayload(metaChunk);
+                    res.write(metaChunk);
+                  }
                   if (logPayloads) capturePayload(chunk);
                   if (!res.write(chunk)) {
                     clientGone = true;
@@ -371,6 +400,39 @@ router.post(
             }
           }
         } finally {
+          // Passthrough: inject gateway_metadata after the final [DONE] event.
+          // Raw bytes are forwarded before event parsing, so we can't intercept
+          // [DONE] mid-stream without buffering. Writing after [DONE] is visible
+          // to custom clients that continue reading past the sentinel; standard
+          // OpenAI SDKs (which stop at [DONE]) will ignore it.
+          // Translate mode already injects this before [DONE] in the loop above.
+          if (
+            !clientGone &&
+            !streamError &&
+            lastUsage &&
+            handling.mode === "passthrough" &&
+            !res.writableEnded
+          ) {
+            const metaCost = calculateCostUsd({
+              provider: adapter.id,
+              model: providerModel,
+              inputTokens: lastUsage.inputTokens,
+              outputTokens: lastUsage.outputTokens,
+              cachedInputTokens: lastUsage.cachedInputTokens,
+            });
+            lastCostUsd = metaCost;
+            res.write(
+              `event: gateway_metadata\ndata: ${JSON.stringify({
+                cost_usd: metaCost,
+                usage: {
+                  prompt_tokens: lastUsage.inputTokens,
+                  completion_tokens: lastUsage.outputTokens,
+                  total_tokens: lastUsage.totalTokens,
+                  cached_tokens: lastUsage.cachedInputTokens ?? 0,
+                },
+              })}\n\n`,
+            );
+          }
           if (!res.writableEnded) res.end();
         }
 
@@ -394,6 +456,9 @@ router.post(
             : streamError
             ? `${streamError.type}: ${streamError.message}`
             : undefined,
+          // Pass the pre-computed cost so the DB row stores exactly what the
+          // caller received. Undefined on error paths → logRequest recalculates.
+          costUsd: !clientGone && !streamError ? lastCostUsd : undefined,
           providerStatusCode,
           errorType: clientGone
             ? "client_disconnect"
@@ -416,6 +481,20 @@ router.post(
       // Non-streaming path — adapter reshapes response into OpenAI form and surfaces usage.
       const providerJson = (await upstream.json()) as Record<string, unknown>;
       const { openaiJson, usage } = adapter.parseResponse(providerJson);
+
+      // Augment the usage object with gateway-computed cost before sending.
+      // calculateCostUsd is pure CPU (~1µs) — no latency impact.
+      const costUsd = calculateCostUsd({
+        provider: adapter.id,
+        model: providerModel,
+        inputTokens: usage.inputTokens,
+        outputTokens: usage.outputTokens,
+        cachedInputTokens: usage.cachedInputTokens,
+      });
+      if (costUsd !== null && openaiJson.usage && typeof openaiJson.usage === "object") {
+        (openaiJson.usage as Record<string, unknown>).cost_usd = costUsd;
+      }
+
       res.json(openaiJson);
 
       logRequestInBackground({
@@ -433,6 +512,7 @@ router.post(
         startedAtMs: t0,
         latencyMs: upstreamLatencyMs(),
         status: "ok",
+        costUsd,
         providerStatusCode,
         rateLimit,
         requestBody,

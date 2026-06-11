@@ -46,6 +46,12 @@ export interface RequestLogEntry {
   // org has opted in (the route gates this). Undefined → no payload row written.
   requestBody?: unknown;
   responseBody?: unknown;
+  // Pre-computed cost from the route, set whenever cost_usd was injected into
+  // the API response. When present, logRequest uses this value directly instead
+  // of recalculating — guaranteeing the DB row matches what the caller received.
+  // Undefined on error paths and intermediate failover rows (those never carry
+  // cost in the response either), where logRequest falls back to its own calc.
+  costUsd?: number | null;
 }
 
 export async function logRequest(entry: RequestLogEntry): Promise<void> {
@@ -55,9 +61,15 @@ export async function logRequest(entry: RequestLogEntry): Promise<void> {
   // bills us for those tokens, so the log row should carry the cost too. Pure
   // failures (validation, missing key, upstream 4xx/5xx, disconnect before any
   // usage arrived) have 0 tokens and stay null.
+  // Use the route's pre-computed value when available — this guarantees the DB
+  // row stores exactly what the caller received. Fall back to recalculating only
+  // for paths that don't inject cost into the response (error rows, intermediate
+  // failover rows, mid-stream disconnects).
   const hasBillableUsage = entry.inputTokens > 0 || entry.outputTokens > 0;
   const costUsd =
-    entry.status === "ok" || hasBillableUsage
+    entry.costUsd !== undefined
+      ? entry.costUsd
+      : entry.status === "ok" || hasBillableUsage
       ? calculateCostUsd({
           provider: entry.provider,
           model: entry.model,
