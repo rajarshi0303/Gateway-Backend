@@ -385,17 +385,17 @@ router.post(
               cachedInputTokens: lastUsage.cachedInputTokens,
             });
             lastCostUsd = metaCost;
-            res.write(
-              `event: gateway_metadata\ndata: ${JSON.stringify({
-                cost_usd: metaCost,
-                usage: {
-                  input_tokens: lastUsage.inputTokens,
-                  output_tokens: lastUsage.outputTokens,
-                  total_tokens: lastUsage.totalTokens,
-                  cached_tokens: lastUsage.cachedInputTokens ?? 0,
-                },
-              })}\n\n`,
-            );
+            const passMetaChunk = `event: gateway_metadata\ndata: ${JSON.stringify({
+              cost_usd: metaCost,
+              usage: {
+                input_tokens: lastUsage.inputTokens,
+                output_tokens: lastUsage.outputTokens,
+                total_tokens: lastUsage.totalTokens,
+                cached_tokens: lastUsage.cachedInputTokens ?? 0,
+              },
+            })}\n\n`;
+            if (logPayloads) capturePayload(passMetaChunk);
+            res.write(passMetaChunk);
           }
           if (!res.writableEnded) res.end();
         }
@@ -447,7 +447,7 @@ router.post(
         outputTokens: usage.outputTokens,
         cachedInputTokens: usage.cachedInputTokens,
       });
-      if (costUsd !== null && providerJson.usage && typeof providerJson.usage === "object") {
+      if (providerJson.usage && typeof providerJson.usage === "object") {
         providerJson.usage.cost_usd = costUsd;
       }
 

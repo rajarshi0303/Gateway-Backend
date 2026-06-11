@@ -361,22 +361,24 @@ router.post(
                 for (const chunk of chunks) {
                   // Inject gateway_metadata cost event immediately before [DONE]
                   // so clients receive cost without an extra round-trip.
-                  if (chunk === `data: [DONE]\n\n` && usage) {
-                    const metaCost = calculateCostUsd({
-                      provider: adapter.id,
-                      model: providerModel,
-                      inputTokens: usage.inputTokens,
-                      outputTokens: usage.outputTokens,
-                      cachedInputTokens: usage.cachedInputTokens,
-                    });
+                  if (chunk === `data: [DONE]\n\n`) {
+                    const metaCost = usage
+                      ? calculateCostUsd({
+                          provider: adapter.id,
+                          model: providerModel,
+                          inputTokens: usage.inputTokens,
+                          outputTokens: usage.outputTokens,
+                          cachedInputTokens: usage.cachedInputTokens,
+                        })
+                      : null;
                     lastCostUsd = metaCost;
                     const metaChunk = `event: gateway_metadata\ndata: ${JSON.stringify({
                       cost_usd: metaCost,
                       usage: {
-                        prompt_tokens: usage.inputTokens,
-                        completion_tokens: usage.outputTokens,
-                        total_tokens: usage.totalTokens,
-                        cached_tokens: usage.cachedInputTokens ?? 0,
+                        prompt_tokens: usage?.inputTokens ?? 0,
+                        completion_tokens: usage?.outputTokens ?? 0,
+                        total_tokens: usage?.totalTokens ?? 0,
+                        cached_tokens: usage?.cachedInputTokens ?? 0,
                       },
                     })}\n\n`;
                     if (logPayloads) capturePayload(metaChunk);
@@ -421,17 +423,17 @@ router.post(
               cachedInputTokens: lastUsage.cachedInputTokens,
             });
             lastCostUsd = metaCost;
-            res.write(
-              `event: gateway_metadata\ndata: ${JSON.stringify({
-                cost_usd: metaCost,
-                usage: {
-                  prompt_tokens: lastUsage.inputTokens,
-                  completion_tokens: lastUsage.outputTokens,
-                  total_tokens: lastUsage.totalTokens,
-                  cached_tokens: lastUsage.cachedInputTokens ?? 0,
-                },
-              })}\n\n`,
-            );
+            const passMetaChunk = `event: gateway_metadata\ndata: ${JSON.stringify({
+              cost_usd: metaCost,
+              usage: {
+                prompt_tokens: lastUsage.inputTokens,
+                completion_tokens: lastUsage.outputTokens,
+                total_tokens: lastUsage.totalTokens,
+                cached_tokens: lastUsage.cachedInputTokens ?? 0,
+              },
+            })}\n\n`;
+            if (logPayloads) capturePayload(passMetaChunk);
+            res.write(passMetaChunk);
           }
           if (!res.writableEnded) res.end();
         }
@@ -491,7 +493,7 @@ router.post(
         outputTokens: usage.outputTokens,
         cachedInputTokens: usage.cachedInputTokens,
       });
-      if (costUsd !== null && openaiJson.usage && typeof openaiJson.usage === "object") {
+      if (openaiJson.usage && typeof openaiJson.usage === "object") {
         (openaiJson.usage as Record<string, unknown>).cost_usd = costUsd;
       }
 

@@ -42,6 +42,12 @@ data: {"cost_usd":0.000750,"usage":{"prompt_tokens":100,"completion_tokens":50,"
 
 `cost_usd` is `null` when the model is not in the pricing table (see [08-billing.md](08-billing.md)).
 
+> **`/v1/responses` field names differ.** The Responses API route uses `input_tokens` / `output_tokens` inside `gateway_metadata.usage` (matching the Responses API convention), not `prompt_tokens` / `completion_tokens`:
+> ```
+> event: gateway_metadata
+> data: {"cost_usd":0.000750,"usage":{"input_tokens":100,"output_tokens":50,"total_tokens":150,"cached_tokens":0}}
+> ```
+
 ### SSE parsing detail
 Events are split on blank line (`\n\n`); `data:` lines within an event are joined
 with `\n` (per spec, a single leading space after `data:` is stripped). A single

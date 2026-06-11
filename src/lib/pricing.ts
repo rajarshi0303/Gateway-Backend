@@ -53,7 +53,7 @@ const OPENAI_PRICES_PER_1K: Record<string, ModelPrice> = {
   "gpt-3.5-turbo":  { input: 0.0005,   output: 0.001 },
 
   // --- GPT-4o date-versioned aliases ---
-  "gpt-4o-2024-05-13":       { input: 0.005,    output: 0.015 }, // first GA price (no caching at launch)
+  "gpt-4o-2024-05-13":       { input: 0.005,    output: 0.015,   cached: 0 }, // no caching at launch
 
   // --- GPT-4.1 date-versioned aliases ---
   "gpt-4.1-2025-04-14":      { input: 0.002,    output: 0.008,   cached: 0.0005 },
