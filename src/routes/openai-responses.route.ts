@@ -19,6 +19,7 @@ import {
   pickForwardedHeaders,
   pickMetadata,
 } from "./proxy-shared";
+import { calculateCostUsd } from "../lib/pricing";
 import type { AttemptDeadline } from "./proxy-shared";
 
 // OpenAI-only passthrough for POST /openai/v1/responses. Mirrors the chat
@@ -289,6 +290,10 @@ router.post(
           responseChars += text.length;
         };
         let lastUsage: NormalizedUsage | null = null;
+        // Set in the finally block on the success path (same value written into
+        // gateway_metadata). Passed to logRequestInBackground so the DB row
+        // stores exactly what the caller received.
+        let lastCostUsd: number | null | undefined;
         let clientGone = false;
         // Set when upstream emits a terminal failure event mid-stream. The raw
         // bytes are already forwarded; this only flags the log row.
@@ -361,6 +366,37 @@ router.post(
             }
           }
         } finally {
+          // Passthrough: inject gateway_metadata after the final [DONE] event.
+          // Raw bytes are forwarded before event parsing, so we can't intercept
+          // [DONE] mid-stream without buffering. Writing after [DONE] is visible
+          // to custom clients that continue reading past the sentinel; standard
+          // OpenAI SDKs stop at [DONE] and will ignore it.
+          if (
+            !clientGone &&
+            !streamError &&
+            lastUsage &&
+            !res.writableEnded
+          ) {
+            const metaCost = calculateCostUsd({
+              provider,
+              model: providerModel,
+              inputTokens: lastUsage.inputTokens,
+              outputTokens: lastUsage.outputTokens,
+              cachedInputTokens: lastUsage.cachedInputTokens,
+            });
+            lastCostUsd = metaCost;
+            const passMetaChunk = `event: gateway_metadata\ndata: ${JSON.stringify({
+              cost_usd: metaCost,
+              usage: {
+                input_tokens: lastUsage.inputTokens,
+                output_tokens: lastUsage.outputTokens,
+                total_tokens: lastUsage.totalTokens,
+                cached_tokens: lastUsage.cachedInputTokens ?? 0,
+              },
+            })}\n\n`;
+            if (logPayloads) capturePayload(passMetaChunk);
+            res.write(passMetaChunk);
+          }
           if (!res.writableEnded) res.end();
         }
 
@@ -384,6 +420,7 @@ router.post(
             : streamError
             ? `${streamError.type}: ${streamError.message}`
             : undefined,
+          costUsd: !clientGone && !streamError ? lastCostUsd : undefined,
           requestBody,
           responseBody: logPayloads
             ? {
@@ -398,9 +435,22 @@ router.post(
 
       // Non-streaming path — forward the JSON body verbatim and surface usage.
       const providerJson = (await upstream.json()) as {
-        usage?: Parameters<typeof normalizeResponsesUsage>[0];
+        usage?: Parameters<typeof normalizeResponsesUsage>[0] & { cost_usd?: number | null };
       };
       const usage = normalizeResponsesUsage(providerJson.usage ?? {});
+
+      // Inject gateway-computed cost into the usage object before sending.
+      const costUsd = calculateCostUsd({
+        provider,
+        model: providerModel,
+        inputTokens: usage.inputTokens,
+        outputTokens: usage.outputTokens,
+        cachedInputTokens: usage.cachedInputTokens,
+      });
+      if (providerJson.usage && typeof providerJson.usage === "object") {
+        providerJson.usage.cost_usd = costUsd;
+      }
+
       res.json(providerJson);
 
       logRequestInBackground({
@@ -418,6 +468,7 @@ router.post(
         startedAtMs: t0,
         latencyMs: upstreamLatencyMs(),
         status: "ok",
+        costUsd,
         requestBody,
         responseBody: logPayloads ? providerJson : undefined,
       });
