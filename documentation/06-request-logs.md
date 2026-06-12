@@ -73,6 +73,19 @@ key). `started_at` is handler entry; there is **no completion timestamp** column
 6. **Catch block** — timeout/disconnect/network/validation; no HTTP response so
    `provider_status_code` stays null.
 
+## Responses route log sites
+The `POST /v1/responses` create path logs the same columns as the chat route,
+including `provider_status_code`, `error_type` (`classifyUpstreamError`), and
+`rate_limit` (`extractRateLimitSnapshot`) — at parity with chat (it has no
+fallback chain, so no intermediate-failover rows).
+
+The stateful sub-resources (`GET`/`POST .../cancel`/`DELETE /v1/responses/:id`)
+log **observability-only** rows: real `status`/`error_type`/`provider_status_code`/
+`rate_limit`/`latency_ms`, but **0 tokens and null cost**. They are not billing
+events — a retrieve of a completed background response echoes its `usage`, and
+clients poll repeatedly, so counting it would double-count. Token cost for
+background-mode responses is therefore not captured (see [03-gateway.md](03-gateway.md)).
+
 ## Business rules / edge cases
 - Logging **never fails the request** — the single hard exception to the repo's
   "never swallow errors" rule.

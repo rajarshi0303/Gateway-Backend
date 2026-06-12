@@ -7,7 +7,7 @@ the full multi-provider gateway; the other two are OpenAI-only passthroughs.
 
 ## Key files
 - [src/routes/openai-proxy.route.ts](../src/routes/openai-proxy.route.ts) — `POST /openai/v1/chat/completions`
-- [src/routes/openai-responses.route.ts](../src/routes/openai-responses.route.ts) — `POST /openai/v1/responses`
+- [src/routes/openai-responses.route.ts](../src/routes/openai-responses.route.ts) — `POST /openai/v1/responses` (+ `GET`/`POST .../cancel`/`DELETE` sub-resources)
 - [src/routes/openai-models.route.ts](../src/routes/openai-models.route.ts) — `GET /openai/v1/models`
 - [src/routes/proxy-shared.ts](../src/routes/proxy-shared.ts) — shared helpers
 - [src/index.ts](../src/index.ts) — mounting + server hardening
@@ -83,13 +83,37 @@ translates** — OpenAI's native SSE is already what the client's Responses SDK
 expects. Non-OpenAI models are rejected early (**400 `unsupported_provider`**).
 
 Key differences from chat:
-- **No fallback chain** (single upstream attempt); per-attempt timeout defaults
-  to the full `totalMs`.
+- **No fallback chain** — only OpenAI has a Responses API, so a fallback target
+  can't serve the request. `retry` (`fetchWithRetry`, honoring `retry.maxAttempts`)
+  and `timeout` (`totalMs`/`perAttemptMs`) **are** honored; per-attempt timeout
+  defaults to the full `totalMs` since there's a single attempt target.
 - Different usage shape: Responses uses `input_tokens`/`output_tokens` with
   nested `*_details` — normalized by `normalizeResponsesUsage` (not the chat
   normalizer). Streaming usage arrives only on the `response.completed` event.
 - `metadata` is **left on** the forwarded body (Responses supports it natively),
   but still read for our own log row.
+
+### Stateful sub-resources (retrieve / cancel / delete)
+The Responses API is stateful, so three companion endpoints proxy OpenAI's
+sub-resources (without them `background: true` is unusable — the client can
+start a background response but can't poll it). All share one helper
+(`proxyResponsesSubresource`) and the same auth/key/timeout/observability path:
+
+- `GET /v1/responses/:id` — retrieve / poll. Supports `?stream=true&starting_after=N`
+  resume; when upstream returns `text/event-stream` the raw bytes are piped
+  through unmodified (no SSE parsing).
+- `POST /v1/responses/:id/cancel` — cancel a background response (idempotent for
+  terminal responses).
+- `DELETE /v1/responses/:id` — delete a stored response.
+
+These are **observability-only**: they forward OpenAI's status + body verbatim
+and log a `request_logs` row with **0 tokens and null cost**. A retrieve of a
+completed background response echoes its full `usage`, and clients poll
+repeatedly, so billing here would double-count. **Consequence:** token cost for
+background-mode responses is **not** captured (the create returns `queued` with
+no usage). Synchronous responses are billed at create time as before. Accurate
+background-mode attribution (log usage once on the first terminal-status
+retrieve, deduped by response id) is a deferred follow-up.
 
 ---
 

@@ -168,6 +168,28 @@ export function buildResponsesUpstream(
   };
 }
 
+// Build an upstream request for a Responses sub-resource:
+//   GET    /v1/responses/{id}            (retrieve / poll background responses)
+//   POST   /v1/responses/{id}/cancel     (cancel a background response)
+//   DELETE /v1/responses/{id}            (delete a stored response)
+// These are stateless passthroughs with no request body; returns url + headers
+// only (the shared UpstreamRequest carries a body, which doesn't apply here).
+export function buildResponsesSubresourceUpstream(
+  responseId: string,
+  apiKey: string,
+  forwardedHeaders: Record<string, string> = {},
+  subpath = "",
+): { url: string; headers: Record<string, string> } {
+  return {
+    url: `${OPENAI_BASE}/responses/${encodeURIComponent(responseId)}${subpath}`,
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+      ...forwardedHeaders,
+    },
+  };
+}
+
 // GET /v1/models — list available OpenAI models. No body; returns url + headers
 // only (the shared UpstreamRequest type carries a body, which doesn't apply to
 // a GET). The route forwards OpenAI's response verbatim.
