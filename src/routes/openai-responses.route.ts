@@ -5,9 +5,14 @@ import { getOrgLogPayloads } from "../services/org-settings.service";
 import { selectAdapter } from "../providers/registry";
 import {
   buildResponsesUpstream,
+  buildResponsesSubresourceUpstream,
   normalizeResponsesUsage,
 } from "../providers/openai.adapter";
 import { fetchWithRetry } from "../lib/fetch-retry";
+import {
+  extractRateLimitSnapshot,
+  classifyUpstreamError,
+} from "../lib/rate-limit";
 import { extractReliabilityConfig } from "../lib/fallback";
 import type { NormalizedUsage, OpenAIShapedRequest, ProviderId } from "../providers/types";
 import {
@@ -211,18 +216,30 @@ router.post(
 
       upstreamStartMs = Date.now();
       deadline = createAttemptDeadline(controller.signal, perAttemptMs);
-      const upstream = await fetchWithRetry(upstreamReq.url, {
-        method: "POST",
-        headers: upstreamReq.headers,
-        body: upstreamReq.body,
-        signal: deadline.signal,
-      });
+      const upstream = await fetchWithRetry(
+        upstreamReq.url,
+        {
+          method: "POST",
+          headers: upstreamReq.headers,
+          body: upstreamReq.body,
+          signal: deadline.signal,
+        },
+        // Honor the caller's retry budget (transient 429/5xx/socket failures);
+        // defaults to fetchWithRetry's built-in 3 attempts when unset. No
+        // fallback chain on this route, so retries are the only resiliency layer
+        // beyond the timeout.
+        { maxAttempts: config.retry?.maxAttempts },
+      );
       // Headers received — stop the per-attempt timer so it can't fire during a
       // long streaming body read (governed only by the global deadline). Keep
       // the parent link so a global abort still tears down the streaming body.
       deadline.clearTimer();
 
       const providerRequestId = forwardObservabilityHeaders(upstream, res);
+      // Captured once for every post-upstream log row (parity with the chat
+      // route): the upstream HTTP status and the normalized rate-limit snapshot.
+      const providerStatusCode = upstream.status;
+      const rateLimit = extractRateLimitSnapshot(upstream, provider);
       res.status(upstream.status);
       const upstreamContentType = upstream.headers.get("content-type");
 
@@ -256,6 +273,9 @@ router.post(
           latencyMs: upstreamLatencyMs(),
           status: "error",
           errorMessage: `openai ${upstream.status}: ${errorText.slice(0, 500)}`,
+          providerStatusCode,
+          errorType: classifyUpstreamError(upstream.status, errorText),
+          rateLimit,
           requestBody,
           responseBody: logPayloads ? { error: errorText } : undefined,
         });
@@ -420,6 +440,13 @@ router.post(
             : streamError
             ? `${streamError.type}: ${streamError.message}`
             : undefined,
+          providerStatusCode,
+          errorType: clientGone
+            ? "client_disconnect"
+            : streamError
+            ? "upstream_error"
+            : undefined,
+          rateLimit,
           costUsd: !clientGone && !streamError ? lastCostUsd : undefined,
           requestBody,
           responseBody: logPayloads
@@ -468,6 +495,8 @@ router.post(
         startedAtMs: t0,
         latencyMs: upstreamLatencyMs(),
         status: "ok",
+        providerStatusCode,
+        rateLimit,
         costUsd,
         requestBody,
         responseBody: logPayloads ? providerJson : undefined,
@@ -527,6 +556,283 @@ router.post(
       req.off("close", onClientClose);
     }
   },
+);
+
+// ---------------------------------------------------------------------------
+// Stateful sub-resource proxies (retrieve / cancel / delete)
+//
+//   GET    /v1/responses/:id          retrieve / poll (supports ?stream=true)
+//   POST   /v1/responses/:id/cancel   cancel a background response
+//   DELETE /v1/responses/:id          delete a stored response
+//
+// Stateless passthroughs: resolve the org's OpenAI key, forward the request to
+// OpenAI verbatim, forward the status + body + observability headers back, and
+// log an OBSERVABILITY-ONLY row. They never bill tokens/cost: a GET retrieve of
+// a completed background response echoes its full `usage`, and clients poll
+// repeatedly, so attributing cost here would double-count. Token cost for
+// background responses is therefore not captured (documented limitation);
+// synchronous responses are billed at create time as before.
+// ---------------------------------------------------------------------------
+async function proxyResponsesSubresource(
+  req: Request,
+  res: Response,
+  opts: { method: "GET" | "POST" | "DELETE"; subpath: string; allowStream: boolean },
+): Promise<void> {
+  const orgId = req.gateway!.orgId;
+  const userId = req.gateway!.userId;
+  const t0 = Date.now();
+  const provider: ProviderId = "openai";
+  const responseId = String(req.params.id ?? "");
+
+  const logPayloadsPromise = getOrgLogPayloads(orgId);
+
+  // Single AbortController governs the upstream fetch + (streaming) body read.
+  const controller = new AbortController();
+  let timedOut = false;
+  const totalTimeoutMs = resolveTotalTimeoutMs(undefined);
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, totalTimeoutMs);
+  const onClientClose = () => controller.abort();
+  req.on("close", onClientClose);
+
+  let upstreamStartMs: number | null = null;
+  const upstreamLatencyMs = () =>
+    upstreamStartMs === null ? 0 : Date.now() - upstreamStartMs;
+
+  try {
+    const apiKey = await getDecryptedProviderKey({ orgId, provider });
+    const logPayloads = await logPayloadsPromise;
+    if (!apiKey) {
+      res.status(400).json({
+        error: {
+          message: "No openai API key configured for this organization.",
+          type: "configuration_error",
+          code: "missing_provider_key",
+        },
+      });
+      logRequestInBackground({
+        orgId,
+        userId,
+        provider,
+        model: "unknown",
+        inputTokens: 0,
+        outputTokens: 0,
+        totalTokens: 0,
+        metadata: undefined,
+        startedAtMs: t0,
+        latencyMs: upstreamLatencyMs(),
+        status: "error",
+        errorMessage: "missing_provider_key: no openai API key configured",
+        responseBody: logPayloads
+          ? { error: "No openai API key configured for this organization." }
+          : undefined,
+      });
+      return;
+    }
+
+    const upstreamReq = buildResponsesSubresourceUpstream(
+      responseId,
+      apiKey,
+      pickForwardedHeaders(req),
+      opts.subpath,
+    );
+
+    upstreamStartMs = Date.now();
+    const upstream = await fetchWithRetry(upstreamReq.url, {
+      method: opts.method,
+      headers: upstreamReq.headers,
+      signal: controller.signal,
+    });
+
+    const providerRequestId = forwardObservabilityHeaders(upstream, res);
+    const providerStatusCode = upstream.status;
+    const rateLimit = extractRateLimitSnapshot(upstream, provider);
+    res.status(upstream.status);
+    const upstreamContentType = upstream.headers.get("content-type");
+
+    if (!upstream.ok) {
+      const errorText = await upstream.text();
+      if (upstreamContentType) res.setHeader("Content-Type", upstreamContentType);
+      res.send(errorText);
+      logRequestInBackground({
+        orgId,
+        userId,
+        provider,
+        model: "unknown",
+        inputTokens: 0,
+        outputTokens: 0,
+        totalTokens: 0,
+        providerRequestId,
+        startedAtMs: t0,
+        latencyMs: upstreamLatencyMs(),
+        status: "error",
+        errorMessage: `openai ${upstream.status}: ${errorText.slice(0, 500)}`,
+        providerStatusCode,
+        errorType: classifyUpstreamError(upstream.status, errorText),
+        rateLimit,
+        responseBody: logPayloads ? { error: errorText } : undefined,
+      });
+      return;
+    }
+
+    if (upstreamContentType) res.setHeader("Content-Type", upstreamContentType);
+
+    // Streaming retrieve (?stream=true on a background response): pipe raw
+    // upstream bytes straight through. No SSE parsing — these rows never bill,
+    // so usage extraction is unnecessary. Streamed bodies aren't payload-captured.
+    const isStream =
+      opts.allowStream && (upstreamContentType?.includes("text/event-stream") ?? false);
+    let clientGone = false;
+    if (isStream && upstream.body) {
+      const reader = upstream.body.getReader();
+      try {
+        while (true) {
+          if (controller.signal.aborted) {
+            clientGone = true;
+            await reader.cancel().catch(() => {});
+            break;
+          }
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!res.write(value)) {
+            clientGone = true;
+            controller.abort();
+            await reader.cancel().catch(() => {});
+            break;
+          }
+        }
+      } finally {
+        if (!res.writableEnded) res.end();
+      }
+      logRequestInBackground({
+        orgId,
+        userId,
+        provider,
+        model: "unknown",
+        inputTokens: 0,
+        outputTokens: 0,
+        totalTokens: 0,
+        providerRequestId,
+        startedAtMs: t0,
+        latencyMs: upstreamLatencyMs(),
+        status: clientGone ? "error" : "ok",
+        errorMessage: clientGone ? "client_disconnected" : undefined,
+        providerStatusCode,
+        errorType: clientGone ? "client_disconnect" : undefined,
+        rateLimit,
+      });
+      return;
+    }
+
+    // Non-streaming JSON passthrough. Read as text to forward verbatim and read
+    // the response object's `model` for the log row when present.
+    const bodyText = await upstream.text();
+    res.send(bodyText);
+    let model = "unknown";
+    let responseBody: unknown;
+    try {
+      const parsed = JSON.parse(bodyText) as { model?: unknown };
+      if (typeof parsed.model === "string") model = parsed.model;
+      responseBody = parsed;
+    } catch {
+      responseBody = { body: bodyText };
+    }
+    logRequestInBackground({
+      orgId,
+      userId,
+      provider,
+      model,
+      inputTokens: 0,
+      outputTokens: 0,
+      totalTokens: 0,
+      providerRequestId,
+      startedAtMs: t0,
+      latencyMs: upstreamLatencyMs(),
+      status: "ok",
+      providerStatusCode,
+      rateLimit,
+      responseBody: logPayloads ? responseBody : undefined,
+    });
+  } catch (err) {
+    const aborted = controller.signal.aborted;
+    const message = timedOut
+      ? `Upstream timeout after ${totalTimeoutMs}ms`
+      : aborted
+      ? "client_disconnected"
+      : err instanceof Error
+      ? err.message
+      : String(err);
+    if (!res.headersSent) {
+      const status = timedOut ? 504 : aborted ? 499 : 502;
+      res.status(status).json({
+        error: {
+          message: timedOut
+            ? message
+            : aborted
+            ? "Client closed request."
+            : `Upstream request failed: ${message}`,
+          type: "gateway_error",
+        },
+      });
+    } else if (!res.writableEnded) {
+      res.end();
+    }
+    const logPayloads = await logPayloadsPromise;
+    logRequestInBackground({
+      orgId,
+      userId,
+      provider,
+      model: "unknown",
+      inputTokens: 0,
+      outputTokens: 0,
+      totalTokens: 0,
+      startedAtMs: t0,
+      latencyMs: upstreamLatencyMs(),
+      status: "error",
+      errorMessage: message,
+      errorType: timedOut
+        ? "timeout"
+        : aborted
+        ? "client_disconnect"
+        : "network_error",
+      responseBody: logPayloads ? { error: message } : undefined,
+    });
+  } finally {
+    clearTimeout(timeout);
+    req.off("close", onClientClose);
+  }
+}
+
+// Retrieve / poll a response (supports ?stream=true&starting_after=N resume).
+router.get("/v1/responses/:id", (req: Request, res: Response) => {
+  const qs = req.originalUrl.includes("?")
+    ? req.originalUrl.slice(req.originalUrl.indexOf("?"))
+    : "";
+  return proxyResponsesSubresource(req, res, {
+    method: "GET",
+    subpath: qs,
+    allowStream: true,
+  });
+});
+
+// Cancel a background response (no-op / idempotent for terminal responses).
+router.post("/v1/responses/:id/cancel", (req: Request, res: Response) =>
+  proxyResponsesSubresource(req, res, {
+    method: "POST",
+    subpath: "/cancel",
+    allowStream: false,
+  }),
+);
+
+// Delete a stored response.
+router.delete("/v1/responses/:id", (req: Request, res: Response) =>
+  proxyResponsesSubresource(req, res, {
+    method: "DELETE",
+    subpath: "",
+    allowStream: false,
+  }),
 );
 
 export default router;

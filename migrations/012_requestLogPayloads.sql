@@ -7,9 +7,7 @@
 --                     prompt, params, caller metadata). May be large (vision
 --                     images are base64-inlined).
 --     response_body — non-streaming: the OpenAI-shaped response JSON.
---                     streaming: { "stream": true, "body": "<raw SSE text>" }
---                       (plus "truncated": true when the stream exceeded the
---                       backend's payload-capture cap and was clipped).
+--                     streaming: { "stream": true, "body": "<raw SSE text>" }.
 --                     errors: { "error": "<upstream/gateway error text>" }.
 --   PK = FK with on delete cascade: deleting a request_logs row removes its
 --   payload automatically.
