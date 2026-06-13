@@ -25,6 +25,30 @@ interface AnthropicUsage {
   output_tokens?: number;
   cache_creation_input_tokens?: number;
   cache_read_input_tokens?: number;
+  // Per-TTL breakdown of cache_creation_input_tokens. Present when the request
+  // used prompt caching; 5m writes bill at 1.25x input, 1h writes at 2x.
+  cache_creation?: {
+    ephemeral_5m_input_tokens?: number;
+    ephemeral_1h_input_tokens?: number;
+  };
+}
+
+// Split cache-write tokens into the 5m / 1h TTL buckets pricing needs. Prefer
+// the detailed `cache_creation` breakdown; if only the aggregate
+// cache_creation_input_tokens is present, attribute it to the 5m bucket (the
+// default TTL), so the common case is exact and the fallback never overcharges.
+function splitCacheCreation(u: AnthropicUsage | undefined): {
+  fiveMin: number;
+  oneHour: number;
+} {
+  const detailed = u?.cache_creation;
+  if (detailed) {
+    return {
+      fiveMin: detailed.ephemeral_5m_input_tokens ?? 0,
+      oneHour: detailed.ephemeral_1h_input_tokens ?? 0,
+    };
+  }
+  return { fiveMin: u?.cache_creation_input_tokens ?? 0, oneHour: 0 };
 }
 
 interface AnthropicContentBlock {
@@ -375,16 +399,20 @@ function toNormalizedUsage(u: AnthropicUsage | undefined): NormalizedUsage {
   const cacheRead = u?.cache_read_input_tokens ?? 0;
   const inputTokens = (u?.input_tokens ?? 0) + cacheRead;
   const outputTokens = u?.output_tokens ?? 0;
+  const { fiveMin, oneHour } = splitCacheCreation(u);
   return {
     inputTokens,
     outputTokens,
     totalTokens: inputTokens + outputTokens,
-    // Only cache *reads* are the billable subset (at the discount rate); cache
-    // *creation* is premium-priced and not folded in.
+    // Only cache *reads* are the billable subset folded into inputTokens (at the
+    // discount rate); cache *creation* is premium-priced and tracked separately.
     cachedInputTokens: cacheRead,
     // Anthropic doesn't separately report thinking tokens in usage today;
     // they're billed within output_tokens.
     reasoningTokens: 0,
+    // Cache-write tokens by TTL — billed at a premium over input (see pricing.ts).
+    cacheCreation5mInputTokens: fiveMin,
+    cacheCreation1hInputTokens: oneHour,
   };
 }
 
@@ -471,6 +499,8 @@ function createAnthropicStreamTranslator(): StreamTranslator {
   let promptTokens = 0;
   let cachedTokens = 0;
   let completionTokens = 0;
+  let cacheCreate5m = 0;
+  let cacheCreate1h = 0;
 
   function baseChunk(delta: Record<string, unknown>, finish: string | null): Record<string, unknown> {
     return {
@@ -506,6 +536,11 @@ function createAnthropicStreamTranslator(): StreamTranslator {
           if (u) {
             promptTokens = u.input_tokens ?? promptTokens;
             cachedTokens = u.cache_read_input_tokens ?? cachedTokens;
+            // Cache writes are fixed at prompt-processing time (message_start);
+            // capture the per-TTL split for premium-rate billing.
+            const { fiveMin, oneHour } = splitCacheCreation(u);
+            cacheCreate5m = fiveMin;
+            cacheCreate1h = oneHour;
             // message_start carries an initial output_tokens (usually 1-ish);
             // overwrite from message_delta later.
             completionTokens = u.output_tokens ?? completionTokens;
@@ -638,6 +673,8 @@ function createAnthropicStreamTranslator(): StreamTranslator {
             totalTokens: totalInput + completionTokens,
             cachedInputTokens: cachedTokens,
             reasoningTokens: 0,
+            cacheCreation5mInputTokens: cacheCreate5m,
+            cacheCreation1hInputTokens: cacheCreate1h,
           };
           return { chunks, usage };
         }

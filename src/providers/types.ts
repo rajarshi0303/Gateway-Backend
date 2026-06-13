@@ -26,6 +26,14 @@ export interface NormalizedUsage {
   // (o-series, GPT-5 reasoning). Billed at the standard output rate but
   // invisible in the message content. Always <= outputTokens.
   reasoningTokens?: number;
+  // Prompt tokens WRITTEN to the cache this request (Anthropic prompt caching).
+  // Unlike cachedInputTokens (cache *reads*), these are NOT folded into
+  // inputTokens — the provider reports and bills them as a separate bucket at a
+  // premium over the base input rate (5m TTL = 1.25x, 1h TTL = 2x). Split by TTL
+  // so each is billed at the correct multiplier. OpenAI has no cache-write
+  // charge (writes are free), so both stay 0/undefined for OpenAI.
+  cacheCreation5mInputTokens?: number;
+  cacheCreation1hInputTokens?: number;
 }
 
 export interface UpstreamRequest {

@@ -11,7 +11,7 @@ backend — "billing" here means cost *calculation* per request.
 - [src/routes/openai-proxy.route.ts](../src/routes/openai-proxy.route.ts) — injects `cost_usd` into API responses
 
 ## How it works
-`calculateCostUsd({ provider, model, inputTokens, outputTokens, cachedInputTokens })`:
+`calculateCostUsd({ provider, model, inputTokens, outputTokens, cachedInputTokens, cacheCreation5mInputTokens, cacheCreation1hInputTokens })`:
 1. Picks the provider's per-1K-token price table (`OPENAI_PRICES_PER_1K` or
    `ANTHROPIC_PRICES_PER_1K`). Unknown provider → `null`.
 2. Looks up the model. **Unknown model → `null`** (cost stays NULL until the
@@ -19,7 +19,7 @@ backend — "billing" here means cost *calculation* per request.
 3. Applies the provider's cost formula and rounds to 6 dp (fits
    `numeric(12,6)`).
 
-## Cost formula (both providers, same shape)
+## Cost formula
 ```
 cached        = min(cachedInputTokens, inputTokens)   // clamp: cached ⊆ input
 uncachedInput = inputTokens - cached
@@ -27,6 +27,19 @@ cost = uncachedInput/1000 * input_rate
      + cached/1000        * cached_rate
      + outputTokens/1000  * output_rate
 ```
+
+**Anthropic adds cache-WRITE lines** (OpenAI has no cache-write charge):
+```
+     + cacheCreation5mInputTokens/1000 * (input_rate * 1.25)   // 5-minute TTL
+     + cacheCreation1hInputTokens/1000 * (input_rate * 2)      // 1-hour TTL
+```
+Cache-write tokens are **not** part of `inputTokens` — Anthropic reports and
+bills them as a separate, premium-priced bucket. The per-TTL split comes from
+`usage.cache_creation.{ephemeral_5m,ephemeral_1h}_input_tokens`; when only the
+aggregate `cache_creation_input_tokens` is present, the adapter attributes it to
+the 5m bucket (the default TTL). Without this, every cache-warming request
+(typically the first turn of a cached conversation) undercounts by the **entire**
+cache-write cost, not merely the premium.
 
 ### Why Input Cost = Normal Input Cost + Cached Input Cost
 
@@ -111,11 +124,17 @@ not reported separately in usage today, so the column stays `0` for Claude
 requests.
 
 ## Price tables
-Per-1K-token USD, `{ input, output, cached? }`. Covers OpenAI GPT-5/4.1/4o/legacy
-+ o-series, and Anthropic Claude 4 / 3.7 / 3.5 / 3 families. Sources + last-verified
-dates are documented at the top of `pricing.ts`. **Anthropic rates reflect
-training-data values (2026-01) and should be re-verified before relying on
-`cost_usd` for real billing.**
+Per-1K-token USD, `{ input, output, cached? }`. Covers OpenAI GPT-5.x/4.1/4o/legacy
++ o-series, and Anthropic Fable/Mythos 5 + Claude 4 / 3.7 / 3.5 / 3 families.
+Sources + last-verified dates are documented at the top of `pricing.ts`
+(Anthropic per-MTok rates verified 2026-06: Opus 4.5–4.8 = $5/$25, Sonnet 4.x =
+$3/$15, Haiku 4.5 = $1/$5, Fable/Mythos 5 = $10/$50).
+
+> ⚠️ **OpenAI long-context surcharge is not modeled.** `gpt-5.5`/`gpt-5.4` charge a
+> higher input/output rate once total input exceeds OpenAI's long-context
+> threshold (e.g. gpt-5.5 input rises $5→$10/MTok). The table encodes the
+> standard (short-context) tier only, so very large `gpt-5.x` prompts can
+> undercount. Add a tiered branch here if long-context traffic becomes material.
 
 ## Cost in API responses
 
@@ -150,8 +169,9 @@ data: [DONE]
   summing, but the row honestly records "not calculated."
 - Legacy models without a `cached` rate and no prompt caching simply never
   accrue a cached component (cached tokens are 0).
-- **Anthropic cache *creation* tokens are not tracked** → cache-warming requests
-  undercount by the write premium (1.25× for 5m TTL, 2× for 1h). Accepted for v1.
+- **Anthropic cache *creation* tokens are billed** at the write premium (1.25× for
+  5m TTL, 2× for 1h), split by TTL from the `usage.cache_creation` breakdown, and
+  stored summed in `request_logs.cache_creation_input_tokens`.
 - Cost is computed for errored rows **only if** they carried billable usage
   (mid-stream failure after tokens were counted); pure failures stay NULL.
 - The warn-set prevents log spam — an unknown model logs once per process.

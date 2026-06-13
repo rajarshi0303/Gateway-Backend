@@ -43,6 +43,7 @@ bounded, drained on shutdown — see [05-reliability.md](05-reliability.md)).
 | `status` | `"ok"` / `"error"` | always (CHECK constraint) |
 | `error_message` | per-path string | error paths only |
 | `cached_input_tokens` / `reasoning_tokens` | `NormalizedUsage` | success paths; `0` else |
+| `cache_creation_input_tokens` | `NormalizedUsage` (Anthropic 5m+1h cache-write buckets, summed) | Anthropic cache-warm requests; `0` else |
 | `provider_request_id` | upstream `x-request-id`/`request-id` | when an HTTP response arrived |
 | `metadata` | `pickMetadata(body)` | when caller sent valid tags |
 | `started_at` | `t0` (handler entry) | always |
@@ -93,8 +94,11 @@ background-mode responses is therefore not captured (see [03-gateway.md](03-gate
   reliability gaps; risky if these rows drive billing.
 - `reasoning_tokens` is stored but **not** added to cost (it's already a subset
   of `output_tokens`, billed at the output rate).
-- `cached`/`reasoning` tokens default to `0`, never null → "0" and "unknown" are
-  indistinguishable.
+- `cache_creation_input_tokens` (Anthropic cache writes) **is** added to cost at a
+  premium over input (1.25× for 5m TTL, 2× for 1h) — unlike `cached_input_tokens`
+  (cache reads), it is not a subset of `input_tokens`. See [08-billing.md](08-billing.md).
+- `cached`/`reasoning`/`cache_creation` tokens default to `0`, never null → "0"
+  and "unknown" are indistinguishable.
 - The dropped `feature` column (migration 010) was replaced by
   `metadata: { feature: "…" }`.
 

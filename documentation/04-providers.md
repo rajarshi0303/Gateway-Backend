@@ -20,9 +20,11 @@ buildUpstream(req, apiKey): UpstreamRequest      // {url, headers, body} for fet
 parseResponse(json): { openaiJson, usage }       // non-streaming reshape + usage
 streamHandling: { mode: "passthrough" | "translate", … }
 ```
-`NormalizedUsage` carries `inputTokens`, `outputTokens`, `totalTokens`, and
-optional `cachedInputTokens` (prompt-cache hits, a **subset** of inputTokens) and
-`reasoningTokens` (hidden reasoning, a subset of outputTokens). Pricing depends
+`NormalizedUsage` carries `inputTokens`, `outputTokens`, `totalTokens`, optional
+`cachedInputTokens` (prompt-cache hits, a **subset** of inputTokens),
+`reasoningTokens` (hidden reasoning, a subset of outputTokens), and optional
+`cacheCreation5mInputTokens` / `cacheCreation1hInputTokens` (Anthropic cache
+*writes* by TTL — **not** part of inputTokens; billed at a premium). Pricing depends
 on these (see [08-billing.md](08-billing.md)).
 
 ## Routing — `selectAdapter(model, override)`
@@ -83,8 +85,9 @@ Auth via `x-api-key` + required `anthropic-version: 2023-06-01`.
 - **Usage normalization**: Anthropic reports `cache_read_input_tokens`
   *separately*; the adapter **folds it into `inputTokens`** so the
   `cachedInputTokens ⊆ inputTokens` contract holds (same as OpenAI) and
-  `SUM(input_tokens)` means the same across providers. `cache_creation` is **not**
-  tracked (cache-warm requests undercount by the write premium — accepted for v1).
+  `SUM(input_tokens)` means the same across providers. `cache_creation` (cache
+  *writes*) is tracked **separately** by TTL (`cacheCreation5m/1hInputTokens`) —
+  not folded into inputTokens — and billed at the write premium (1.25× 5m, 2× 1h).
 
 ### Streaming translation (Anthropic SSE → OpenAI SSE)
 `createAnthropicStreamTranslator()` is a stateful per-request machine:

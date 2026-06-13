@@ -369,6 +369,8 @@ router.post(
                           inputTokens: usage.inputTokens,
                           outputTokens: usage.outputTokens,
                           cachedInputTokens: usage.cachedInputTokens,
+                          cacheCreation5mInputTokens: usage.cacheCreation5mInputTokens,
+                          cacheCreation1hInputTokens: usage.cacheCreation1hInputTokens,
                         })
                       : null;
                     lastCostUsd = metaCost;
@@ -448,6 +450,8 @@ router.post(
           totalTokens: lastUsage?.totalTokens ?? 0,
           cachedInputTokens: lastUsage?.cachedInputTokens ?? 0,
           reasoningTokens: lastUsage?.reasoningTokens ?? 0,
+          cacheCreation5mInputTokens: lastUsage?.cacheCreation5mInputTokens ?? 0,
+          cacheCreation1hInputTokens: lastUsage?.cacheCreation1hInputTokens ?? 0,
           providerRequestId,
           metadata,
           startedAtMs: t0,
@@ -492,6 +496,8 @@ router.post(
         inputTokens: usage.inputTokens,
         outputTokens: usage.outputTokens,
         cachedInputTokens: usage.cachedInputTokens,
+        cacheCreation5mInputTokens: usage.cacheCreation5mInputTokens,
+        cacheCreation1hInputTokens: usage.cacheCreation1hInputTokens,
       });
       if (openaiJson.usage && typeof openaiJson.usage === "object") {
         (openaiJson.usage as Record<string, unknown>).cost_usd = costUsd;
@@ -509,6 +515,8 @@ router.post(
         totalTokens: usage.totalTokens,
         cachedInputTokens: usage.cachedInputTokens ?? 0,
         reasoningTokens: usage.reasoningTokens ?? 0,
+        cacheCreation5mInputTokens: usage.cacheCreation5mInputTokens ?? 0,
+        cacheCreation1hInputTokens: usage.cacheCreation1hInputTokens ?? 0,
         providerRequestId,
         metadata,
         startedAtMs: t0,

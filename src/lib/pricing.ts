@@ -4,13 +4,14 @@
 // verified directly) and https://openai.com/api/pricing (gpt-4.x / o-series
 // rates last verified 2026-05-25 via third-party aggregator).
 //
-// Anthropic source: https://www.anthropic.com/pricing — values below reflect
-// training data as of 2026-01 and SHOULD be re-verified against the live page
-// before relying on cost_usd for billing. Anthropic publishes per-1M tokens;
-// values here are divided by 1000 to match the per-1K convention.
+// Anthropic source: https://platform.claude.com/docs/en/about-claude/models/overview
+// (per-MTok rates verified 2026-06: Opus 4.5/4.6/4.7/4.8 = $5/$25, Sonnet 4.x =
+// $3/$15, Haiku 4.5 = $1/$5, Fable/Mythos 5 = $10/$50). Anthropic publishes
+// per-1M tokens; values here are divided by 1000 to match the per-1K convention.
 //
-// `cached` is the rate for prompt-cache hits. By the NormalizedUsage contract,
-// cachedInputTokens is always a SUBSET of inputTokens regardless of provider:
+// `cached` is the rate for prompt-cache *reads* (hits). By the NormalizedUsage
+// contract, cachedInputTokens is always a SUBSET of inputTokens regardless of
+// provider:
 //   - OpenAI reports it that way natively (prompt_tokens_details.cached_tokens
 //     ⊆ prompt_tokens). Default cached rate is 50% of input.
 //   - Anthropic reports cache_read_input_tokens separately, but the adapter
@@ -19,6 +20,10 @@
 //     cache-read discount.
 // Both cost formulas therefore subtract the cached subset and bill it at the
 // cached rate. Legacy models that predate prompt caching ignore the cached rate.
+//
+// Cache *writes* (Anthropic only) are a separate, premium-priced bucket — see
+// cacheCreation5m/1hInputTokens and anthropicCost below. OpenAI does not charge
+// for cache writes, so those buckets stay 0 for OpenAI models.
 interface ModelPrice {
   input: number;
   output: number;
@@ -75,10 +80,18 @@ const OPENAI_PRICES_PER_1K: Record<string, ModelPrice> = {
 };
 
 const ANTHROPIC_PRICES_PER_1K: Record<string, ModelPrice> = {
+  // --- Claude Fable / Mythos 5 (per-MTok $10 / $50; cache read = 10% of input) ---
+  "claude-fable-5":             { input: 0.010,   output: 0.050,   cached: 0.001 },
+  "claude-mythos-5":            { input: 0.010,   output: 0.050,   cached: 0.001 },
+
   // --- Claude 4 family ---
-  "claude-opus-4-7":            { input: 0.015,   output: 0.075,   cached: 0.0015 },
-  "claude-opus-4-6":            { input: 0.015,   output: 0.075,   cached: 0.0015 },
-  "claude-opus-4-5":            { input: 0.015,   output: 0.075,   cached: 0.0015 },
+  // Opus 4.5/4.6/4.7/4.8 all bill $5 / $25 per MTok (Opus 4.5 was the price drop
+  // from the $15 / $75 of Opus 3 / 4.0 / 4.1 — do NOT reuse the legacy Opus rate).
+  // Cache read = 10% of input = 0.0005/1K.
+  "claude-opus-4-8":            { input: 0.005,   output: 0.025,   cached: 0.0005 },
+  "claude-opus-4-7":            { input: 0.005,   output: 0.025,   cached: 0.0005 },
+  "claude-opus-4-6":            { input: 0.005,   output: 0.025,   cached: 0.0005 },
+  "claude-opus-4-5":            { input: 0.005,   output: 0.025,   cached: 0.0005 },
   "claude-sonnet-4-6":          { input: 0.003,   output: 0.015,   cached: 0.0003 },
   "claude-sonnet-4-5":          { input: 0.003,   output: 0.015,   cached: 0.0003 },
   "claude-haiku-4-5":           { input: 0.001,   output: 0.005,   cached: 0.0001 },
@@ -109,6 +122,10 @@ export interface CostParams {
   inputTokens: number;
   outputTokens: number;
   cachedInputTokens?: number;
+  // Anthropic cache *writes*, split by TTL (5m billed at 1.25x input, 1h at 2x).
+  // Separate from inputTokens; 0/undefined for OpenAI (cache writes are free).
+  cacheCreation5mInputTokens?: number;
+  cacheCreation1hInputTokens?: number;
 }
 
 // OpenAI billing semantics: prompt_tokens_details.cached_tokens is a SUBSET of
@@ -129,15 +146,24 @@ function openaiCost(price: ModelPrice, params: CostParams): number {
 // cache_read_input_tokens INTO inputTokens, so cachedInputTokens is a subset
 // (same shape as OpenAI). Subtract the cached portion, bill it at the
 // cache-read rate, and bill the remainder at the standard input rate.
-// cache_creation tokens are not tracked here, so cache-warm requests undercount
-// by the write premium (1.25x for 5m TTL, 2x for 1h) — acceptable for v1.
+//
+// cache_creation (cache *write*) tokens are billed SEPARATELY by Anthropic at a
+// premium over the base input rate — 1.25x for the 5-minute TTL, 2x for the
+// 1-hour TTL — and are NOT part of inputTokens. Bill each TTL bucket at its
+// multiplier so cache-warming requests match the provider invoice exactly.
+const CACHE_WRITE_5M_MULTIPLIER = 1.25;
+const CACHE_WRITE_1H_MULTIPLIER = 2;
 function anthropicCost(price: ModelPrice, params: CostParams): number {
   const cacheReadRate = price.cached ?? price.input * 0.1;
   const cached = Math.min(params.cachedInputTokens ?? 0, params.inputTokens);
   const uncachedInput = params.inputTokens - cached;
+  const cw5m = params.cacheCreation5mInputTokens ?? 0;
+  const cw1h = params.cacheCreation1hInputTokens ?? 0;
   return (
     (uncachedInput / 1000) * price.input +
     (cached / 1000) * cacheReadRate +
+    (cw5m / 1000) * (price.input * CACHE_WRITE_5M_MULTIPLIER) +
+    (cw1h / 1000) * (price.input * CACHE_WRITE_1H_MULTIPLIER) +
     (params.outputTokens / 1000) * price.output
   );
 }

@@ -29,10 +29,11 @@ Reference for the Postgres (Supabase) schema, migration conventions, and indexes
 ## `request_logs` (current shape)
 PK `id` uuid. Tenant `clerk_org_id` (FK cascade), `clerk_user_id` (FK set null).
 `provider`, `model`, `input/output/total_tokens` (default 0),
-`cached_input_tokens`, `reasoning_tokens`, `cost_usd numeric(12,6)` (nullable),
-`latency_ms`, `status` (CHECK `ok|error`), `error_message`, `provider_request_id`,
-`metadata jsonb`, `started_at`, `provider_status_code`, `error_type`,
-`rate_limit jsonb`. Column-by-column source in [06-request-logs.md](06-request-logs.md).
+`cached_input_tokens`, `reasoning_tokens`, `cache_creation_input_tokens`,
+`cost_usd numeric(12,6)` (nullable), `latency_ms`, `status` (CHECK `ok|error`),
+`error_message`, `provider_request_id`, `metadata jsonb`, `started_at`,
+`provider_status_code`, `error_type`, `rate_limit jsonb`. Column-by-column source
+in [06-request-logs.md](06-request-logs.md).
 
 ### Notable schema history
 - 010 **dropped `feature`** (never written; replaced by `metadata.feature`).
@@ -41,6 +42,9 @@ PK `id` uuid. Tenant `clerk_org_id` (FK cascade), `clerk_user_id` (FK set null).
 - 015 added rate-limit intelligence columns (`provider_status_code`,
   `error_type`, `rate_limit`). `error_type` has **no CHECK** — it's an open
   observability dimension enforced by the TS union in `rate-limit.ts`.
+- 016 added `cache_creation_input_tokens` (Anthropic cache-write tokens, summed
+  across TTL buckets; default 0). Billed at a premium over input — see
+  [08-billing.md](08-billing.md).
 
 ## Indexes
 | Index | Table | Purpose |

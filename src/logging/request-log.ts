@@ -15,6 +15,10 @@ export interface RequestLogEntry {
   cachedInputTokens?: number;
   // Subset of outputTokens spent on hidden reasoning (o-series, GPT-5 reasoning).
   reasoningTokens?: number;
+  // Anthropic cache-WRITE tokens by TTL (billed at a premium over input — see
+  // pricing.ts). Stored as their sum in cache_creation_input_tokens. 0 for OpenAI.
+  cacheCreation5mInputTokens?: number;
+  cacheCreation1hInputTokens?: number;
   // Upstream x-request-id (OpenAI tells customers to cite this in support
   // tickets). Absent for early failures (timeout, abort, network error).
   providerRequestId?: string;
@@ -76,6 +80,8 @@ export async function logRequest(entry: RequestLogEntry): Promise<void> {
           inputTokens: entry.inputTokens,
           outputTokens: entry.outputTokens,
           cachedInputTokens: entry.cachedInputTokens,
+          cacheCreation5mInputTokens: entry.cacheCreation5mInputTokens,
+          cacheCreation1hInputTokens: entry.cacheCreation1hInputTokens,
         })
       : null;
 
@@ -91,6 +97,9 @@ export async function logRequest(entry: RequestLogEntry): Promise<void> {
       total_tokens: entry.totalTokens,
       cached_input_tokens: entry.cachedInputTokens ?? 0,
       reasoning_tokens: entry.reasoningTokens ?? 0,
+      cache_creation_input_tokens:
+        (entry.cacheCreation5mInputTokens ?? 0) +
+        (entry.cacheCreation1hInputTokens ?? 0),
       provider_request_id: entry.providerRequestId ?? null,
       metadata: entry.metadata ?? null,
       cost_usd: costUsd,
