@@ -530,6 +530,56 @@ action.provider    optional — derived from the catalog when omitted</pre>
     degrades to goal routing — it never hard-fails on a missing key.
   </div>
 
+  <h3>Auto-routing respects your configured provider keys</h3>
+  <p>Before ranking anything, the engine reads which providers your org has a
+  <code>provider_keys</code> row for, and <strong>only those models become
+  candidates</strong>. A model whose provider key isn't configured is never even
+  considered — for goals <em>and</em> rules alike.</p>
+
+  <pre class="flow">model: "auto"
+     │
+     ▼
+Which providers does this org have a key for?   →  e.g. [ openai ]
+     │
+     ▼
+Candidate models = catalog filtered to those providers only
+     │                         (Anthropic models dropped — no key)
+     ▼
+Apply rules / goal  →  rank ONLY the candidates
+     │
+     ▼
+Resolved model is ALWAYS from a configured provider</pre>
+
+  <p>Example — an org with <strong>only an OpenAI key</strong> connected:</p>
+  <pre class="flow">Configured keys:  OpenAI ✓     Anthropic ✗
+
+routing.goal = "cheapest"
+     │
+     ▼
+Candidates:  gpt-4o-mini, gpt-4o, o4-mini, …   (OpenAI only)
+             claude-* models  →  EXCLUDED (no Anthropic key)
+     │
+     ▼
+Resolved:  gpt-4o-mini   ✅  never a Claude model
+
+Even a rule { action: { model: "claude-sonnet-4-6" } }
+is skipped → falls through to an OpenAI model.</pre>
+
+  <div class="callout">
+    <strong>Guarantee:</strong> with one OpenAI key configured, auto-routing only ever
+    suggests <strong>OpenAI</strong> models — never Anthropic (or any provider you
+    haven't connected). The same rule applies to every goal:
+    <code>cheapest</code>, <code>fastest</code>, <code>best_quality</code>, and
+    <code>balanced</code>.
+  </div>
+
+  <div class="callout warn">
+    As a final safety net, even if a model from an unconfigured provider were ever
+    chosen, the per-request key check downstream returns a clean
+    <code>missing_provider_key</code> error — the gateway never calls a provider
+    your org hasn't paid for.
+  </div>
+
   <h3>The routing decision is visible to you</h3>
   <p>For an <code>auto</code> request the gateway returns a <code>routing</code> block
   describing what it chose, and logs <code>requested_model</code>,
