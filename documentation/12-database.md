@@ -22,9 +22,10 @@ Reference for the Postgres (Supabase) schema, migration conventions, and indexes
 | `organizations` | 002 | mirror of Clerk orgs + `log_payloads` | PK |
 | `organization_members` | 002 | org membership + role | cascade |
 | `provider_keys` | 003, 008 | BYOK encrypted provider keys | cascade |
-| `request_logs` | 004, 006-007, 009-010, 013-015 | one row per request | cascade |
+| `request_logs` | 004, 006-007, 009-010, 013-016, 018, 020 | one row per request | cascade |
 | `gateway_api_keys` | 005 | `ag_live_` keys (hashed) | cascade |
 | `request_log_payloads` | 012 | 1:1 full bodies (opt-in) | via request_logs cascade |
+| `routing_rules` | 019 | org-wide `model: "auto"` routing rules | cascade |
 
 ## `request_logs` (current shape)
 PK `id` uuid. Tenant `clerk_org_id` (FK cascade), `clerk_user_id` (FK set null).
@@ -45,6 +46,9 @@ in [06-request-logs.md](06-request-logs.md).
 - 016 added `cache_creation_input_tokens` (Anthropic cache-write tokens, summed
   across TTL buckets; default 0). Billed at a premium over input — see
   [08-billing.md](08-billing.md).
+- 018 added `retry_count` + `retry_events jsonb` (HTTP-level retry detail).
+- 020 added `requested_model`, `routing_goal`, `routing_reason` (intelligent
+  routing decisions; null on non-`auto` requests) — see [14-routing.md](14-routing.md).
 
 ## Indexes
 | Index | Table | Purpose |

@@ -18,6 +18,16 @@ the full multi-provider gateway; the other two are OpenAI-only passthroughs.
 The only route with **provider routing, translation, and fallback**. Full
 lifecycle in [01-architecture.md](01-architecture.md).
 
+### Intelligent routing (`model: "auto"`)
+When `model` is `"auto"`, the route resolves a concrete provider/model via
+`resolveRoute` ([14-routing.md](14-routing.md)) **before** building the attempt
+list — it then feeds the resolved model + a provider override into the existing
+`buildAttemptList`/`executeWithFallback` path unchanged. The gateway-only
+`routing` envelope (`{ goal, task }`) is stripped from the body before forwarding
+(`extractRoutingConfig`, like `extractReliabilityConfig`). The decision is logged
+as `requested_model` / `routing_goal` / `routing_reason`. Any other model skips
+routing entirely.
+
 ### Streaming (two modes)
 Set on `ProviderAdapter.streamHandling`:
 - **passthrough** (OpenAI): raw upstream SSE bytes are written to the client

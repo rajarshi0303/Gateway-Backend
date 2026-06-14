@@ -24,6 +24,7 @@ cost. Read these instead of the whole codebase to get productive fast.
 | 11 | [Organizations & Users](11-organizations.md) | multi-tenancy, org settings, Clerk mirroring |
 | 12 | [Database](12-database.md) | schema, migrations, indexes, conventions |
 | 13 | [Rate-Limit Intelligence](13-rate-limiting.md) | header normalization, error classification |
+| 14 | [Intelligent Routing](14-routing.md) | `model: "auto"`, model catalog, routing goals + rules |
 
 ## The one-paragraph mental model
 A client calls `POST /openai/v1/chat/completions` with an OpenAI body and an

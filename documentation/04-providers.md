@@ -41,6 +41,11 @@ Returns `{ adapter, providerModel }` or `null` (unknown model / unsupported
 provider). `null` on the primary → preflight **400**; on a fallback target →
 skip+log.
 
+> `model: "auto"` is resolved to a concrete model **before** `selectAdapter` by
+> the routing engine ([14-routing.md](14-routing.md)), which uses the model
+> catalog (`src/routing/catalog.ts`) — a separate, routing-only metadata source.
+> `selectAdapter` itself never sees `"auto"`.
+
 ## OpenAI adapter (passthrough)
 - `buildUpstream`: strips the gateway-only `provider_options` envelope; for
   streaming requests injects `stream_options.include_usage: true` (unless the

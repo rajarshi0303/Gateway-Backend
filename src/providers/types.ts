@@ -86,6 +86,14 @@ export interface OpenAIShapedRequest {
     targets?: { provider: ProviderId; model: string }[];
   };
   retry?: { maxAttempts?: number };
+  // Gateway-only intelligent-routing envelope (src/routing/). Drives `model:
+  // "auto"` resolution; stripped from the body before it's forwarded upstream
+  // (extractRoutingConfig enforces removal). `goal` is one of the routing goals;
+  // `task` is a caller-supplied label used only to match org routing rules.
+  routing?: {
+    goal?: "cheapest" | "fastest" | "best_quality" | "balanced";
+    task?: string;
+  };
   // Gateway-only upstream timeouts (src/routes/proxy-shared.ts).
   //   totalMs      — whole-request ceiling (primary + all fallbacks + retries).
   //   perAttemptMs — per-provider budget (connection + time-to-headers +

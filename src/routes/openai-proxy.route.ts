@@ -2,7 +2,9 @@ import { Router, Request, Response, NextFunction } from "express";
 import { logRequestInBackground } from "../logging/request-log";
 import { getOrgLogPayloads } from "../services/org-settings.service";
 import { ProviderValidationError } from "../providers/types";
-import type { NormalizedUsage, OpenAIShapedRequest } from "../providers/types";
+import type { NormalizedUsage, OpenAIShapedRequest, ProviderId } from "../providers/types";
+import { extractRoutingConfig } from "../routing/extract-routing";
+import { resolveRoute } from "../routing/engine";
 import {
   extractRateLimitSnapshot,
   classifyUpstreamError,
@@ -35,14 +37,26 @@ router.post(
     const t0 = Date.now();
 
     const body = (req.body ?? {}) as OpenAIShapedRequest;
-    // Pull the gateway-only fallback/retry config off the body. cleanBody is
-    // what every upstream attempt forwards; the original body is what we audit.
-    const { cleanBody, config } = extractReliabilityConfig(body);
+    // Strip the gateway-only envelopes off the body before forwarding upstream:
+    // first the intelligent-routing envelope, then the fallback/retry/timeout
+    // config. cleanBody is what every upstream attempt forwards; the original
+    // body is what we audit.
+    const { cleanBody: routingStrippedBody, routing } = extractRoutingConfig(body);
+    const { cleanBody, config } = extractReliabilityConfig(routingStrippedBody);
     // Global ceiling (the AbortController timer below). The per-provider
     // per-attempt budget is resolved after the attempt list is built, since its
     // implicit default depends on whether a fallback chain is actually active.
     const totalTimeoutMs = resolveTotalTimeoutMs(config.timeout?.totalMs);
-    const canonicalModel = typeof cleanBody.model === "string" ? cleanBody.model : "unknown";
+    // The model the caller asked for. "auto" triggers intelligent routing below,
+    // which resolves it to a concrete canonicalModel + provider. For any other
+    // model, routing doesn't run and behavior is unchanged.
+    const requestedModel = typeof cleanBody.model === "string" ? cleanBody.model : "unknown";
+    // Resolved routing decision, threaded into every terminal log row. Populated
+    // only when requestedModel === "auto".
+    let canonicalModel = requestedModel;
+    let routingOverride: ProviderId | undefined;
+    let routingGoal: string | undefined;
+    let routingReason: string | undefined;
     const isStreaming = cleanBody.stream === true;
     // Caller tags for cost-attribution / tracing. Stripped from the upstream
     // body — this is gateway-level observability, not a provider param.
@@ -83,7 +97,7 @@ router.post(
     // null on a pre-upstream failure (unknown model, missing key) → latency 0.
     const ctx: AttemptCtx = {
       resolvedProvider: "openai",
-      resolvedModel: canonicalModel,
+      resolvedModel: requestedModel,
       upstreamStartMs: null,
       alreadyLoggedTerminalFailure: false,
       retryEvents: [],
@@ -92,7 +106,29 @@ router.post(
       ctx.upstreamStartMs === null ? 0 : Date.now() - ctx.upstreamStartMs;
 
     try {
-      const override = pickProviderOverride(cleanBody);
+      // Intelligent routing: resolve `model: "auto"` to a concrete provider +
+      // model before the attempt/fallback machinery runs. resolveRoute reads the
+      // model catalog, org routing rules, and the request routing goal; its
+      // dependencies fail open (empty rules/providers) so it doesn't throw on a
+      // transient DB blip. The rest of the pipeline is unchanged — it just sees a
+      // concrete model + provider override.
+      if (requestedModel === "auto") {
+        const decision = await resolveRoute({
+          orgId,
+          routing,
+          messages: cleanBody.messages,
+        });
+        canonicalModel = decision.model;
+        routingOverride = decision.provider;
+        routingGoal = decision.goal;
+        routingReason = decision.reason;
+        ctx.resolvedProvider = decision.provider;
+        ctx.resolvedModel = decision.model;
+      }
+
+      // A routing decision pins the provider; otherwise honor a single-key
+      // provider_options envelope as today.
+      const override = routingOverride ?? pickProviderOverride(cleanBody);
       const attempts = buildAttemptList(canonicalModel, override, config);
       // Per-provider budget, clamped to <= totalTimeoutMs. Tightened to the
       // sub-total default only when a fallback chain is active (>1 attempt); a
@@ -137,6 +173,9 @@ router.post(
               rateLimit: f.rateLimit,
               retryCount: f.retryEvents?.length ?? 0,
               retryEvents: f.retryEvents?.length ? f.retryEvents : undefined,
+              requestedModel,
+              routingGoal,
+              routingReason,
               responseBody: logPayloads ? { error: f.responseError ?? f.errorMessage } : undefined,
             }),
           )
@@ -187,6 +226,9 @@ router.post(
           errorMessage: `${result.code}: ${result.message}`,
           errorType:
             result.code === "missing_provider_key" ? "configuration" : "invalid_request",
+          requestedModel,
+          routingGoal,
+          routingReason,
           requestBody: logPayloads ? body : undefined,
           responseBody: logPayloads ? { error: result.message } : undefined,
         });
@@ -256,6 +298,9 @@ router.post(
           rateLimit: ctx.alreadyLoggedTerminalFailure ? undefined : rateLimit,
           retryCount: ctx.retryEvents.length,
           retryEvents: ctx.retryEvents.length > 0 ? ctx.retryEvents : undefined,
+          requestedModel,
+          routingGoal,
+          routingReason,
           requestBody,
           responseBody: logPayloads ? { error: errorText } : undefined,
         });
@@ -479,6 +524,9 @@ router.post(
           rateLimit,
           retryCount: ctx.retryEvents.length,
           retryEvents: ctx.retryEvents.length > 0 ? ctx.retryEvents : undefined,
+          requestedModel,
+          routingGoal,
+          routingReason,
           requestBody,
           responseBody: logPayloads
             ? {
@@ -534,6 +582,9 @@ router.post(
         rateLimit,
         retryCount: ctx.retryEvents.length,
         retryEvents: ctx.retryEvents.length > 0 ? ctx.retryEvents : undefined,
+        requestedModel,
+        routingGoal,
+        routingReason,
         requestBody,
         responseBody: logPayloads ? openaiJson : undefined,
       });
@@ -618,6 +669,9 @@ router.post(
         errorType,
         retryCount: ctx.retryEvents.length,
         retryEvents: ctx.retryEvents.length > 0 ? ctx.retryEvents : undefined,
+        requestedModel,
+        routingGoal,
+        routingReason,
         requestBody: logPayloads ? body : undefined,
         responseBody: logPayloads ? { error: message } : undefined,
       });
