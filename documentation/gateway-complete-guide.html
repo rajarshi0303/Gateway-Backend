@@ -110,6 +110,7 @@
   <a href="#full-sequence">Full Sequence</a>
   <a href="#keys">Keys Setup</a>
   <a href="#anthropic">Anthropic Routing</a>
+  <a href="#routing">Intelligent Routing</a>
   <a href="#fallback">Fallback</a>
   <a href="#streaming">Streaming</a>
   <a href="#cost">Cost Formula</a>
@@ -448,6 +449,168 @@ flowchart LR
   </div>
 </section>
 
+<!-- INTELLIGENT ROUTING -->
+<section id="routing">
+  <h2>Intelligent Routing (<code>model: "auto"</code>)</h2>
+
+  <div class="summary">
+    Send <strong><code>"model": "auto"</code></strong> and the gateway picks the best
+    concrete model for you — based on your <strong>org routing rules</strong>, an
+    optional <strong>goal</strong> (cheapest / fastest / best&nbsp;quality / balanced),
+    or a sensible default. It resolves to a real provider + model
+    <strong>before</strong> retry and fallback run, so everything downstream behaves
+    exactly as a normal request.
+  </div>
+
+  <p>Any other model name (<code>gpt-4o-mini</code>, <code>claude-sonnet-4-6</code>, …)
+  skips routing entirely and behaves exactly as before — this feature is fully opt-in.</p>
+
+  <h3>How a model is chosen (first match wins)</h3>
+  <pre class="flow">model: "auto"
+     │
+     ▼
+1. Org Routing Rules     IF task / prompt_tokens matches → use that model
+     │  (no rule matched)
+     ▼
+2. Request Goal          "cheapest" | "fastest" | "best_quality" | "balanced"
+     │  (no goal given)
+     ▼
+3. System Default        balanced  (best cost / speed / quality tradeoff)
+     │
+     ▼
+Concrete provider + model  →  normal retry / fallback / logging</pre>
+
+  <div class="diagram">
+    <pre class="mermaid">
+flowchart TD
+    AUTO["model: auto"] --> RULES{"Org rule\nmatches?"}
+    RULES -->|"yes"| PICK["Use rule's model"]
+    RULES -->|"no"| GOAL{"Goal\nprovided?"}
+    GOAL -->|"yes"| RANK["Rank catalog by goal"]
+    GOAL -->|"no"| DEF["System default: balanced"]
+    RANK --> PICK
+    DEF --> PICK
+    PICK --> RUN["Concrete model → retry / fallback / log"]
+    </pre>
+  </div>
+
+  <h3>1. Goal-based routing</h3>
+  <p>Add a gateway-only <code>routing</code> field. The engine ranks the
+  <strong>model catalog</strong> (cost is read from the same pricing table used for
+  billing, so routing and billing never drift) and picks the winner:</p>
+  <pre><code>{
+  "model": "auto",
+  "messages": [...],
+  "routing": { "goal": "cheapest" }   // or "fastest" | "best_quality" | "balanced"
+}</code></pre>
+
+  <pre class="flow">cheapest      → lowest cost per reference token mix
+fastest       → lowest representative latency
+best_quality  → highest curated quality score
+balanced      → normalized blend of cost + speed + quality  (default)</pre>
+
+  <h3>2. Org routing rules (business overrides)</h3>
+  <p>Rules win over goals. Define declarative <em>IF&nbsp;condition&nbsp;THEN&nbsp;use&nbsp;model</em>
+  policies in the dashboard; they apply to every <code>auto</code> request for the org,
+  evaluated by <code>priority</code> (lowest first, first match wins):</p>
+  <pre><code>POST /routing-rules
+{
+  "priority": 10,
+  "condition": { "field": "prompt_tokens", "operator": "gt", "value": 100000 },
+  "action":    { "model": "claude-sonnet-4-6" }   // big-context model for big prompts
+}</code></pre>
+  <pre class="flow">condition.field    "task"          (caller-supplied label, "eq" only)
+                   "prompt_tokens" (estimated prompt size: eq/gt/gte/lt/lte)
+action.model       any model in the routing catalog
+action.provider    optional — derived from the catalog when omitted</pre>
+
+  <div class="callout">
+    Routing only ever resolves to a provider your org has a <strong>key</strong> for.
+    A stale rule pointing at an unconfigured provider is skipped and the request
+    degrades to goal routing — it never hard-fails on a missing key.
+  </div>
+
+  <h3>Auto-routing respects your configured provider keys</h3>
+  <p>Before ranking anything, the engine reads which providers your org has a
+  <code>provider_keys</code> row for, and <strong>only those models become
+  candidates</strong>. A model whose provider key isn't configured is never even
+  considered — for goals <em>and</em> rules alike.</p>
+
+  <pre class="flow">model: "auto"
+     │
+     ▼
+Which providers does this org have a key for?   →  e.g. [ openai ]
+     │
+     ▼
+Candidate models = catalog filtered to those providers only
+     │                         (Anthropic models dropped — no key)
+     ▼
+Apply rules / goal  →  rank ONLY the candidates
+     │
+     ▼
+Resolved model is ALWAYS from a configured provider</pre>
+
+  <p>Example — an org with <strong>only an OpenAI key</strong> connected:</p>
+  <pre class="flow">Configured keys:  OpenAI ✓     Anthropic ✗
+
+routing.goal = "cheapest"
+     │
+     ▼
+Candidates:  gpt-4o-mini, gpt-4o, o4-mini, …   (OpenAI only)
+             claude-* models  →  EXCLUDED (no Anthropic key)
+     │
+     ▼
+Resolved:  gpt-4o-mini   ✅  never a Claude model
+
+Even a rule { action: { model: "claude-sonnet-4-6" } }
+is skipped → falls through to an OpenAI model.</pre>
+
+  <div class="callout">
+    <strong>Guarantee:</strong> with one OpenAI key configured, auto-routing only ever
+    suggests <strong>OpenAI</strong> models — never Anthropic (or any provider you
+    haven't connected). The same rule applies to every goal:
+    <code>cheapest</code>, <code>fastest</code>, <code>best_quality</code>, and
+    <code>balanced</code>.
+  </div>
+
+  <div class="callout warn">
+    As a final safety net, even if a model from an unconfigured provider were ever
+    chosen, the per-request key check downstream returns a clean
+    <code>missing_provider_key</code> error — the gateway never calls a provider
+    your org hasn't paid for.
+  </div>
+
+  <h3>The routing decision is visible to you</h3>
+  <p>For an <code>auto</code> request the gateway returns a <code>routing</code> block
+  describing what it chose, and logs <code>requested_model</code>,
+  <code>routing_goal</code>, and <code>routing_reason</code> to <code>request_logs</code>:</p>
+  <pre><code>// Non-streaming — top-level routing field:
+{
+  "choices": [...],
+  "usage": { ..., "cost_usd": 0.00021 },
+  "routing": {
+    "requested_model": "auto",
+    "resolved_provider": "openai",
+    "resolved_model": "gpt-4o-mini",
+    "goal": "cheapest",
+    "reason": "cheapest model at $0.000375/1K reference tokens"
+  }
+}
+
+// Streaming — inside the gateway_metadata event:
+event: gateway_metadata
+data: {"cost_usd":0.00021,"usage":{...},"routing":{...}}</code></pre>
+
+  <div class="callout warn">
+    The <code>routing</code> field appears <strong>only</strong> for <code>auto</code>
+    requests. A request that names a concrete model gets a byte-for-byte unchanged
+    response — no <code>routing</code> field is added.
+  </div>
+
+  <p>Fails safe: if rules or provider keys can't be read (transient DB blip), routing
+  falls back to goal / default selection instead of erroring the request.</p>
+</section>
+
 <!-- FALLBACK -->
 <section id="fallback">
   <h2>Fallback (Optional — Backup Provider)</h2>
@@ -614,6 +777,8 @@ GET  /openai/v1/models             OpenAI only, lists models, not logged
 Dashboard (browser login only):
 GET/POST/DELETE  /api-keys         Manage gateway keys (ag_live_)
 GET/POST/DELETE  /provider-keys    Manage provider keys (sk-...)
+GET/POST/DELETE  /routing-rules    Manage intelligent-routing rules (model: "auto")
+GET              /routing-rules/catalog  Model catalog used for routing
 GET              /me               Current org context
 GET              /health            Server + DB status</pre>
 </section>

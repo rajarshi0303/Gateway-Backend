@@ -64,6 +64,14 @@ export interface RequestLogEntry {
   retryCount?: number;
   // Structured per-retry detail. Null/absent when retryCount is 0.
   retryEvents?: RetryEvent[];
+  // Intelligent-routing decision (`model: "auto"`). requestedModel is what the
+  // caller asked for ("auto" when routing ran, else the concrete model); the
+  // resolved provider/model are the existing provider/model fields. routingGoal
+  // is "rule" when an org rule matched, else the applied goal. All absent on
+  // non-auto requests (routing didn't run).
+  requestedModel?: string;
+  routingGoal?: string;
+  routingReason?: string;
 }
 
 export async function logRequest(entry: RequestLogEntry): Promise<void> {
@@ -120,6 +128,9 @@ export async function logRequest(entry: RequestLogEntry): Promise<void> {
       rate_limit: entry.rateLimit ?? null,
       retry_count: entry.retryCount ?? 0,
       retry_events: entry.retryEvents?.length ? entry.retryEvents : null,
+      requested_model: entry.requestedModel ?? null,
+      routing_goal: entry.routingGoal ?? null,
+      routing_reason: entry.routingReason ?? null,
     })
     .select("id")
     .single();

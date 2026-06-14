@@ -50,6 +50,14 @@ bounded, drained on shutdown — see [05-reliability.md](05-reliability.md)).
 | `provider_status_code` | `upstream.status` | when HTTP response; deduped on resurfaced failure |
 | `error_type` | `classifyUpstreamError` / literals | error paths; deduped |
 | `rate_limit` | `extractRateLimitSnapshot` | when provider sent rate-limit headers; deduped |
+| `requested_model` | the model the caller asked for (`"auto"` or concrete) | always |
+| `routing_goal` | `"rule"` or the applied routing goal | `model: "auto"` requests only |
+| `routing_reason` | human-readable why-this-model explanation | `model: "auto"` requests only |
+
+> Routing columns (migration 020) capture intelligent-routing decisions
+> ([14-routing.md](14-routing.md)). The **resolved** provider/model live in the
+> existing `provider`/`model` columns; `requested_model` is the original request.
+> All null on non-`auto` requests.
 
 `request_log_payloads`: `request_log_id` (FK), `request_body` (original client
 body), `response_body`, `created_at`. Streaming responses stored as
