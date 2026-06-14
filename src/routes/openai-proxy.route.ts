@@ -86,6 +86,7 @@ router.post(
       resolvedModel: canonicalModel,
       upstreamStartMs: null,
       alreadyLoggedTerminalFailure: false,
+      retryEvents: [],
     };
     const upstreamLatencyMs = () =>
       ctx.upstreamStartMs === null ? 0 : Date.now() - ctx.upstreamStartMs;
@@ -134,6 +135,8 @@ router.post(
               providerStatusCode: f.providerStatusCode,
               errorType: f.errorType,
               rateLimit: f.rateLimit,
+              retryCount: f.retryEvents?.length ?? 0,
+              retryEvents: f.retryEvents?.length ? f.retryEvents : undefined,
               responseBody: logPayloads ? { error: f.responseError ?? f.errorMessage } : undefined,
             }),
           )
@@ -251,6 +254,8 @@ router.post(
             ? undefined
             : classifyUpstreamError(upstream.status, errorText),
           rateLimit: ctx.alreadyLoggedTerminalFailure ? undefined : rateLimit,
+          retryCount: ctx.retryEvents.length,
+          retryEvents: ctx.retryEvents.length > 0 ? ctx.retryEvents : undefined,
           requestBody,
           responseBody: logPayloads ? { error: errorText } : undefined,
         });
@@ -472,6 +477,8 @@ router.post(
             ? "upstream_error"
             : undefined,
           rateLimit,
+          retryCount: ctx.retryEvents.length,
+          retryEvents: ctx.retryEvents.length > 0 ? ctx.retryEvents : undefined,
           requestBody,
           responseBody: logPayloads
             ? {
@@ -525,6 +532,8 @@ router.post(
         costUsd,
         providerStatusCode,
         rateLimit,
+        retryCount: ctx.retryEvents.length,
+        retryEvents: ctx.retryEvents.length > 0 ? ctx.retryEvents : undefined,
         requestBody,
         responseBody: logPayloads ? openaiJson : undefined,
       });
@@ -607,6 +616,8 @@ router.post(
         status: "error",
         errorMessage: message,
         errorType,
+        retryCount: ctx.retryEvents.length,
+        retryEvents: ctx.retryEvents.length > 0 ? ctx.retryEvents : undefined,
         requestBody: logPayloads ? body : undefined,
         responseBody: logPayloads ? { error: message } : undefined,
       });

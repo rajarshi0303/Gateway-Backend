@@ -9,6 +9,7 @@ import {
   normalizeResponsesUsage,
 } from "../providers/openai.adapter";
 import { fetchWithRetry } from "../lib/fetch-retry";
+import type { RetryEvent } from "../lib/fetch-retry";
 import {
   extractRateLimitSnapshot,
   classifyUpstreamError,
@@ -103,6 +104,9 @@ router.post(
     // controller so a global timeout / client-disconnect still propagates down.
     // Declared here so the catch (classification) and finally (cleanup) reach it.
     let deadline: AttemptDeadline | null = null;
+    // Retry events collected by the onRetry callback inside fetchWithRetry.
+    // Declared outside try so the catch block can include them in the error log.
+    const retryEvents: RetryEvent[] = [];
 
     try {
       // Model guard. The Responses API is OpenAI-only; reuse the registry to
@@ -228,7 +232,7 @@ router.post(
         // defaults to fetchWithRetry's built-in 3 attempts when unset. No
         // fallback chain on this route, so retries are the only resiliency layer
         // beyond the timeout.
-        { maxAttempts: config.retry?.maxAttempts },
+        { maxAttempts: config.retry?.maxAttempts, onRetry: (e) => retryEvents.push(e) },
       );
       // Headers received — stop the per-attempt timer so it can't fire during a
       // long streaming body read (governed only by the global deadline). Keep
@@ -276,6 +280,8 @@ router.post(
           providerStatusCode,
           errorType: classifyUpstreamError(upstream.status, errorText),
           rateLimit,
+          retryCount: retryEvents.length,
+          retryEvents: retryEvents.length > 0 ? retryEvents : undefined,
           requestBody,
           responseBody: logPayloads ? { error: errorText } : undefined,
         });
@@ -447,6 +453,8 @@ router.post(
             ? "upstream_error"
             : undefined,
           rateLimit,
+          retryCount: retryEvents.length,
+          retryEvents: retryEvents.length > 0 ? retryEvents : undefined,
           costUsd: !clientGone && !streamError ? lastCostUsd : undefined,
           requestBody,
           responseBody: logPayloads
@@ -497,6 +505,8 @@ router.post(
         status: "ok",
         providerStatusCode,
         rateLimit,
+        retryCount: retryEvents.length,
+        retryEvents: retryEvents.length > 0 ? retryEvents : undefined,
         costUsd,
         requestBody,
         responseBody: logPayloads ? providerJson : undefined,
@@ -547,6 +557,8 @@ router.post(
         latencyMs: upstreamLatencyMs(),
         status: "error",
         errorMessage: message,
+        retryCount: retryEvents.length,
+        retryEvents: retryEvents.length > 0 ? retryEvents : undefined,
         requestBody: logPayloads ? body : undefined,
         responseBody: logPayloads ? { error: message } : undefined,
       });

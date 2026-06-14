@@ -22,7 +22,8 @@ export type ErrorType =
   | "client_disconnect" // caller aborted before completion
   | "network_error" // socket/DNS/TLS failure, no HTTP response
   | "invalid_request" // ProviderValidationError / unknown model
-  | "configuration"; // missing provider key, etc.
+  | "configuration" // missing provider key, etc.
+  | "circuit_open"; // provider skipped — circuit breaker open (marked unhealthy)
 
 // One limiter's state, normalized across providers. Fields are omitted when the
 // corresponding header is absent. `resetAt` is always an absolute ISO timestamp.
