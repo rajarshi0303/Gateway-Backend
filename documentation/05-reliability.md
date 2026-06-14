@@ -8,6 +8,7 @@ on best-effort work (logging) and draining cleanly on deploy.
 ## Key files
 - [src/lib/fetch-retry.ts](../src/lib/fetch-retry.ts) — per-attempt HTTP retry
 - [src/lib/fallback.ts](../src/lib/fallback.ts) — multi-provider failover orchestrator
+- [src/lib/circuit-breaker.ts](../src/lib/circuit-breaker.ts) — per-provider health tracking
 - [src/routes/proxy-shared.ts](../src/routes/proxy-shared.ts) — timeout resolution + per-attempt deadlines
 - [src/lib/background-tasks.ts](../src/lib/background-tasks.ts) — bounded fire-and-forget + shutdown drain
 - [src/index.ts](../src/index.ts) — server-level timeouts + graceful shutdown
@@ -25,7 +26,28 @@ Retries **429 + 5xx (≠501)** and transient socket errors (`ECONNRESET`,
   request can bill twice on retry/fallback. Documented + accepted for v1; chat
   completions persist nothing upstream unless `store` is set.
 
-## 2. Provider fallback (`executeWithFallback`)
+## 2. Circuit breaker (`circuit-breaker.ts`)
+Tracks per-provider health in process memory. When a provider produces a genuine
+health failure (**5xx**, **timeout**, **network error**) during a fallback-eligible
+attempt, its breaker is opened for **5 minutes**. Subsequent requests skip that
+provider immediately — logged as `error_type = circuit_open`, `latency_ms = 0` —
+and route straight to the next fallback target.
+
+**Does NOT trip on 429** (rate-limited ≠ down) or 4xx client errors (our request
+is bad, not the provider).
+
+**Probe-through**: if the primary's breaker is open and there is no fallback target,
+the request is let through anyway — there is no alternative, and the provider may
+have recovered. A successful response calls `recordSuccess`, which clears the breaker.
+
+**State is ephemeral**: a process restart clears all open breakers (clean slate on deploy).
+Implemented as a module-level `Map<provider, { openUntil, failureCount }>` — the same
+TTL-cache pattern used by `org-settings.service.ts`.
+
+Integration point in `executeWithFallback`: after adapter resolution, before the
+Supabase key fetch — saves a DB round-trip for a known-dead provider.
+
+## 3. Provider fallback (`executeWithFallback`)
 Owns the attempt loop. Builds `[primary, …targets]` (caller-supplied via the
 body's `fallback.targets`, capped at **5**, malformed dropped). For each target:
 resolve adapter → fetch+decrypt org key → `buildUpstream` → `fetchWithRetry`.
@@ -47,7 +69,7 @@ can therefore only happen pre-first-byte. The route is the sole response writer.
 tells the route to omit status-code/error-type/rate-limit on its terminal row so
 a resurfaced failure isn't double-counted.
 
-## 3. Timeouts (four layers)
+## 4. Timeouts (four layers)
 | Layer | Bounds | Default | Configurable via |
 |---|---|---|---|
 | Global / whole-request | all attempts + retries + stream | 300s (clamp 1s–600s) | body `timeout.totalMs` |
@@ -65,7 +87,7 @@ a resurfaced failure isn't double-counted.
 - Lone attempt (no fallback) keeps the full ceiling so slow reasoning models
   (o1/o3) that take 30–120s to first token aren't cut early.
 
-## 4. Background logging + drain (`background-tasks.ts`)
+## 5. Background logging + drain (`background-tasks.ts`)
 - `logRequestInBackground` schedules the DB write via `runBackgroundTask` — the
   handler returns the moment the client response flushes (no held DB connection).
 - **Bounded fan-out**: `MAX_CONCURRENT = 200`; past the cap, tasks are **dropped
@@ -81,8 +103,7 @@ Transient upstream 5xx/429, dropped sockets, hung upstream (global + per-attempt
 timeouts), client disconnect, slowloris, single-provider outage (failover),
 deploy-time log-tail loss (drain), DB backpressure (drop-not-OOM).
 
-## Known gaps / risks (see prior reliability review)
-- **No circuit breaker** — a dead provider is re-hammered every request.
+## Known gaps / risks
 - **No inbound rate limiting / quota enforcement** per org/key.
 - **No default/org-level fallback** — resilience is opt-in per request body.
 - **No idle/inter-chunk stream timeout** — a mid-stream stall is bounded only by
@@ -93,4 +114,5 @@ deploy-time log-tail loss (drain), DB backpressure (drop-not-OOM).
 
 ## Dependencies
 `AbortController`/`AbortSignal` (Node 18+ fetch/undici), the Supabase client for
-log writes, and `rate-limit.ts` for error classification on failover rows.
+log writes, `rate-limit.ts` for error classification on failover rows, and
+`circuit-breaker.ts` for per-provider health state.

@@ -22,6 +22,7 @@ import { selectAdapter } from "../providers/registry";
 import { getDecryptedProviderKey } from "../services/provider-keys.service";
 import { fetchWithRetry } from "./fetch-retry";
 import type { RetryEvent } from "./fetch-retry";
+import { isOpen, recordFailure, recordSuccess } from "./circuit-breaker";
 import {
   extractRateLimitSnapshot,
   classifyUpstreamError,
@@ -188,6 +189,19 @@ function readRequestId(r: Response): string | undefined {
   return r.headers.get("x-request-id") ?? r.headers.get("request-id") ?? undefined;
 }
 
+// Returns true when an error type represents a genuine provider-health failure
+// that should trip the circuit breaker. 429 / quota / 4xx are excluded: the
+// provider is reachable; hammering it more aggressively won't help, but it's
+// still UP. Circuit-breaking on 429 would mask rate-limit errors as health
+// failures and prevent legitimate requests from reaching a healthy provider.
+function isBreakerTrigger(errorType: ErrorType | undefined): boolean {
+  return (
+    errorType === "upstream_error" ||
+    errorType === "timeout" ||
+    errorType === "network_error"
+  );
+}
+
 export async function executeWithFallback(args: {
   attempts: Attempt[];
   cleanBody: OpenAIShapedRequest;
@@ -218,9 +232,9 @@ export async function executeWithFallback(args: {
   // instead of a misleading 400 no_valid_target — the original failure is
   // retryable and the caller must see it as such.
   let lastUpstreamFailure:
-    | { kind: "response"; adapter: ProviderAdapter; providerModel: string; upstream: Response }
-    | { kind: "error"; error: unknown; provider: ProviderId; model: string }
-    | { kind: "timeout"; provider: ProviderId; model: string; perAttemptMs: number }
+    | { kind: "response"; adapter: ProviderAdapter; providerModel: string; upstream: Response; retryEvents: RetryEvent[] }
+    | { kind: "error"; error: unknown; provider: ProviderId; model: string; retryEvents: RetryEvent[] }
+    | { kind: "timeout"; provider: ProviderId; model: string; perAttemptMs: number; retryEvents: RetryEvent[] }
     | null = null;
 
   for (let i = 0; i < attempts.length; i++) {
@@ -262,7 +276,36 @@ export async function executeWithFallback(args: {
     ctx.resolvedProvider = adapter.id;
     ctx.resolvedModel = providerModel;
 
-    // 2. Fetch the org's key for this provider.
+    // 2a. Circuit breaker: skip this provider if it is currently open (marked
+    //     unhealthy from a recent health failure on a prior request). Checked
+    //     before the key fetch to avoid a Supabase round trip for a dead provider.
+    //
+    //     Exception — primary with no fallback: let the request through as a
+    //     probe. There is no alternative; a guaranteed-error response is worse
+    //     than probing a provider that may have recovered.
+    if (isOpen(adapter.id)) {
+      if (!hasMore) {
+        // Last target in the chain — probe through whether primary or fallback.
+        // There is no next target to route to; returning a guaranteed error is
+        // worse than probing a provider that may have recovered. The normal
+        // per-attempt retry + timeout machinery applies, so the worst case is
+        // the same terminal error path as without the circuit breaker.
+        console.info(
+          `[circuit-breaker] ${adapter.id} is open but no remaining targets — probing`,
+        );
+      } else {
+        logIntermediate({
+          provider: adapter.id,
+          model: providerModel,
+          latencyMs: 0,
+          errorMessage: `circuit_breaker_open: ${adapter.id} is temporarily marked unhealthy, skipping`,
+          errorType: "circuit_open",
+        });
+        continue;
+      }
+    }
+
+    // 2b. Fetch the org's key for this provider.
     const apiKey = await getDecryptedProviderKey({ orgId, provider: adapter.id });
     if (!apiKey) {
       if (target.isPrimary) {
@@ -349,6 +392,8 @@ export async function executeWithFallback(args: {
       // network error. Both fail over if we can, else propagate.
       const attemptTimedOut = deadline.timedOut();
       if (hasMore) {
+        const errorType: ErrorType = attemptTimedOut ? "timeout" : "network_error";
+        if (isBreakerTrigger(errorType)) recordFailure(adapter.id);
         logIntermediate({
           provider: adapter.id,
           model: providerModel,
@@ -356,18 +401,21 @@ export async function executeWithFallback(args: {
           errorMessage: attemptTimedOut
             ? `fallback_failover: per_attempt_timeout: aborted after ${perAttemptTimeoutMs}ms`
             : `fallback_failover: network_error: ${err instanceof Error ? err.message : String(err)}`,
-          errorType: attemptTimedOut ? "timeout" : "network_error",
+          errorType,
           retryEvents: attemptRetryEvents,
         });
         // Remember the real failure: if every later target is skipped, this is
         // what the route surfaces (timeout → 504, network → 502), not a 400.
         lastUpstreamFailure = attemptTimedOut
-          ? { kind: "timeout", provider: adapter.id, model: providerModel, perAttemptMs: perAttemptTimeoutMs }
-          : { kind: "error", error: err, provider: adapter.id, model: providerModel };
+          ? { kind: "timeout", provider: adapter.id, model: providerModel, perAttemptMs: perAttemptTimeoutMs, retryEvents: attemptRetryEvents }
+          : { kind: "error", error: err, provider: adapter.id, model: providerModel, retryEvents: attemptRetryEvents };
         continue;
       }
-      // Last attempt: a per-attempt timeout is surfaced as a typed 504; any other
-      // network error propagates to the route's catch (→ 502).
+      // Last attempt (no more targets, or probe-through after breaker expiry).
+      // Trip the breaker unconditionally so future requests that DO have a
+      // fallback chain can skip this provider during the recovery window.
+      const terminalErrorType: ErrorType = attemptTimedOut ? "timeout" : "network_error";
+      if (isBreakerTrigger(terminalErrorType)) recordFailure(adapter.id);
       if (attemptTimedOut) {
         throw new PerAttemptTimeoutError(adapter.id, providerModel, perAttemptTimeoutMs);
       }
@@ -391,6 +439,8 @@ export async function executeWithFallback(args: {
         // Capture rate-limit intelligence for this failed-over attempt before
         // the original Response is discarded (headers stay readable post-drain).
         const rateLimit = extractRateLimitSnapshot(upstream, adapter.id) ?? undefined;
+        const failoverErrorType = classifyUpstreamError(upstream.status, errorText);
+        if (isBreakerTrigger(failoverErrorType)) recordFailure(adapter.id);
         logIntermediate({
           provider: adapter.id,
           model: providerModel,
@@ -399,7 +449,7 @@ export async function executeWithFallback(args: {
           errorMessage: `fallback_failover: ${adapter.id} ${upstream.status}: ${errorText.slice(0, MAX_LOGGED_ERROR_CHARS)}`,
           responseError: errorText,
           providerStatusCode: upstream.status,
-          errorType: classifyUpstreamError(upstream.status, errorText),
+          errorType: failoverErrorType,
           rateLimit,
           retryEvents: attemptRetryEvents,
         });
@@ -415,15 +465,22 @@ export async function executeWithFallback(args: {
             status: upstream.status,
             headers: upstream.headers,
           }),
+          retryEvents: attemptRetryEvents,
         };
         continue;
       }
       // Terminal: permanent client error (incl. 401/403), or a transient status
-      // with no targets left. The route forwards it via its !upstream.ok block
-      // (it reads the body), so we leave the body untouched here.
+      // with no targets left. For genuine 5xx, trip the breaker so future
+      // requests with a fallback chain can skip this provider during the
+      // recovery window. 429 / 4xx are NOT tripped (provider is reachable).
+      // Body left untouched — the route reads it via its !upstream.ok block.
+      if (upstream.status >= 500 && upstream.status !== 501) recordFailure(adapter.id);
       return { kind: "response", adapter, providerModel, upstream };
     }
 
+    // Success — provider responded with 2xx. Reset its breaker so future
+    // requests don't needlessly skip a provider that has recovered.
+    recordSuccess(adapter.id);
     return { kind: "response", adapter, providerModel, upstream };
   }
 
@@ -437,6 +494,11 @@ export async function executeWithFallback(args: {
     // network-failover branch). Flag it so the route's terminal log doesn't
     // re-count the same failure in the rate-limit / error_type dashboards.
     ctx.alreadyLoggedTerminalFailure = true;
+    // Restore the retry events from the real failing attempt. ctx.retryEvents
+    // was overwritten by subsequent skip iterations (circuit_open, missing key,
+    // etc.) that reset it to []. The route reads ctx.retryEvents for the
+    // terminal log row, so it must reflect the attempt that actually failed.
+    ctx.retryEvents = lastUpstreamFailure.retryEvents;
     if (lastUpstreamFailure.kind === "response") {
       ctx.resolvedProvider = lastUpstreamFailure.adapter.id;
       ctx.resolvedModel = lastUpstreamFailure.providerModel;
