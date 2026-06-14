@@ -126,6 +126,22 @@ router.post(
         ctx.resolvedModel = decision.model;
       }
 
+      // Routing decision surfaced back to the caller in the response (top-level
+      // `routing` for non-streaming; inside the `gateway_metadata` SSE event for
+      // streaming). Populated only for `model: "auto"`; a concrete model leaves
+      // this undefined so its response is byte-for-byte unchanged. This mirrors
+      // the routing columns logged to request_logs, without an extra round-trip.
+      const routingInfo =
+        requestedModel === "auto"
+          ? {
+              requested_model: requestedModel,
+              resolved_provider: ctx.resolvedProvider,
+              resolved_model: ctx.resolvedModel,
+              goal: routingGoal,
+              reason: routingReason,
+            }
+          : undefined;
+
       // A routing decision pins the provider; otherwise honor a single-key
       // provider_options envelope as today.
       const override = routingOverride ?? pickProviderOverride(cleanBody);
@@ -432,6 +448,7 @@ router.post(
                         total_tokens: usage?.totalTokens ?? 0,
                         cached_tokens: usage?.cachedInputTokens ?? 0,
                       },
+                      ...(routingInfo && { routing: routingInfo }),
                     })}\n\n`;
                     if (logPayloads) capturePayload(metaChunk);
                     res.write(metaChunk);
@@ -483,6 +500,7 @@ router.post(
                 total_tokens: lastUsage.totalTokens,
                 cached_tokens: lastUsage.cachedInputTokens ?? 0,
               },
+              ...(routingInfo && { routing: routingInfo }),
             })}\n\n`;
             if (logPayloads) capturePayload(passMetaChunk);
             res.write(passMetaChunk);
@@ -557,6 +575,9 @@ router.post(
       if (openaiJson.usage && typeof openaiJson.usage === "object") {
         (openaiJson.usage as Record<string, unknown>).cost_usd = costUsd;
       }
+      // Surface the routing decision (auto only) as a top-level field, mirroring
+      // the gateway_metadata routing block on the streaming path.
+      if (routingInfo) (openaiJson as Record<string, unknown>).routing = routingInfo;
 
       res.json(openaiJson);
 

@@ -108,3 +108,25 @@ Every `request_logs` row carries the routing decision (see
 - `routing_reason` — human-readable explanation (e.g. `cheapest model at $0.0012/1K reference tokens`).
 
 These are null on non-`auto` requests.
+
+## Routing decision in the response
+
+For `model: "auto"` the same decision is also returned to the caller in the response
+(no extra round-trip), so clients/the Playground can show what routing picked:
+
+- **Non-streaming** — a top-level `routing` object on the chat-completion JSON.
+- **Streaming** — a `routing` object inside the `gateway_metadata` SSE event (see
+  [03 — Gateway](03-gateway.md)), alongside `cost_usd`/`usage`.
+
+```jsonc
+"routing": {
+  "requested_model": "auto",
+  "resolved_provider": "openai",
+  "resolved_model": "gpt-4o-mini",
+  "goal": "balanced",          // "rule" when a rule matched
+  "reason": "system default (balanced): best cost/speed/quality tradeoff (...)"
+}
+```
+
+`resolved_provider`/`resolved_model` reflect the **routing decision** (independent of any
+later fallback). The field is omitted entirely for non-`auto` requests.
