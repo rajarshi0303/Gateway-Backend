@@ -2,6 +2,7 @@ import { supabase } from "../config/supabase";
 import { calculateCostUsd } from "../lib/pricing";
 import { runBackgroundTask } from "../lib/background-tasks";
 import type { ErrorType, RateLimitSnapshot } from "../lib/rate-limit";
+import type { RetryEvent } from "../lib/fetch-retry";
 
 export interface RequestLogEntry {
   orgId: string;
@@ -56,6 +57,13 @@ export interface RequestLogEntry {
   // Undefined on error paths and intermediate failover rows (those never carry
   // cost in the response either), where logRequest falls back to its own calc.
   costUsd?: number | null;
+  // Number of HTTP-level retries that fired inside fetchWithRetry before the
+  // terminal outcome. 0 (or absent) when the first attempt succeeded or failed
+  // without retrying. Present on both intermediate failover rows and the
+  // terminal row so per-provider retry behaviour is visible in analytics.
+  retryCount?: number;
+  // Structured per-retry detail. Null/absent when retryCount is 0.
+  retryEvents?: RetryEvent[];
 }
 
 export async function logRequest(entry: RequestLogEntry): Promise<void> {
@@ -110,6 +118,8 @@ export async function logRequest(entry: RequestLogEntry): Promise<void> {
       provider_status_code: entry.providerStatusCode ?? null,
       error_type: entry.errorType ?? null,
       rate_limit: entry.rateLimit ?? null,
+      retry_count: entry.retryCount ?? 0,
+      retry_events: entry.retryEvents?.length ? entry.retryEvents : null,
     })
     .select("id")
     .single();

@@ -21,6 +21,7 @@ import type {
 import { selectAdapter } from "../providers/registry";
 import { getDecryptedProviderKey } from "../services/provider-keys.service";
 import { fetchWithRetry } from "./fetch-retry";
+import type { RetryEvent } from "./fetch-retry";
 import {
   extractRateLimitSnapshot,
   classifyUpstreamError,
@@ -65,6 +66,11 @@ export interface AttemptCtx {
   // terminal row, so that single failure isn't counted twice in the rate-limit /
   // error_type dashboards. False on every normal terminal path.
   alreadyLoggedTerminalFailure: boolean;
+  // HTTP-level retry events from the most recent fetchWithRetry call. Updated at
+  // the start of each attempt so the route's terminal log (success or catch) can
+  // attach them to the row. Empty when the attempt was skipped pre-upstream
+  // (unknown model, missing key, buildUpstream failure) or on the first try.
+  retryEvents: RetryEvent[];
 }
 
 // Per-attempt failure surfaced to the route's logger for an intermediate
@@ -86,6 +92,10 @@ export interface AttemptFailure {
   providerStatusCode?: number;
   errorType?: ErrorType;
   rateLimit?: RateLimitSnapshot;
+  // HTTP-level retries that fired on this provider before the failover.
+  // Empty for pre-upstream skips (unknown model, missing key, buildUpstream
+  // failure) where fetchWithRetry was never reached.
+  retryEvents?: RetryEvent[];
 }
 
 export type FallbackResult =
@@ -217,6 +227,13 @@ export async function executeWithFallback(args: {
     const target = attempts[i];
     const hasMore = i < attempts.length - 1;
 
+    // Collect HTTP-level retry events for this provider attempt. Updated on
+    // ctx so the route's terminal log always carries the most recent attempt's
+    // events — even if this iteration is a pre-upstream skip (no fetchWithRetry
+    // call), the fresh empty array is correct (zero retries occurred).
+    const attemptRetryEvents: RetryEvent[] = [];
+    ctx.retryEvents = attemptRetryEvents;
+
     // 1. Resolve adapter. selectAdapter returns null for unknown models and for
     //    unsupported/unregistered providers (e.g. google) — both handled here.
     const selection = selectAdapter(target.model, target.provider);
@@ -319,7 +336,7 @@ export async function executeWithFallback(args: {
           body: upstreamReq.body,
           signal: deadline.signal,
         },
-        { maxAttempts },
+        { maxAttempts, onRetry: (e) => attemptRetryEvents.push(e) },
       );
     } catch (err) {
       deadline.dispose();
@@ -340,6 +357,7 @@ export async function executeWithFallback(args: {
             ? `fallback_failover: per_attempt_timeout: aborted after ${perAttemptTimeoutMs}ms`
             : `fallback_failover: network_error: ${err instanceof Error ? err.message : String(err)}`,
           errorType: attemptTimedOut ? "timeout" : "network_error",
+          retryEvents: attemptRetryEvents,
         });
         // Remember the real failure: if every later target is skipped, this is
         // what the route surfaces (timeout → 504, network → 502), not a 400.
@@ -383,6 +401,7 @@ export async function executeWithFallback(args: {
           providerStatusCode: upstream.status,
           errorType: classifyUpstreamError(upstream.status, errorText),
           rateLimit,
+          retryEvents: attemptRetryEvents,
         });
         // Remember the real upstream error (status + body + headers preserved).
         // We've drained the original body to log it, so reconstruct an

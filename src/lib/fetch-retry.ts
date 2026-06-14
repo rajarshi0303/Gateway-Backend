@@ -81,8 +81,24 @@ function sleepRespectingAbort(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+// One element per retry that fired. Emitted via onRetry before the backoff
+// sleep so the caller can collect retry history without altering control flow.
+export interface RetryEvent {
+  // 1-indexed: the attempt number that FAILED and triggered this retry.
+  attempt: number;
+  // HTTP status code of the failed response. Absent when the failure was a
+  // network-level error (ECONNRESET, ETIMEDOUT, …) with no HTTP response.
+  status?: number;
+  // Actual backoff delay (base + jitter) applied before the next attempt, ms.
+  delayMs: number;
+}
+
 export interface FetchWithRetryOptions {
   maxAttempts?: number;
+  // Called synchronously before each retry backoff sleep. Use it to observe
+  // retry events without changing the return type (fetchWithRetry always
+  // resolves to the terminal Response or throws on the final failure).
+  onRetry?: (event: RetryEvent) => void;
 }
 
 export async function fetchWithRetry(
@@ -91,6 +107,7 @@ export async function fetchWithRetry(
   options: FetchWithRetryOptions = {},
 ): Promise<Response> {
   const maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
+  const { onRetry } = options;
   const signal = init.signal as AbortSignal | undefined;
 
   let attempt = 0;
@@ -111,6 +128,7 @@ export async function fetchWithRetry(
       // ECONNREFUSED, TLS, bad input) is permanent for this URL — rethrow.
       if (!isRetryableNetworkError(err) || attempt >= maxAttempts) throw err;
       const delayMs = defaultBackoff(attempt);
+      onRetry?.({ attempt, delayMs });
       if (signal) await sleepRespectingAbort(delayMs, signal);
       else await new Promise<void>((r) => setTimeout(r, delayMs));
       continue;
@@ -125,6 +143,7 @@ export async function fetchWithRetry(
 
     const retryAfterMs = parseRetryAfter(response.headers.get("retry-after"));
     const delayMs = retryAfterMs ?? defaultBackoff(attempt);
+    onRetry?.({ attempt, status: response.status, delayMs });
 
     if (signal) {
       await sleepRespectingAbort(delayMs, signal);
