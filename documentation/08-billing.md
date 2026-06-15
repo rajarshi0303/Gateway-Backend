@@ -6,18 +6,82 @@ for all cost analytics. There is **no invoicing/payment system** in this
 backend — "billing" here means cost *calculation* per request.
 
 ## Key files
-- [src/lib/pricing.ts](../src/lib/pricing.ts) — price tables + `calculateCostUsd`
-- [src/logging/request-log.ts](../src/logging/request-log.ts) — calls it at log time
+- [src/lib/pricing.ts](../src/lib/pricing.ts) — `calculateCostUsd` + math helpers
+- [src/services/pricing.service.ts](../src/services/pricing.service.ts) — in-memory pricing cache + DB lookup
+- [src/services/pricing-sync.service.ts](../src/services/pricing-sync.service.ts) — LiteLLM registry sync
+- [src/routes/pricing-sync.route.ts](../src/routes/pricing-sync.route.ts) — `POST /internal/sync-pricing`
+- [src/logging/request-log.ts](../src/logging/request-log.ts) — calls `calculateCostUsd` at log time
 - [src/routes/openai-proxy.route.ts](../src/routes/openai-proxy.route.ts) — injects `cost_usd` into API responses
 
+## Pricing data source
+
+Model pricing is stored in the `model_pricing` database table and kept current by
+a daily sync from the [LiteLLM pricing registry](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json)
+— a community-maintained JSON file that tracks provider price changes within hours
+of publication. The gateway syncs **OpenAI and Anthropic `chat` models only**.
+
+`model_pricing` stores per-token rates (matching LiteLLM's convention). The math
+helpers in `pricing.ts` multiply by 1000 to get per-1K rates for the formulas.
+
+## Request-time pricing lookup
+
+`calculateCostUsd` calls `getModelPricing(model)` which follows a two-level chain:
+
+```
+1. In-memory Map (populated at startup, refreshed after each sync)
+   → hit: return row immediately (zero DB I/O)
+   → miss: log "[pricing] Cache miss: <model>"
+
+2. DB query: SELECT * FROM model_pricing WHERE model_name = $1
+   → hit: populate Map for next time, return row
+       log "[pricing] DB fallback hit: <model>"
+   → miss: return null
+       log "[pricing] No pricing found for model: <model>"
+```
+
+`null` → `cost_usd = NULL` in `request_logs`. The caller is never blocked or
+errored; cost just stays unset for unknown models.
+
+## Startup cache load
+
+Before the HTTP server starts accepting traffic, `index.ts` calls `loadPricingCache()`,
+which reads the full `model_pricing` table into the in-memory Map:
+
+```
+DB Ready → loadPricingCache() → [success or logged failure] → app.listen()
+```
+
+If the load fails, the error is logged and the server starts anyway. All requests
+fall through to per-request DB lookups until the cache is refreshed by a sync.
+
+## Pricing sync (`POST /internal/sync-pricing`)
+
+Protected by `Authorization: Bearer <PRICING_SYNC_SECRET>`. Returns 503 if the
+env var is not set (endpoint disabled).
+
+**Sync flow:**
+1. Fetch LiteLLM JSON (~2000 model entries)
+2. Filter to `litellm_provider` in `['openai', 'anthropic']` and `mode = 'chat'`
+3. Compare incoming rates to current DB rows
+   - All cost changes → recorded in `pricing_sync_logs.changes`
+   - Changes above `PRICING_CHANGE_ALERT_THRESHOLD_PCT` (default 20%) → also in
+     `pricing_sync_logs.high_changes` + `console.error` in server logs
+4. Bulk upsert all models (unconditionally — threshold never blocks updates)
+5. Refresh in-memory Map from updated DB
+6. Write audit row to `pricing_sync_logs`
+
+**Environment variables:**
+| Variable | Type | Default | Purpose |
+|---|---|---|---|
+| `PRICING_SYNC_SECRET` | string optional | — | Bearer token; endpoint disabled if absent |
+| `PRICING_CHANGE_ALERT_THRESHOLD_PCT` | number optional | `20` | Flag threshold for `high_changes` |
+
 ## How it works
-`calculateCostUsd({ provider, model, inputTokens, outputTokens, cachedInputTokens, cacheCreation5mInputTokens, cacheCreation1hInputTokens })`:
-1. Picks the provider's per-1K-token price table (`OPENAI_PRICES_PER_1K` or
-   `ANTHROPIC_PRICES_PER_1K`). Unknown provider → `null`.
-2. Looks up the model. **Unknown model → `null`** (cost stays NULL until the
-   table is updated) and logs a one-shot warning per `provider:model`.
-3. Applies the provider's cost formula and rounds to 6 dp (fits
-   `numeric(12,6)`).
+
+`calculateCostUsd({ provider, model, inputTokens, outputTokens, ... })`:
+1. Calls `getModelPricing(model)` (cache → DB → null).
+2. **Unknown model → `null`** (cost stays NULL; logged per-miss).
+3. Applies the provider's cost formula and rounds to 6 dp (fits `numeric(12,6)`).
 
 ## Cost formula
 ```
@@ -30,9 +94,12 @@ cost = uncachedInput/1000 * input_rate
 
 **Anthropic adds cache-WRITE lines** (OpenAI has no cache-write charge):
 ```
-     + cacheCreation5mInputTokens/1000 * (input_rate * 1.25)   // 5-minute TTL
-     + cacheCreation1hInputTokens/1000 * (input_rate * 2)      // 1-hour TTL
+     + cacheCreation5mInputTokens/1000 * cache_write_5m_rate    // 5-minute TTL
+     + cacheCreation1hInputTokens/1000 * (input_rate * 2)       // 1-hour TTL
 ```
+`cache_write_5m_rate` is the synced `cache_creation_input_token_cost` column when
+present, otherwise `input_rate * 1.25` (Anthropic's documented 5m premium). The
+1-hour rate has no dedicated column, so it's always `input_rate * 2`.
 Cache-write tokens are **not** part of `inputTokens` — Anthropic reports and
 bills them as a separate, premium-priced bucket. The per-TTL split comes from
 `usage.cache_creation.{ephemeral_5m,ephemeral_1h}_input_tokens`; when only the
@@ -63,7 +130,7 @@ already counts them inside the total. If you simply applied `inputTokens × inpu
 across the board, cached tokens would be charged at the full rate instead of
 the discount, making every cache-hit request more expensive than it actually is.
 
-| Provider  | Cached rate         | Effect of ignoring |
+| Provider  | Cached rate default | Effect of ignoring |
 |-----------|---------------------|--------------------|
 | OpenAI    | 50% of input rate   | 2× overcharge on cached tokens |
 | Anthropic | 10% of input rate   | 10× overcharge on cached tokens |
@@ -71,7 +138,10 @@ the discount, making every cache-hit request more expensive than it actually is.
 Anthropic's discount is far larger (90% off), so the error would be especially
 significant for Claude requests with long cached system prompts.
 
-**Concrete example** — 1 000 cached input tokens on `gpt-4o` ($0.0025/1K input):
+The `cache_read_input_token_cost` DB column is used when present; otherwise the
+provider default applies (50% for OpenAI, 10% for Anthropic).
+
+**Concrete example** — 1 000 cached input tokens on `gpt-4o`:
 ```
 Correct:   1000/1000 × $0.00125  =  $0.00125   (50% cached rate)
 Wrong:     1000/1000 × $0.0025   =  $0.00250   (full rate — overcharge by $0.00125)
@@ -84,8 +154,6 @@ at the cached rate, so the total is always accurate.
   `NormalizedUsage` contract — OpenAI reports it that way natively; the Anthropic
   adapter folds `cache_read_input_tokens` into `inputTokens` so the same rule
   holds (see [04-providers.md](04-providers.md)).
-- Default cached rate when a model omits one: **50% of input (OpenAI)**, **10% of
-  input (Anthropic)** — matching each vendor's published cache-read discount.
 - **`reasoningTokens` is NOT a separate line** — it's already inside
   `outputTokens` and billed at the output rate (see [reasoning_tokens](#reasoning_tokens) below).
 
@@ -123,24 +191,11 @@ only. Anthropic's extended thinking tokens are billed within `output_tokens` but
 not reported separately in usage today, so the column stays `0` for Claude
 requests.
 
-## Price tables
-Per-1K-token USD, `{ input, output, cached? }`. Covers OpenAI GPT-5.x/4.1/4o/legacy
-+ o-series, and Anthropic Fable/Mythos 5 + Claude 4 / 3.7 / 3.5 / 3 families.
-Sources + last-verified dates are documented at the top of `pricing.ts`
-(Anthropic per-MTok rates verified 2026-06: Opus 4.5–4.8 = $5/$25, Sonnet 4.x =
-$3/$15, Haiku 4.5 = $1/$5, Fable/Mythos 5 = $10/$50).
-
-> ⚠️ **OpenAI long-context surcharge is not modeled.** `gpt-5.5`/`gpt-5.4` charge a
-> higher input/output rate once total input exceeds OpenAI's long-context
-> threshold (e.g. gpt-5.5 input rises $5→$10/MTok). The table encodes the
-> standard (short-context) tier only, so very large `gpt-5.x` prompts can
-> undercount. Add a tiered branch here if long-context traffic becomes material.
-
 ## Cost in API responses
 
 `cost_usd` is returned to the caller on every successful request — no extra round-trip needed.
 
-**Non-streaming:** the gateway calls `calculateCostUsd()` (pure CPU, ~1 µs) right after `adapter.parseResponse()`, then injects `cost_usd` into the `usage` object before `res.json()`. Net latency impact: < 0.1 ms.
+**Non-streaming:** the gateway calls `await calculateCostUsd()` right after `adapter.parseResponse()`, then injects `cost_usd` into the `usage` object before `res.json()`.
 
 ```json
 {
@@ -167,24 +222,23 @@ data: [DONE]
 ## Business rules / edge cases
 - **Un-priced model ⇒ `cost_usd = NULL`**, not 0. Analytics coalesces NULL→0 when
   summing, but the row honestly records "not calculated."
-- Legacy models without a `cached` rate and no prompt caching simply never
-  accrue a cached component (cached tokens are 0).
+- Models not in `model_pricing` stay NULL until the next sync populates them.
 - **Anthropic cache *creation* tokens are billed** at the write premium (1.25× for
   5m TTL, 2× for 1h), split by TTL from the `usage.cache_creation` breakdown, and
   stored summed in `request_logs.cache_creation_input_tokens`.
 - Cost is computed for errored rows **only if** they carried billable usage
   (mid-stream failure after tokens were counted); pure failures stay NULL.
-- The warn-set prevents log spam — an unknown model logs once per process.
 
-## Model alias policy
+## Routing cost scores (`costScorePer1K`)
 
-OpenAI and Anthropic publish **date-versioned aliases** (e.g. `gpt-4o-2024-08-06`, `o4-mini-2025-04-16`) that map to the same pricing as the base model name. Add an explicit entry for each alias in `OPENAI_PRICES_PER_1K` / `ANTHROPIC_PRICES_PER_1K` — do not rely on the per-process warning to discover missing aliases in production. Omitting an alias causes `cost_usd = NULL` for all requests that specify that exact string.
+The routing engine uses `costScorePer1K(entry)` to rank models for
+cost-sensitive goals (`cheapest`, `balanced`). This function reads from the
+in-memory Map synchronously (no DB I/O — the routing hot path must stay sync).
+Returns `null` when a model is absent from the cache, excluding it from
+cost-sensitive ranking. Models missing from the cache degrade gracefully: they
+are still routable via `quality` and `fastest` goals.
 
 ## When you add a model/provider
-Add the price entry here (keep in sync with the vendor's published pricing), or
-`cost_usd` silently becomes NULL for that model. For a new provider, also add a
-cost formula branch and widen the `provider_keys` CHECK (migration).
-
-## Dependencies
-Consumes `NormalizedUsage` from the adapters; consumed by `request-log.ts`. No
-external pricing API — the table is hand-maintained.
+Run a pricing sync (`POST /internal/sync-pricing`) after adding new models to
+LiteLLM's registry. For a new provider, also add a cost formula branch in
+`pricing.ts` and widen the `provider_keys` CHECK constraint (migration).

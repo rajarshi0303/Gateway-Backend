@@ -11,6 +11,8 @@ import routingRulesRouter from "./routes/routing-rules.route";
 import openaiProxyRouter from "./routes/openai-proxy.route";
 import openaiResponsesRouter from "./routes/openai-responses.route";
 import openaiModelsRouter from "./routes/openai-models.route";
+import pricingSyncRouter from "./routes/pricing-sync.route";
+import { loadPricingCache } from "./services/pricing.service";
 import { drainBackgroundTasks } from "./lib/background-tasks";
 
 const app = express();
@@ -78,6 +80,7 @@ app.use("/openai", requireGatewayAuth); // Authenticate the whole /openai surfac
 app.use("/openai", openaiProxyRouter); // Contains the Main completions gateway — multi-provider, fallback, streaming (POST /openai/v1/chat/completions)
 app.use("/openai", openaiResponsesRouter); // OpenAI-only passthrough for Responses API (POST /openai/v1/responses)
 app.use("/openai", openaiModelsRouter); // OpenAI-only passthrough for Models API (GET /openai/v1/models)
+app.use("/internal", pricingSyncRouter); // Internal ops endpoints (pricing sync, etc.)
 // Catch-all for unrecognized /openai/* paths — must come after all supported route mounts.
 app.use("/openai", (req: Request, res: Response) => {
   res.status(501).json({
@@ -98,23 +101,6 @@ app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
   res.status(500).json({ error: "Internal server error" });
 });
 
-const server = app.listen(env.PORT, () => {
-  console.log(`Server running on http://localhost:${env.PORT}`);
-});
-
-// Socket-level HTTP server hardening (applies to every route). These bound how
-// long the CLIENT may take to deliver its request — protection against slow /
-// malicious peers (slowloris, trickled bodies) that hold a connection open. They
-// do NOT bound handler execution time (see the route timeout middleware above).
-// headersTimeout and requestTimeout match the Node 18+ defaults; set explicitly
-// to document intent and survive future default changes. keepAliveTimeout below
-// is deliberately raised above its 5s default (see its own note).
-server.headersTimeout = 60_000; // receive complete request headers (slowloris guard)
-server.requestTimeout = 300_000; // receive the full request, incl. the 25mb body cap
-// Idle keep-alive. Kept above the common 60s load-balancer idle so the LB never
-// reuses a socket Node just closed (a classic source of sporadic 502s).
-server.keepAliveTimeout = 65_000;
-
 // Graceful shutdown. On SIGTERM/SIGINT (every rolling deploy sends SIGTERM)
 // Node's default action is to terminate immediately — which would drop the
 // in-flight tail of detached request_logs writes. Instead: stop accepting new
@@ -122,6 +108,8 @@ server.keepAliveTimeout = 65_000;
 // shutdown can't hang on a wedged DB or a long-lived SSE stream), then exit.
 const SHUTDOWN_DRAIN_MS = 5_000;
 let shuttingDown = false;
+let server: ReturnType<typeof app.listen>;
+
 async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return; // ignore a second signal
   shuttingDown = true;
@@ -131,9 +119,38 @@ async function shutdown(signal: string): Promise<void> {
   // Stop accepting new connections; existing ones are allowed to finish (or are
   // cut off when we exit below). We don't await the callback — the drain window
   // is the authoritative shutdown bound.
-  server.close();
+  server?.close();
   await drainBackgroundTasks(SHUTDOWN_DRAIN_MS);
   process.exit(0);
 }
 process.on("SIGTERM", () => void shutdown("SIGTERM"));
 process.on("SIGINT", () => void shutdown("SIGINT"));
+
+async function start(): Promise<void> {
+  // Load pricing cache from DB before accepting traffic so cost calculations
+  // have data from the first request. Failure is non-fatal — the server still
+  // starts and falls back to per-request DB lookups.
+  await loadPricingCache();
+
+  server = app.listen(env.PORT, () => {
+    console.log(`Server running on http://localhost:${env.PORT}`);
+  });
+
+  // Socket-level HTTP server hardening (applies to every route). These bound how
+  // long the CLIENT may take to deliver its request — protection against slow /
+  // malicious peers (slowloris, trickled bodies) that hold a connection open. They
+  // do NOT bound handler execution time (see the route timeout middleware above).
+  // headersTimeout and requestTimeout match the Node 18+ defaults; set explicitly
+  // to document intent and survive future default changes. keepAliveTimeout below
+  // is deliberately raised above its 5s default (see its own note).
+  server.headersTimeout = 60_000; // receive complete request headers (slowloris guard)
+  server.requestTimeout = 300_000; // receive the full request, incl. the 25mb body cap
+  // Idle keep-alive. Kept above the common 60s load-balancer idle so the LB never
+  // reuses a socket Node just closed (a classic source of sporadic 502s).
+  server.keepAliveTimeout = 65_000;
+}
+
+start().catch((err) => {
+  console.error("Fatal startup error:", err);
+  process.exit(1);
+});

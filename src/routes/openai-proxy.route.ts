@@ -429,7 +429,7 @@ router.post(
                   // so clients receive cost without an extra round-trip.
                   if (chunk === `data: [DONE]\n\n`) {
                     const metaCost = usage
-                      ? calculateCostUsd({
+                      ? await calculateCostUsd({
                           provider: adapter.id,
                           model: providerModel,
                           inputTokens: usage.inputTokens,
@@ -484,7 +484,7 @@ router.post(
             handling.mode === "passthrough" &&
             !res.writableEnded
           ) {
-            const metaCost = calculateCostUsd({
+            const metaCost = await calculateCostUsd({
               provider: adapter.id,
               model: providerModel,
               inputTokens: lastUsage.inputTokens,
@@ -562,8 +562,7 @@ router.post(
       const { openaiJson, usage } = adapter.parseResponse(providerJson);
 
       // Augment the usage object with gateway-computed cost before sending.
-      // calculateCostUsd is pure CPU (~1µs) — no latency impact.
-      const costUsd = calculateCostUsd({
+      const costUsd = await calculateCostUsd({
         provider: adapter.id,
         model: providerModel,
         inputTokens: usage.inputTokens,
