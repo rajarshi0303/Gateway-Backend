@@ -15,6 +15,10 @@ const envSchema = z.object({
   ENCRYPTION_KEY: z
     .string()
     .regex(/^[0-9a-fA-F]{64}$/, "ENCRYPTION_KEY must be 64 hex chars (32 bytes)"),
+
+  // Pricing sync — both optional; endpoint is disabled when PRICING_SYNC_SECRET is absent.
+  PRICING_SYNC_SECRET: z.string().optional(),
+  PRICING_CHANGE_ALERT_THRESHOLD_PCT: z.coerce.number().positive().default(20),
 });
 
 const parsed = envSchema.safeParse(process.env);

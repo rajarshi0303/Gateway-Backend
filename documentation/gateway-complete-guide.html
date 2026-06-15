@@ -114,6 +114,7 @@
   <a href="#fallback">Fallback</a>
   <a href="#streaming">Streaming</a>
   <a href="#cost">Cost Formula</a>
+  <a href="#pricing-sync">Pricing Sync</a>
   <a href="#other">Other Endpoints</a>
 </nav>
 
@@ -679,15 +680,22 @@ When stream ends → log tokens + cost in background</pre>
   <p>After every successful request the gateway calculates <code>cost_usd</code> and returns it to the caller inside the <code>usage</code> object — no extra round-trip needed.</p>
 
   <h3>The formula</h3>
-  <pre class="flow">Total Cost  =  Normal Input Cost
-             +  Cached Input Cost
-             +  Output Cost
+  <p>Every provider shares the same input/output structure. <strong>Anthropic adds two extra
+  lines</strong> for cache-<em>write</em> (cache-creation) tokens — OpenAI does not bill those.</p>
+  <pre class="flow">uncachedInput = inputTokens − cachedInputTokens
 
-uncachedInput = inputTokens - cachedInputTokens
+cost = (uncachedInput  / 1000) × input_rate         ← normal (uncached) input
+     + (cachedTokens   / 1000) × cached_rate         ← cache READ (discounted)
+     + (outputTokens   / 1000) × output_rate         ← output (reasoning included)
 
-cost = (uncachedInput  / 1000) × input_rate
-     + (cachedTokens   / 1000) × cached_rate
-     + (outputTokens   / 1000) × output_rate</pre>
+     # Anthropic only — cache WRITE tokens (NOT part of inputTokens):
+     + (cacheCreation5mTokens / 1000) × cacheWrite5m_rate   ← 5-min TTL  (1.25× input)
+     + (cacheCreation1hTokens / 1000) × cacheWrite1h_rate   ← 1-hour TTL (2× input)</pre>
+
+  <p>Rates come from the <code>model_pricing</code> table (synced daily from the LiteLLM
+  registry) and are converted from per-token to per-1K. The 5-minute cache-write rate uses
+  the synced <code>cache_creation_input_token_cost</code> column when present, otherwise the
+  documented <strong>1.25× input</strong> fallback; the 1-hour rate is always <strong>2× input</strong>.</p>
 
   <h3>Why Input Cost = Normal Input Cost + Cached Input Cost</h3>
   <p>Not all input tokens cost the same. Tokens served from the provider's prompt cache are billed at a <strong>discounted rate</strong>, not the full input rate. So the input line must be split:</p>
@@ -715,11 +723,46 @@ Anthropic   10% of input rate   10× on every cached token</pre>
   <pre><code>Correct:  1000/1000 × $0.00125  =  $0.00125   (50% cached rate)
 Wrong:    1000/1000 × $0.00250  =  $0.00250   (full rate — overcharge by $0.00125)</code></pre>
 
-  <p>Cached tokens are a <strong>subset</strong> of input tokens and billed at a discount:</p>
+  <p>Cached tokens are a <strong>subset</strong> of input tokens and billed at a discount
+  (the default applies only when the model has no explicit cached rate synced):</p>
   <ul>
     <li><strong>OpenAI</strong> — 50% of input rate</li>
     <li><strong>Anthropic</strong> — 10% of input rate</li>
   </ul>
+
+  <h3>Worked examples</h3>
+
+  <p><strong>OpenAI — <code>gpt-4o</code></strong>
+  &nbsp;(input $0.0025/1K · cached $0.00125/1K = 50% · output $0.01/1K · no cache-write charge)</p>
+  <pre><code>Request usage:  inputTokens = 1000  (400 served from cache),  outputTokens = 500
+
+uncachedInput = 1000 − 400 = 600
+
+normal input = 600/1000 × $0.00250  = $0.001500
+cache read   = 400/1000 × $0.00125  = $0.000500
+output       = 500/1000 × $0.01000  = $0.005000
+                                       ──────────
+total cost_usd                       = $0.007000</code></pre>
+
+  <p><strong>Anthropic — <code>claude-sonnet-4-6</code></strong>
+  &nbsp;(input $0.003/1K · cached read $0.0003/1K = 10% · 5-min cache write $0.00375/1K = 1.25× · output $0.015/1K)</p>
+  <pre><code>Request usage:  inputTokens = 1000  (800 read from cache),
+                cacheCreation5mTokens = 200,  outputTokens = 500
+
+uncachedInput = 1000 − 800 = 200
+
+normal input  = 200/1000 × $0.00300  = $0.000600
+cache read    = 800/1000 × $0.00030  = $0.000240
+cache write5m = 200/1000 × $0.00375  = $0.000750   ← Anthropic-only line
+output        = 500/1000 × $0.01500  = $0.007500
+                                        ──────────
+total cost_usd                        = $0.009090</code></pre>
+
+  <div class="callout">
+    The only structural difference between the two: <strong>OpenAI never bills cache-write
+    tokens</strong> (warming the cache is free), while <strong>Anthropic bills them at a
+    premium</strong> — 1.25× input for the 5-minute TTL, 2× for the 1-hour TTL.
+  </div>
 
   <h3>What are <code>reasoning_tokens</code>?</h3>
   <p>Some models (<code>o1</code>, <code>o3</code>, <code>o4-mini</code>, GPT-5 series) think silently before answering. Those hidden thinking tokens are called <strong>reasoning tokens</strong> — you never see them in the response text.</p>
@@ -759,9 +802,145 @@ event: gateway_metadata
 data: {"cost_usd":0.000750,"usage":{...}}</code></pre>
 
   <div class="callout warn">
-    <code>cost_usd</code> is <strong>null</strong> when the model is not in the built-in
-    price table or the request had zero tokens (e.g. a pure error). The gateway logs
-    a one-time server warning for any unknown model.
+    <code>cost_usd</code> is <strong>null</strong> when the model has no row in the
+    <code>model_pricing</code> table (synced from the LiteLLM registry) or the request had
+    zero tokens (e.g. a pure error). The gateway logs a server warning on the pricing miss.
+  </div>
+</section>
+
+<!-- AUTOMATED PRICING SYNC -->
+<section id="pricing-sync">
+  <h2>Automated Model Pricing Sync</h2>
+
+  <div class="summary">
+    Model prices change often. Instead of hand-editing a price table, the gateway keeps an
+    <strong><code>model_pricing</code> database table</strong> that is refreshed by a
+    <strong>scheduled sync</strong> from the community-maintained
+    <strong>LiteLLM pricing registry</strong>. At startup those prices are loaded into an
+    <strong>in-memory cache</strong>, so every cost calculation is a zero-I/O lookup — and
+    prices stay current without a code deploy.
+  </div>
+
+  <h3>Where prices live (two-level lookup)</h3>
+  <p>Cost calculation never blocks on the database. It reads an in-memory <code>Map</code>
+  that is warmed once at startup and replaced after every sync:</p>
+
+  <pre class="flow">calculateCostUsd(model)
+     │
+     ▼
+1. In-memory cache (Map)      ──hit──▶  use it   (zero DB I/O — the hot path)
+     │  miss
+     ▼
+2. DB: SELECT FROM model_pricing WHERE model_name = ?
+     │  hit ──▶  warm the cache, use it
+     │  miss
+     ▼
+3. null  →  cost_usd stays NULL  (logged; request is never blocked)</pre>
+
+  <div class="callout">
+    The routing engine uses the <strong>cache-only</strong> variant (no DB fallback) because
+    model ranking runs in a synchronous code path. Prices are pre-loaded at startup, so this
+    degrades gracefully — an unpriced model is simply excluded from cost-based ranking.
+  </div>
+
+  <h3>Startup load</h3>
+  <p>Before the server accepts any traffic, it loads the whole <code>model_pricing</code>
+  table into the cache. A load failure is <strong>non-fatal</strong> — the server still starts
+  and falls back to per-request DB lookups until the next sync refreshes the cache.</p>
+  <pre class="flow">DB ready  →  loadPricingCache()  →  [ success | logged failure ]  →  app.listen()</pre>
+
+  <h3>The sync flow</h3>
+  <p>A scheduled job (e.g. a daily cron) calls one protected endpoint. The gateway does not
+  self-schedule — the trigger is external, the work is internal:</p>
+
+  <pre class="flow">Scheduler  ──POST /internal/sync-pricing──▶  Gateway
+                                                  │
+   1. Insert pricing_sync_logs row  (status: running)
+   2. Fetch LiteLLM registry JSON   (~2000 model entries)
+   3. Filter → OpenAI + Anthropic, chat models only
+   4. Load current DB rows          (for change detection)
+   5. Diff rates → record changes, flag "high" changes over threshold
+   6. Bulk upsert all models        (batches of 500, on model_name)
+   7. refreshPricingCache()         (swap the in-memory Map atomically)
+   8. Finalize pricing_sync_logs    (counts + changes + status: completed)
+                                                  │
+                                                  ▼
+                              200 + summary  { models_fetched, models_upserted,
+                                               models_changed, high_changes, … }</pre>
+
+  <div class="diagram">
+    <pre class="mermaid">
+sequenceDiagram
+    participant CRON as Scheduler (cron)
+    participant GW as Gateway /internal
+    participant LLM as LiteLLM Registry
+    participant DB as Database
+    participant CACHE as In-Memory Cache
+
+    CRON->>GW: POST /internal/sync-pricing + Bearer secret
+    GW->>DB: Insert pricing_sync_logs (running)
+    GW->>LLM: Fetch model_prices JSON
+    LLM-->>GW: ~2000 model entries
+    GW->>GW: Filter to OpenAI/Anthropic chat models
+    GW->>DB: Load current rows (change detection)
+    GW->>GW: Diff rates, flag high changes
+    GW->>DB: Bulk upsert (batches of 500)
+    GW->>CACHE: refreshPricingCache()
+    GW->>DB: Update pricing_sync_logs (completed + counts)
+    GW-->>CRON: 200 SyncResult
+    </pre>
+  </div>
+
+  <h3>Triggering a sync</h3>
+  <p>The endpoint is protected by a dedicated secret — <strong>not</strong> a gateway
+  (<code>ag_live_</code>) key — and is disabled unless that secret is configured:</p>
+  <pre><code>POST /internal/sync-pricing
+Authorization: Bearer &lt;PRICING_SYNC_SECRET&gt;
+
+// 200 → sync completed:
+{
+  "status": "completed",
+  "models_fetched": 412,
+  "models_upserted": 412,
+  "models_changed": 3,
+  "changes": [
+    { "model": "gpt-4o", "field": "input_cost_per_token",
+      "old_value": 0.0000025, "new_value": 0.000002, "change_pct": 20.0 }
+  ],
+  "high_changes": [ /* subset above the alert threshold */ ],
+  "duration_ms": 1840
+}</code></pre>
+  <pre class="flow">No secret configured   →  503  "Pricing sync is not configured"
+Wrong / missing token  →  401  "Unauthorized"
+Sync threw mid-run     →  500  { status: "failed", error }</pre>
+
+  <h3>Change detection &amp; alerts</h3>
+  <p>Every run compares the incoming input/output rates to the current DB rows. <em>All</em>
+  changes are recorded; any change whose magnitude exceeds the configured threshold is also
+  flagged as a <strong>high change</strong> and written to the server logs so a sudden price
+  swing is noticed. The threshold never blocks the update — prices are always applied.</p>
+
+  <pre class="flow">Env variable                         Default   Purpose
+──────────────────────────────────────────────────────────────────────────
+PRICING_SYNC_SECRET                  —         Bearer token; endpoint disabled (503) if unset
+PRICING_CHANGE_ALERT_THRESHOLD_PCT   20        % move that flags a change as "high"</pre>
+
+  <h3>Audit trail</h3>
+  <p>Every sync — running, completed, or failed — leaves a row in
+  <code>pricing_sync_logs</code> with the counts, the full set of detected changes, the high
+  changes, the duration, and any error. The history is queryable for debugging and price-drift
+  review.</p>
+
+  <div class="callout warn">
+    Prices live in the database, not in the code. A fresh deployment must run at least one
+    sync (or seed the table) before <code>cost_usd</code> can be computed — until then,
+    lookups miss and cost is logged as <code>NULL</code>.
+  </div>
+
+  <div class="callout">
+    <strong>Why this design:</strong> billing and routing read the <em>same</em> price source,
+    so they never drift; the hot path stays I/O-free via the cache; and keeping prices current
+    is an ops task (call an endpoint) rather than an engineering task (edit + deploy code).
   </div>
 </section>
 
@@ -780,7 +959,10 @@ GET/POST/DELETE  /provider-keys    Manage provider keys (sk-...)
 GET/POST/DELETE  /routing-rules    Manage intelligent-routing rules (model: "auto")
 GET              /routing-rules/catalog  Model catalog used for routing
 GET              /me               Current org context
-GET              /health            Server + DB status</pre>
+GET              /health            Server + DB status
+
+Internal ops (PRICING_SYNC_SECRET bearer token, NOT a gateway key):
+POST             /internal/sync-pricing   Refresh model_pricing from the LiteLLM registry</pre>
 </section>
 
 <!-- LIMITS -->
@@ -790,7 +972,7 @@ GET              /health            Server + DB status</pre>
     <li>Does not rate-limit your app (only observes provider limits)</li>
     <li>Does not enable fallback by default (must add <code>fallback</code> to each request)</li>
     <li>Does not support Google/Gemini (OpenAI + Anthropic only)</li>
-    <li>Does not guarantee exact cost (estimates from built-in price tables)</li>
+    <li>Does not guarantee exact cost (estimates from the <code>model_pricing</code> table, synced from the LiteLLM registry)</li>
   </ul>
 
   <h3>Rules that always hold</h3>

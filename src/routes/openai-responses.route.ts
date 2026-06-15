@@ -403,7 +403,7 @@ router.post(
             lastUsage &&
             !res.writableEnded
           ) {
-            const metaCost = calculateCostUsd({
+            const metaCost = await calculateCostUsd({
               provider,
               model: providerModel,
               inputTokens: lastUsage.inputTokens,
@@ -475,7 +475,7 @@ router.post(
       const usage = normalizeResponsesUsage(providerJson.usage ?? {});
 
       // Inject gateway-computed cost into the usage object before sending.
-      const costUsd = calculateCostUsd({
+      const costUsd = await calculateCostUsd({
         provider,
         model: providerModel,
         inputTokens: usage.inputTokens,

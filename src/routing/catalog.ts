@@ -15,7 +15,7 @@
 // them roughly current as providers ship new models. They're only used for
 // RELATIVE ranking within a goal, so approximate figures are fine.
 import type { ProviderId } from "../providers/types";
-import { calculateCostUsd } from "../lib/pricing";
+import { getModelPricingSync } from "../services/pricing.service";
 
 export interface ModelCapabilities {
   reasoning: boolean;
@@ -154,17 +154,17 @@ export function isCatalogModel(model: string): boolean {
 }
 
 // Comparable cost score for an entry: the USD cost of a fixed reference token
-// mix (1K input + 1K output), read from the billing pricing table. Lower is
+// mix (1K input + 1K output), read from the in-memory pricing cache. Lower is
 // cheaper. Returns null when the model has no pricing entry (excluded from
 // cost-sensitive ranking). The absolute value is meaningless — only the
 // ordering between entries matters.
-const REFERENCE_INPUT_TOKENS = 1000;
-const REFERENCE_OUTPUT_TOKENS = 1000;
+// Uses getModelPricingSync (cache-only, no DB I/O) because this is called from
+// synchronous routing and route-handler map() contexts.
 export function costScorePer1K(entry: CatalogEntry): number | null {
-  return calculateCostUsd({
-    provider: entry.provider,
-    model: entry.model,
-    inputTokens: REFERENCE_INPUT_TOKENS,
-    outputTokens: REFERENCE_OUTPUT_TOKENS,
-  });
+  const row = getModelPricingSync(entry.model);
+  if (!row || row.input_cost_per_token === null || row.output_cost_per_token === null) {
+    return null;
+  }
+  // 1K input + 1K output, no cache tokens — straightforward reference workload.
+  return (row.input_cost_per_token + row.output_cost_per_token) * 1000;
 }

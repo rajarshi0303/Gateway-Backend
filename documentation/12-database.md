@@ -26,6 +26,8 @@ Reference for the Postgres (Supabase) schema, migration conventions, and indexes
 | `gateway_api_keys` | 005 | `ag_live_` keys (hashed) | cascade |
 | `request_log_payloads` | 012 | 1:1 full bodies (opt-in) | via request_logs cascade |
 | `routing_rules` | 019 | org-wide `model: "auto"` routing rules | cascade |
+| `model_pricing` | 021 | per-token rates synced from LiteLLM registry | — |
+| `pricing_sync_logs` | 021 | audit log for each pricing sync run | — |
 
 ## `request_logs` (current shape)
 PK `id` uuid. Tenant `clerk_org_id` (FK cascade), `clerk_user_id` (FK set null).
@@ -50,6 +52,21 @@ in [06-request-logs.md](06-request-logs.md).
 - 020 added `requested_model`, `routing_goal`, `routing_reason` (intelligent
   routing decisions; null on non-`auto` requests) — see [14-routing.md](14-routing.md).
 
+## `model_pricing` (migration 021)
+PK `model_name` text (LiteLLM registry key, e.g. `gpt-4o`, `claude-sonnet-4-6`).
+`provider` text (`openai` | `anthropic`), `mode` text (default `chat`).
+Cost columns (all nullable, per-token): `input_cost_per_token`, `output_cost_per_token`,
+`cache_creation_input_token_cost`, `cache_read_input_token_cost`,
+`output_cost_per_reasoning_token`. Context window: `max_input_tokens`, `max_output_tokens`.
+Capability flags: `supports_prompt_caching`, `supports_reasoning`.
+`last_synced_at` updated on each sync upsert. `updated_at` maintained by trigger.
+
+## `pricing_sync_logs` (migration 021)
+One row per sync run. `status`: `running` → `completed` | `failed`.
+`changes` JSONB: all models whose cost changed (`[{ model, field, old_value, new_value, change_pct }]`).
+`high_changes` JSONB: subset of `changes` where `change_pct > PRICING_CHANGE_ALERT_THRESHOLD_PCT`.
+Both are null when no changes were detected.
+
 ## Indexes
 | Index | Table | Purpose |
 |---|---|---|
@@ -61,6 +78,7 @@ in [06-request-logs.md](06-request-logs.md).
 | `request_logs_org_error_type_idx` (partial, not null) | request_logs | error-type breakdowns |
 | `provider_keys_org_idx`, `gateway_api_keys_org_time_idx` | keys | org-scoped listing |
 | `organizations_slug_idx`, `users_username_idx` | — | lookups |
+| `model_pricing_provider_idx` (provider) | model_pricing | filter by provider during sync |
 
 Most analytics-supporting indexes are **partial** — the filtered column (429,
 error_type, metadata, provider_request_id) is null/absent on most rows, so a full

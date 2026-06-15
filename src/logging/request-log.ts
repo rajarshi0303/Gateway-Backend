@@ -90,7 +90,7 @@ export async function logRequest(entry: RequestLogEntry): Promise<void> {
     entry.costUsd !== undefined
       ? entry.costUsd
       : entry.status === "ok" || hasBillableUsage
-      ? calculateCostUsd({
+      ? await calculateCostUsd({
           provider: entry.provider,
           model: entry.model,
           inputTokens: entry.inputTokens,
