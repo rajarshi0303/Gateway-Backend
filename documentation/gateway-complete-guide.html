@@ -111,6 +111,7 @@
   <a href="#keys">Keys Setup</a>
   <a href="#anthropic">Anthropic Routing</a>
   <a href="#routing">Intelligent Routing</a>
+  <a href="#guardrails">Guardrails</a>
   <a href="#fallback">Fallback</a>
   <a href="#streaming">Streaming</a>
   <a href="#cost">Cost Formula</a>
@@ -612,6 +613,193 @@ data: {"cost_usd":0.00021,"usage":{...},"routing":{...}}</code></pre>
   falls back to goal / default selection instead of erroring the request.</p>
 </section>
 
+<!-- GUARDRAILS -->
+<section id="guardrails">
+  <h2>Organization Guardrails</h2>
+
+  <div class="summary">
+    Guardrails let an organization enforce <strong>safety, privacy, and cost
+    controls</strong> on every request — automatically. They run in
+    <strong>three phases</strong> (Safety → Usage → Output) woven into the normal
+    request flow, and are <strong>fully opt-in</strong>: if an org has no guardrails
+    enabled, the engine is <strong>skipped entirely</strong> and routing continues
+    with zero added overhead.
+  </div>
+
+  <p>A blocked request never reaches the provider (so no provider cost is incurred),
+  and every guardrail action — detect, warn, mask, or block — is recorded in a
+  dedicated audit log.</p>
+
+  <h3>The three phases</h3>
+  <p>Each phase runs at the point in the request lifecycle where it has exactly the
+  context it needs:</p>
+
+  <pre class="flow">Request
+   │
+   ▼
+Guardrails enabled?   ──no──▶   normal routing  (engine skipped — zero overhead)
+   │ yes
+   ▼
+PHASE 1 — SAFETY        (before routing — no provider/model needed yet)
+   • PII detection        detect / mask / block
+   • Prompt injection     warn / block
+   • Keyword blocking     warn / block
+   • Max input tokens     block when estimate &gt; limit
+   │   blocked → 403 / 400  + violation logged
+   ▼
+INTELLIGENT ROUTING     (resolve concrete provider + model)
+   │
+   ▼
+PHASE 2 — USAGE         (after routing — needs the selected model)
+   • Max cost per request   estimate with the chosen model's pricing → block
+   │   blocked → 400  + violation logged
+   ▼
+PROVIDER CALL
+   │
+   ▼
+PHASE 3 — OUTPUT        (after the provider response)
+   • PII   mask / block            (non-streaming — full response in hand)
+   • PII   detect-only + log       (streaming — bytes already sent, can't retract)
+   │
+   ▼
+Response</pre>
+
+  <div class="diagram">
+    <pre class="mermaid">
+flowchart TD
+    REQ["Request"] --> CHK{"Guardrails\nenabled?"}
+    CHK -->|"no"| SKIP["Normal routing\n(zero overhead)"]
+    CHK -->|"yes"| SAFETY["PHASE 1 — Safety\nPII · injection · keywords · max input tokens"]
+    SAFETY -->|"block"| ERR1["403 / 400\n+ log violation"]
+    SAFETY -->|"allow (maybe masked)"| ROUTE["Intelligent Routing"]
+    ROUTE --> USAGE["PHASE 2 — Usage\nmax cost per request"]
+    USAGE -->|"block"| ERR2["400\n+ log violation"]
+    USAGE -->|"allow"| CALL["Provider call"]
+    CALL --> OUT["PHASE 3 — Output\nPII mask / block · stream: detect-only"]
+    OUT --> RESP["Response"]
+    </pre>
+  </div>
+
+  <div class="callout">
+    <strong>Why the order matters:</strong> Safety checks (PII, injection, keywords,
+    input size) need no provider, so they run <em>first</em> and reject bad requests
+    before any cost. The cost estimate needs the <em>resolved</em> model, so it runs
+    <em>after</em> routing — the estimate always uses the model actually selected.
+  </div>
+
+  <h3>The V1 guardrails</h3>
+  <pre class="flow">Guardrail              Phase     Actions                       Notes
+──────────────────────────────────────────────────────────────────────────────────────
+PII detection          safety    disabled | detect | mask |    email · phone · SSN ·
+                       +output   block                         credit-card (Luhn) · IP
+Prompt injection       safety    disabled | warn | block       "ignore previous
+                                                                instructions", etc.
+Keyword blocking       safety    disabled | warn | block       org-defined keyword list
+Max input tokens       safety    block                         reject when estimated
+                                                                input &gt; limit
+Max cost per request   usage     block                         reject when estimated
+                                                                cost &gt; limit (USD)</pre>
+
+  <p><strong>Action meanings:</strong></p>
+  <ul>
+    <li><strong>detect</strong> — record a violation, allow the request unchanged.</li>
+    <li><strong>warn</strong> — record a violation, allow (a softer "detect" for policy checks).</li>
+    <li><strong>mask</strong> — redact matches in place (e.g. <code>[REDACTED_EMAIL]</code>) and continue.</li>
+    <li><strong>block</strong> — reject the request (safety/policy → <code>403</code>, limits → <code>400</code>).</li>
+  </ul>
+
+  <h3>PII masking (what the provider actually receives)</h3>
+  <p>With PII set to <code>mask</code>, the gateway replaces matches in the request
+  messages <strong>before</strong> forwarding upstream — the provider never sees the
+  raw values:</p>
+  <pre class="flow">Caller sends:    "Email me at jane@acme.com or call 415-555-0199"
+                        │
+                        ▼  PII guardrail (mask)
+                        │
+Provider sees:   "Email me at [REDACTED_EMAIL] or call [REDACTED_PHONE]"</pre>
+  <p>On <code>block</code> the request is rejected instead; on <code>detect</code> the
+  original is forwarded and only a violation is logged. PII also runs on the
+  <em>response</em>: non-streaming responses can be masked or blocked, while
+  streaming responses are <strong>detect-only</strong> (the bytes have already been
+  sent to the client, so they can't be retracted).</p>
+
+  <h3>Zero overhead when disabled</h3>
+  <p>On every request the gateway does one cached lookup of the org's guardrail
+  config (<code>getActiveGuardrails</code>, 60-second TTL). If the org has no row, the
+  master switch is off, or no guardrail is active, it returns <code>null</code> and
+  the engine is bypassed completely:</p>
+  <pre class="flow">getActiveGuardrails(org)
+     │
+     ├── null  →  skip engine  →  normal routing      (the common, free path)
+     │
+     └── config →  run Safety → Usage → Output phases</pre>
+  <div class="callout">
+    The lookup is cached in memory and <strong>fails open</strong> (returns
+    <code>null</code>) on a transient DB error — a database blip degrades to
+    "guardrails off" rather than hard-failing every request. A config change in the
+    dashboard takes effect within the cache TTL (and immediately on save, which
+    invalidates the cache).
+  </div>
+
+  <h3>Configuration (stored per org)</h3>
+  <p>One row per org in the <code>org_guardrails</code> table holds a master
+  <code>enabled</code> flag and a single <code>config</code> JSON blob. Each block is
+  independent; an absent key (or <code>action: "disabled"</code>) means that guardrail
+  is off:</p>
+  <pre><code>{
+  "enabled": true,
+  "config": {
+    "pii":              { "action": "mask", "types": ["email", "phone", "ssn", "credit_card", "ip"] },
+    "prompt_injection": { "action": "block" },
+    "keyword_blocking": { "action": "block", "keywords": ["confidential", "internal-only"] },
+    "max_input_tokens": { "limit": 20000 },
+    "max_cost_per_request": { "limit_usd": 0.50 }
+  }
+}</code></pre>
+
+  <h3>Violation logging</h3>
+  <p>Every action (detect / warn / mask / block) is written to the
+  <code>guardrail_violations</code> table as a <strong>fire-and-forget</strong>
+  background write — it never blocks or delays the request:</p>
+  <pre class="flow">guardrail_violations row:
+  • organization        • guardrail_type   (pii / prompt_injection / …)
+  • request_id          • phase            (safety / usage / output)
+  • action              (detect | warn | mask | block)
+  • reason              REDACTED — counts / types / labels only, never the
+                        matched PII value or blocked content
+  • model · provider · timestamp</pre>
+  <div class="callout warn">
+    Reasons are deliberately <strong>redacted</strong>: a PII violation logs
+    "<code>2 email, 1 ssn</code>", never the actual values. The audit trail records
+    that a guardrail fired without itself becoming a place sensitive data leaks.
+  </div>
+
+  <h3>API &amp; error responses</h3>
+  <p>Admins manage guardrails from the dashboard; the proxy returns a standard error
+  envelope when a guardrail blocks:</p>
+  <pre><code>// Manage config (dashboard / browser login):
+GET  /guardrails              → { enabled, config }
+PUT  /guardrails              { enabled, config }   // upsert; takes effect immediately
+GET  /guardrails/violations   → recent violations (filter by type / date)
+
+// Blocked request — safety / policy (PII, injection, keyword):
+HTTP 403
+{ "error": { "message": "Request blocked by organization guardrail: pii",
+             "type": "guardrail_blocked", "code": "pii" } }
+
+// Blocked request — usage limit (max input tokens, max cost):
+HTTP 400
+{ "error": { "message": "Request exceeds organization guardrail limit (max_cost_per_request): …",
+             "type": "guardrail_limit_exceeded", "code": "max_cost_per_request" } }</code></pre>
+
+  <div class="callout">
+    <strong>Extensible by design:</strong> the engine is a registry of guardrail
+    "plugins", each tagged with its phase. Adding a new guardrail (e.g. a new safety
+    check) is one new entry in the registry plus a config field — the request flow,
+    logging, and zero-overhead bypass all work unchanged.
+  </div>
+</section>
+
 <!-- FALLBACK -->
 <section id="fallback">
   <h2>Fallback (Optional — Backup Provider)</h2>
@@ -1006,6 +1194,8 @@ GET/POST/DELETE  /api-keys         Manage gateway keys (ag_live_)
 GET/POST/DELETE  /provider-keys    Manage provider keys (sk-...)
 GET/POST/DELETE  /routing-rules    Manage intelligent-routing rules (model: "auto")
 GET              /routing-rules/catalog  Model catalog used for routing
+GET/PUT          /guardrails        Manage org guardrails config (safety / usage controls)
+GET              /guardrails/violations  Recent guardrail violations (audit log)
 GET              /me               Current org context
 GET              /health            Server + DB status
 
