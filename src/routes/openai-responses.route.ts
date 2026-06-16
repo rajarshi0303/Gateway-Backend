@@ -24,9 +24,75 @@ import {
   forwardObservabilityHeaders,
   pickForwardedHeaders,
   pickMetadata,
+  guardrailBlockResponse,
+  blockingViolation,
 } from "./proxy-shared";
 import { calculateCostUsd } from "../lib/pricing";
 import type { AttemptDeadline } from "./proxy-shared";
+import { randomUUID } from "crypto";
+import { getActiveGuardrails } from "../services/guardrails.service";
+import {
+  runSafetyGuardrails,
+  runUsageGuardrails,
+  runOutputGuardrails,
+} from "../guardrails/engine";
+import type { GuardrailConfig, Violation } from "../guardrails/types";
+import { logGuardrailViolationsInBackground } from "../logging/guardrail-violation-log";
+
+// Apply output guardrails to a non-streaming Responses API result, in place.
+// Walks output[].content[] output_text parts (mask each / block at the first).
+async function applyResponsesOutputGuardrails(
+  config: GuardrailConfig,
+  providerJson: Record<string, unknown>,
+  usage: NormalizedUsage,
+): Promise<{ blocked: boolean; violations: Violation[] }> {
+  const output = providerJson.output;
+  if (!Array.isArray(output)) return { blocked: false, violations: [] };
+
+  const violations: Violation[] = [];
+  for (const item of output) {
+    const content = (item as { content?: unknown })?.content;
+    if (!Array.isArray(content)) continue;
+    for (const part of content) {
+      const p = part as { type?: unknown; text?: unknown };
+      if (p && p.type === "output_text" && typeof p.text === "string") {
+        const result = await runOutputGuardrails(config, {
+          text: p.text,
+          usage,
+          streaming: false,
+        });
+        violations.push(...result.violations);
+        if (result.blocked) return { blocked: true, violations };
+        if (result.text !== p.text) p.text = result.text;
+      }
+    }
+  }
+  return { blocked: false, violations };
+}
+
+// Reconstruct assistant text from an assembled Responses API SSE stream by
+// concatenating response.output_text.delta events. For detect-only output
+// guardrails on streaming responses.
+function extractResponsesStreamedText(sse: string): string {
+  const parts: string[] = [];
+  for (const block of sse.split("\n\n")) {
+    for (const rawLine of block.split("\n")) {
+      const line = rawLine.replace(/\r$/, "");
+      if (!line.startsWith("data:")) continue;
+      const data = line.slice(5).replace(/^ /, "");
+      if (data === "[DONE]" || data.length === 0) continue;
+      try {
+        const json = JSON.parse(data) as { type?: string; delta?: unknown };
+        if (json.type === "response.output_text.delta" && typeof json.delta === "string") {
+          parts.push(json.delta);
+        }
+      } catch {
+        // Not a JSON data chunk — ignore.
+      }
+    }
+  }
+  return parts.join("");
+}
 
 // OpenAI-only passthrough for POST /openai/v1/responses. Mirrors the chat
 // route's passthrough path (auth, abort/timeout, header forwarding, retry,
@@ -47,7 +113,10 @@ router.post(
     // body so they're never forwarded to OpenAI's Responses API (which rejects
     // unknown top-level fields). This route has no fallback chain, so only the
     // per-attempt timeout from `config` is used; cleanBody is what we forward.
-    const { cleanBody, config } = extractReliabilityConfig(body);
+    const { cleanBody: reliabilityCleanBody, config } = extractReliabilityConfig(body);
+    // Mutable: input guardrails (PII mask) may replace the `input` with a
+    // redacted copy before it's forwarded upstream.
+    let cleanBody = reliabilityCleanBody;
     // Whole-request ceiling (the global controller timer) + per-attempt budget.
     // This route has a single upstream attempt, so perAttemptMs effectively
     // tightens the deadline; it's clamped to <= totalTimeoutMs.
@@ -77,6 +146,11 @@ router.post(
     // terminal log sites below — always after the client response has been
     // written. getOrgLogPayloads never rejects (it fails closed → false).
     const logPayloadsPromise = getOrgLogPayloads(orgId);
+
+    // Per-request id + per-org guardrail config (60s-cached, fails open → null).
+    // null → guardrails disabled for this org; the engine is bypassed entirely.
+    const requestId = randomUUID();
+    const guardrailsPromise = getActiveGuardrails(orgId);
 
     // Single AbortController governs the upstream fetch + stream reader. Trips
     // on either timeout or client disconnect. `timedOut` is set by the timer so
@@ -109,6 +183,40 @@ router.post(
     const retryEvents: RetryEvent[] = [];
 
     try {
+      // ── PHASE 1: SAFETY GUARDRAILS (before any provider work) ──
+      // Inspects the Responses API `input`. A block rejects before any upstream
+      // call. null → guardrails disabled for this org; engine skipped entirely.
+      const guardrails = await guardrailsPromise;
+      const outputGuardrailsActive = !!(
+        guardrails &&
+        guardrails.pii &&
+        guardrails.pii.action !== "disabled"
+      );
+      if (guardrails) {
+        const safety = await runSafetyGuardrails(guardrails, {
+          body: cleanBody,
+          content: cleanBody.input,
+        });
+        if (safety.violations.length > 0) {
+          logGuardrailViolationsInBackground({
+            orgId,
+            requestId,
+            model: canonicalModel,
+            provider,
+            violations: safety.violations,
+          });
+        }
+        if (safety.blocked) {
+          const v = blockingViolation(safety.violations)!;
+          const { status, body: errBody } = guardrailBlockResponse(v);
+          res.status(status).json(errBody);
+          return;
+        }
+        if (safety.content !== cleanBody.input) {
+          cleanBody = { ...cleanBody, input: safety.content };
+        }
+      }
+
       // Model guard. The Responses API is OpenAI-only; reuse the registry to
       // resolve the model (honouring an `openai/`-prefixed name) and reject
       // anything that routes to another provider before any upstream call.
@@ -212,6 +320,31 @@ router.post(
         return;
       }
 
+      // ── PHASE 2: USAGE GUARDRAILS (provider/model now known) ──
+      if (guardrails) {
+        const usageResult = await runUsageGuardrails(guardrails, {
+          body: cleanBody,
+          content: cleanBody.input,
+          model: providerModel,
+          provider,
+        });
+        if (usageResult.violations.length > 0) {
+          logGuardrailViolationsInBackground({
+            orgId,
+            requestId,
+            model: providerModel,
+            provider,
+            violations: usageResult.violations,
+          });
+        }
+        if (usageResult.blocked) {
+          const v = blockingViolation(usageResult.violations)!;
+          const { status, body: errBody } = guardrailBlockResponse(v);
+          res.status(status).json(errBody);
+          return;
+        }
+      }
+
       const upstreamReq = buildResponsesUpstream(
         { ...cleanBody, model: providerModel },
         apiKey,
@@ -298,11 +431,13 @@ router.post(
         const reader = upstream.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
-        // Client-facing response stream, accumulated only when payload logging
-        // is on. Stored as the raw assembled SSE text (faithful & replayable),
+        // Client-facing response stream, accumulated when payload logging is on
+        // OR an output guardrail needs to inspect the response (detect-only on
+        // streams). Stored as the raw assembled SSE text (faithful & replayable),
         // capped at MAX_PAYLOAD_CAPTURE_CHARS so a long stream can't grow memory
         // or the stored jsonb row without bound. Past the cap we stop
         // accumulating and flag the payload `truncated`. (Mirrors the chat route.)
+        const shouldCapture = logPayloads || outputGuardrailsActive;
         const responseParts: string[] = [];
         let responseChars = 0;
         let responseTruncated = false;
@@ -348,7 +483,7 @@ router.post(
             // raw to the client above.
             const decoded = decoder.decode(value, { stream: true });
             buffer += decoded;
-            if (logPayloads) capturePayload(decoded);
+            if (shouldCapture) capturePayload(decoded);
             // SSE events are delimited by a blank line. Within an event,
             // multiple data: lines are concatenated with "\n" per the spec.
             let sep: number;
@@ -426,6 +561,27 @@ router.post(
           if (!res.writableEnded) res.end();
         }
 
+        // ── PHASE 3: OUTPUT GUARDRAILS (streaming, detect-only) ──
+        if (guardrails && outputGuardrailsActive && !clientGone) {
+          const streamedText = extractResponsesStreamedText(responseParts.join(""));
+          if (streamedText.length > 0) {
+            const out = await runOutputGuardrails(guardrails, {
+              text: streamedText,
+              usage: lastUsage,
+              streaming: true,
+            });
+            if (out.violations.length > 0) {
+              logGuardrailViolationsInBackground({
+                orgId,
+                requestId,
+                model: providerModel,
+                provider,
+                violations: out.violations,
+              });
+            }
+          }
+        }
+
         logRequestInBackground({
           orgId,
           userId,
@@ -486,7 +642,37 @@ router.post(
         providerJson.usage.cost_usd = costUsd;
       }
 
-      res.json(providerJson);
+      // ── PHASE 3: OUTPUT GUARDRAILS (non-streaming) ──
+      let outputBlocked: Violation | null = null;
+      if (guardrails) {
+        const out = await applyResponsesOutputGuardrails(
+          guardrails,
+          providerJson as Record<string, unknown>,
+          usage,
+        );
+        if (out.violations.length > 0) {
+          logGuardrailViolationsInBackground({
+            orgId,
+            requestId,
+            model: providerModel,
+            provider,
+            violations: out.violations,
+          });
+        }
+        if (out.blocked) outputBlocked = blockingViolation(out.violations)!;
+      }
+
+      if (outputBlocked) {
+        res.status(403).json({
+          error: {
+            message: `Response blocked by organization guardrail: ${outputBlocked.guardrailType}`,
+            type: "guardrail_blocked",
+            code: outputBlocked.guardrailType,
+          },
+        });
+      } else {
+        res.json(providerJson);
+      }
 
       logRequestInBackground({
         orgId,
@@ -509,7 +695,11 @@ router.post(
         retryEvents: retryEvents.length > 0 ? retryEvents : undefined,
         costUsd,
         requestBody,
-        responseBody: logPayloads ? providerJson : undefined,
+        responseBody: logPayloads
+          ? outputBlocked
+            ? { blocked: `guardrail:${outputBlocked.guardrailType}` }
+            : providerJson
+          : undefined,
       });
     } catch (err) {
       const aborted = controller.signal.aborted;

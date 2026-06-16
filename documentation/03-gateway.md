@@ -28,6 +28,17 @@ list — it then feeds the resolved model + a provider override into the existin
 as `requested_model` / `routing_goal` / `routing_reason`. Any other model skips
 routing entirely.
 
+### Guardrails (org safety / usage controls)
+When the org has guardrails enabled, three phases run inside this route:
+**Safety** after envelope extraction (before routing) — PII, prompt-injection,
+keyword blocking, max input tokens; **Usage** after the attempt list is built
+(provider/model resolved) — max cost per request; **Output** before `res.json`
+(non-streaming: mask/block) and after stream completion (streaming: detect-only).
+A block returns `403 guardrail_blocked` (safety) or `400 guardrail_limit_exceeded`
+(usage). `getActiveGuardrails` is 60s-cached and returns `null` when disabled, so
+the engine is skipped entirely (zero overhead). Full design in
+[15-guardrails.md](15-guardrails.md).
+
 ### Streaming (two modes)
 Set on `ProviderAdapter.streamHandling`:
 - **passthrough** (OpenAI): raw upstream SSE bytes are written to the client
@@ -105,6 +116,10 @@ Key differences from chat:
   normalizer). Streaming usage arrives only on the `response.completed` event.
 - `metadata` is **left on** the forwarded body (Responses supports it natively),
   but still read for our own log row.
+- **Guardrails** apply here too ([15-guardrails.md](15-guardrails.md)), scanning the
+  Responses `input` field (and `output[].content[]` for output PII). Same three
+  phases as the chat route; the sub-resource proxies below are not guarded (no user
+  input).
 
 ### Stateful sub-resources (retrieve / cancel / delete)
 The Responses API is stateful, so three companion endpoints proxy OpenAI's

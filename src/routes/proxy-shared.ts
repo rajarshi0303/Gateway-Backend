@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import { PASSTHROUGH_OPENAI_HEADERS } from "../providers/openai.adapter";
 import type { OpenAIShapedRequest } from "../providers/types";
+import type { Violation } from "../guardrails/types";
 
 // Whole-request (global) timeout — the absolute ceiling covering the primary +
 // every fallback attempt + every internal retry. Caller-configurable on the
@@ -189,6 +190,66 @@ export function pickForwardedHeaders(req: Request): Record<string, string> {
 const MAX_METADATA_KEYS = 16;
 const MAX_METADATA_KEY_LEN = 64;
 const MAX_METADATA_VALUE_LEN = 512;
+
+// ---- Guardrail helpers (shared by the chat + responses routes) ----------
+
+// Map a blocking guardrail violation to an HTTP error response. Safety/policy
+// blocks (PII, prompt-injection, keyword) → 403; usage-limit blocks (max input
+// tokens, max cost) → 400. Reuses the gateway's standard error envelope. The
+// violation `reason` is already redacted, so it's safe to surface.
+export function guardrailBlockResponse(v: Violation): {
+  status: number;
+  body: { error: { message: string; type: string; code: string } };
+} {
+  const isLimit =
+    v.guardrailType === "max_input_tokens" ||
+    v.guardrailType === "max_cost_per_request";
+  return {
+    status: isLimit ? 400 : 403,
+    body: {
+      error: {
+        message: isLimit
+          ? `Request exceeds organization guardrail limit (${v.guardrailType}): ${v.reason}`
+          : `Request blocked by organization guardrail: ${v.guardrailType}`,
+        type: isLimit ? "guardrail_limit_exceeded" : "guardrail_blocked",
+        code: v.guardrailType,
+      },
+    },
+  };
+}
+
+// The blocking violation is the last one accumulated (the engine returns at the
+// first guardrail that blocks, pushing its violation last).
+export function blockingViolation(violations: Violation[]): Violation | undefined {
+  return violations.length > 0 ? violations[violations.length - 1] : undefined;
+}
+
+// Extract the assistant text from an assembled OpenAI-shaped SSE stream, by
+// concatenating each chunk's choices[].delta.content. Non-JSON lines (e.g. the
+// gateway_metadata event, [DONE]) are skipped. Used for detect-only output
+// guardrails on streaming responses.
+export function extractStreamedAssistantText(sse: string): string {
+  const parts: string[] = [];
+  for (const block of sse.split("\n\n")) {
+    for (const rawLine of block.split("\n")) {
+      const line = rawLine.replace(/\r$/, "");
+      if (!line.startsWith("data:")) continue;
+      const data = line.slice(5).replace(/^ /, "");
+      if (data === "[DONE]" || data.length === 0) continue;
+      try {
+        const json = JSON.parse(data) as { choices?: unknown };
+        if (!Array.isArray(json.choices)) continue;
+        for (const c of json.choices) {
+          const content = (c as { delta?: { content?: unknown } })?.delta?.content;
+          if (typeof content === "string") parts.push(content);
+        }
+      } catch {
+        // Not a JSON data chunk (e.g. gateway_metadata) — ignore.
+      }
+    }
+  }
+  return parts.join("");
+}
 
 export function pickMetadata(body: OpenAIShapedRequest): Record<string, string> | undefined {
   const raw = body.metadata;

@@ -8,6 +8,7 @@ import { requireGatewayAuth } from "./middleware/gateway-auth";
 import providerKeysRouter from "./routes/provider-keys.route";
 import apiKeysRouter from "./routes/api-keys.route";
 import routingRulesRouter from "./routes/routing-rules.route";
+import guardrailsRouter from "./routes/guardrails.route";
 import openaiProxyRouter from "./routes/openai-proxy.route";
 import openaiResponsesRouter from "./routes/openai-responses.route";
 import openaiModelsRouter from "./routes/openai-models.route";
@@ -71,6 +72,7 @@ app.get("/me", requireOrg, (req: Request, res: Response) => {
 app.use("/provider-keys", providerKeysRouter);
 app.use("/api-keys", apiKeysRouter);
 app.use("/routing-rules", routingRulesRouter);
+app.use("/guardrails", guardrailsRouter);
 // Authenticate the whole /openai surface once. Mounting several routers on the
 // same path runs each router's middleware until a route matches, so a per-router
 // requireGatewayAuth ran 1–3× per request (3× for /v1/models). One mount here
