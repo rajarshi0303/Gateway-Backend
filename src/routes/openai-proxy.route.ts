@@ -34,6 +34,14 @@ import { randomUUID } from "crypto";
 import { selectAdapter } from "../providers/registry";
 import { getActiveGuardrails } from "../services/guardrails.service";
 import {
+  getActiveBudget,
+  getCurrentPeriodSpend,
+  resolveBudgetFallback,
+  recordSpendInBackground,
+  recordBudgetActionInBackground,
+  currentPeriodStart,
+} from "../services/budget.service";
+import {
   runSafetyGuardrails,
   runUsageGuardrails,
   runOutputGuardrails,
@@ -131,6 +139,13 @@ router.post(
     // disabled for this org and the engine is bypassed entirely (zero overhead).
     const guardrailsPromise = getActiveGuardrails(orgId);
 
+    // Per-org budget config, read on every request via the same 60s-cached
+    // lookup (fails open → null). Kicked off concurrently with the guardrail and
+    // payload-flag reads; awaited at the budget-enforcement point below. null →
+    // budgets are disabled for this org and enforcement is bypassed entirely
+    // (zero overhead, mirroring guardrails).
+    const budgetPromise = getActiveBudget(orgId);
+
     // Single AbortController governs every upstream attempt + the stream reader.
     // Trips on either: the shared timeout deadline (covering the primary and all
     // fallback attempts), or the client disconnecting. `timedOut` is set
@@ -202,13 +217,125 @@ router.post(
         }
       }
 
+      // ── BUDGET CHECK (before Intelligent Routing) ──
+      // Enforce the org's monthly budget on the org's CURRENT RECORDED spend,
+      // before any provider cost is incurred. Enforcement is based on spend
+      // recorded by prior requests — the request that tips the org over budget is
+      // allowed (its cost is unknown until the provider responds); subsequent
+      // requests see the updated spend and are blocked/rerouted per policy. When
+      // budgets are disabled (null) this is skipped entirely (zero overhead).
+      const budgetConfig = await budgetPromise;
+      // Budget metadata threaded into the terminal log rows below.
+      let budgetAction = "none";
+      let budgetLimitUsd: number | null = null;
+      let budgetUsagePercent: number | null = null;
+      const budgetPolicy = budgetConfig?.enforcementPolicy;
+      // Set when the fallback_model policy reroutes this request; pins the model
+      // below and short-circuits intelligent routing.
+      let budgetFallback: { provider: ProviderId; model: string } | null = null;
+
+      if (budgetConfig) {
+        const { spendUsd } = await getCurrentPeriodSpend(orgId);
+        budgetLimitUsd = budgetConfig.monthlyLimitUsd;
+        budgetUsagePercent =
+          budgetConfig.monthlyLimitUsd > 0
+            ? Math.round((spendUsd / budgetConfig.monthlyLimitUsd) * 10000) / 100
+            : null;
+
+        // Decide over-budget LIVE against the current configured limit, not the
+        // stored budget_periods.over_budget flag. That flag is only recomputed by
+        // the spend RPC on a *successful* request, so under hard_stop it would
+        // latch true forever once tripped — every later request blocks before
+        // reaching a provider, so no success ever recomputes it, and raising the
+        // limit to recover wouldn't take effect until month rollover. Comparing
+        // the live spend to the live limit self-heals the moment the limit moves.
+        const overBudget =
+          budgetConfig.monthlyLimitUsd > 0 && spendUsd >= budgetConfig.monthlyLimitUsd;
+
+        if (overBudget) {
+          switch (budgetConfig.enforcementPolicy) {
+            case "hard_stop": {
+              budgetAction = "request_blocked";
+              recordBudgetActionInBackground({
+                orgId,
+                periodStart: currentPeriodStart(),
+                action: "request_blocked",
+                detail: `Spend $${spendUsd.toFixed(2)} of $${budgetConfig.monthlyLimitUsd.toFixed(2)}`,
+              });
+              res.status(403).json({
+                error: {
+                  message: "Organization monthly budget exceeded.",
+                  type: "budget_exceeded",
+                  code: "budget_exceeded",
+                },
+              });
+              const logPayloads = await logPayloadsPromise;
+              logRequestInBackground({
+                orgId,
+                userId,
+                provider: ctx.resolvedProvider,
+                model: requestedModel,
+                inputTokens: 0,
+                outputTokens: 0,
+                totalTokens: 0,
+                metadata,
+                startedAtMs: t0,
+                latencyMs: 0,
+                status: "error",
+                errorMessage: "budget_exceeded",
+                errorType: "invalid_request",
+                requestedModel,
+                budgetLimitUsd,
+                budgetUsagePercent,
+                budgetPolicy,
+                budgetAction,
+                requestBody: logPayloads ? body : undefined,
+                responseBody: logPayloads ? { error: "budget_exceeded" } : undefined,
+              });
+              return;
+            }
+            case "fallback_model": {
+              const fb = await resolveBudgetFallback(orgId, budgetConfig);
+              if (fb) {
+                budgetFallback = fb;
+                budgetAction = "fallback_applied";
+                recordBudgetActionInBackground({
+                  orgId,
+                  periodStart: currentPeriodStart(),
+                  action: "fallback_applied",
+                  detail: `Routed to ${fb.provider}/${fb.model} (spend $${spendUsd.toFixed(2)} of $${budgetConfig.monthlyLimitUsd.toFixed(2)})`,
+                });
+              }
+              // No valid fallback available → allow through (notify-only behavior).
+              break;
+            }
+            case "notify_only":
+            default:
+              // Allowed; threshold alerts are fired by the spend updater.
+              break;
+          }
+        }
+      }
+
+      // Budget fallback (fallback_model policy, over budget) pins a configured
+      // cheaper model and wins over intelligent routing / the requested model.
+      if (budgetFallback) {
+        canonicalModel = budgetFallback.model;
+        routingOverride = budgetFallback.provider;
+        routingGoal = "budget_fallback";
+        routingReason = `budget fallback → ${budgetFallback.provider}/${budgetFallback.model}`;
+        ctx.resolvedProvider = budgetFallback.provider;
+        ctx.resolvedModel = budgetFallback.model;
+      }
+
       // Intelligent routing: resolve `model: "auto"` to a concrete provider +
       // model before the attempt/fallback machinery runs. resolveRoute reads the
       // model catalog, org routing rules, and the request routing goal; its
       // dependencies fail open (empty rules/providers) so it doesn't throw on a
       // transient DB blip. The rest of the pipeline is unchanged — it just sees a
-      // concrete model + provider override.
-      if (requestedModel === "auto") {
+      // concrete model + provider override. Skipped when a budget fallback already
+      // pinned the model above.
+      if (!budgetFallback && requestedModel === "auto") {
         const decision = await resolveRoute({
           orgId,
           routing,
@@ -730,6 +857,10 @@ router.post(
           requestedModel,
           routingGoal,
           routingReason,
+          budgetLimitUsd,
+          budgetUsagePercent,
+          budgetPolicy,
+          budgetAction,
           requestBody,
           responseBody: logPayloads
             ? {
@@ -739,6 +870,12 @@ router.post(
               }
             : undefined,
         });
+        // Record spend against the org budget (background, atomic) on success
+        // only — the same cost the caller received via gateway_metadata. Drives
+        // the next request's budget check and any threshold alerts.
+        if (budgetConfig && !clientGone && !streamError && lastCostUsd != null) {
+          recordSpendInBackground({ orgId, costUsd: lastCostUsd, config: budgetConfig });
+        }
         return;
       }
 
@@ -820,6 +957,10 @@ router.post(
         requestedModel,
         routingGoal,
         routingReason,
+        budgetLimitUsd,
+        budgetUsagePercent,
+        budgetPolicy,
+        budgetAction,
         requestBody,
         responseBody: logPayloads
           ? outputBlocked
@@ -827,6 +968,12 @@ router.post(
             : openaiJson
           : undefined,
       });
+      // Record spend against the org budget (background, atomic) on success —
+      // the same cost the caller received. Drives the next request's budget
+      // check and any threshold alerts.
+      if (budgetConfig && costUsd != null) {
+        recordSpendInBackground({ orgId, costUsd, config: budgetConfig });
+      }
     } catch (err) {
       const aborted = controller.signal.aborted;
       // Validation errors thrown by an adapter are 4xx client errors, not

@@ -72,6 +72,14 @@ export interface RequestLogEntry {
   requestedModel?: string;
   routingGoal?: string;
   routingReason?: string;
+  // Cost Governance metadata. Present only for orgs with budgets enabled.
+  // budgetUsagePercent is recorded spend / limit at the time of the budget check
+  // (before this request's cost). budgetAction is what the gateway did:
+  // none | alert_sent | fallback_applied | request_blocked.
+  budgetLimitUsd?: number | null;
+  budgetUsagePercent?: number | null;
+  budgetPolicy?: string;
+  budgetAction?: string;
 }
 
 export async function logRequest(entry: RequestLogEntry): Promise<void> {
@@ -131,6 +139,10 @@ export async function logRequest(entry: RequestLogEntry): Promise<void> {
       requested_model: entry.requestedModel ?? null,
       routing_goal: entry.routingGoal ?? null,
       routing_reason: entry.routingReason ?? null,
+      budget_limit_usd: entry.budgetLimitUsd ?? null,
+      budget_usage_percent: entry.budgetUsagePercent ?? null,
+      budget_policy: entry.budgetPolicy ?? null,
+      budget_action: entry.budgetAction ?? null,
     })
     .select("id")
     .single();

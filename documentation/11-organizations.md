@@ -4,7 +4,8 @@
 The multi-tenancy model. An **organization** (`clerk_org_id`) is the tenant
 boundary for every resource: provider keys, gateway keys, request logs,
 analytics. Users and orgs mirror Clerk identities into Postgres so the DB can
-hold FKs and per-org settings.
+hold FKs and per-org settings. Per-org monthly budgets are a settings domain of
+their own — see [16 — Cost Governance](16-cost-governance.md).
 
 ## Key files
 - [src/services/org-settings.service.ts](../src/services/org-settings.service.ts) — cached `getOrgLogPayloads`
