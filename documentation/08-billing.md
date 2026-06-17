@@ -3,7 +3,9 @@
 ## Purpose
 Turn normalized token counts into a USD cost (`request_logs.cost_usd`), the basis
 for all cost analytics. There is **no invoicing/payment system** in this
-backend — "billing" here means cost *calculation* per request.
+backend — "billing" here means cost *calculation* per request. The same
+`calculateCostUsd` output feeds organization budgets — see
+[16 — Cost Governance](16-cost-governance.md).
 
 ## Key files
 - [src/lib/pricing.ts](../src/lib/pricing.ts) — `calculateCostUsd` + math helpers

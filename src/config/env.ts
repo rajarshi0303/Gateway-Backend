@@ -19,6 +19,11 @@ const envSchema = z.object({
   // Pricing sync — both optional; endpoint is disabled when PRICING_SYNC_SECRET is absent.
   PRICING_SYNC_SECRET: z.string().optional(),
   PRICING_CHANGE_ALERT_THRESHOLD_PCT: z.coerce.number().positive().default(20),
+
+  // Resend — budget alert emails. Both optional; email sending is a no-op when
+  // either is absent (budget enforcement never depends on email delivery).
+  RESEND_API_KEY: z.string().optional(),
+  RESEND_FROM_EMAIL: z.string().email().optional(),
 });
 
 const parsed = envSchema.safeParse(process.env);

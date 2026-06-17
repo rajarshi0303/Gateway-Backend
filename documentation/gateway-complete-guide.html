@@ -108,14 +108,17 @@
   <a href="#high-level">High-Level Flow</a>
   <a href="#complete-flow">Complete Flow (8 Steps)</a>
   <a href="#full-sequence">Full Sequence</a>
+  <a href="#decision-flow">Decision Flow</a>
   <a href="#keys">Keys Setup</a>
   <a href="#anthropic">Anthropic Routing</a>
   <a href="#routing">Intelligent Routing</a>
   <a href="#guardrails">Guardrails</a>
+  <a href="#cost-governance">Cost Governance</a>
   <a href="#fallback">Fallback</a>
   <a href="#streaming">Streaming</a>
   <a href="#cost">Cost Formula</a>
   <a href="#pricing-sync">Pricing Sync</a>
+  <a href="#responses-flow">Responses API</a>
   <a href="#other">Other Endpoints</a>
 </nav>
 
@@ -178,7 +181,7 @@ flowchart TD
 
 <!-- COMPLETE 8 STEP FLOW -->
 <section id="complete-flow">
-  <h2>Complete Backend Request Flow</h2>
+  <h2>Complete Backend Request Flow (<code>POST /v1/chat/completions</code>)</h2>
   <p>Walk through every step for a typical OpenAI chat request.</p>
 
   <!-- STEP 1 -->
@@ -382,6 +385,222 @@ sequenceDiagram
     GW-->>App: OpenAI-shaped response
     GW->>DB: Log tokens, cost, latency (background)
     </pre>
+  </div>
+</section>
+
+<!-- DECISION FLOW -->
+<section id="decision-flow">
+  <h2>Complete Decision Flow (End-to-End)</h2>
+
+  <div class="summary">
+    The full <strong>request lifecycle with every decision branch</strong> — from API-key
+    validation through enforcement, routing, the provider call, response processing, and the
+    fire-and-forget background tasks. Each <code>├─ / └─</code> is a branch the gateway takes
+    at runtime; opt-in stages (guardrails, cost governance) short-circuit to
+    <em>Continue</em> when disabled, so the common path stays fast.
+  </div>
+
+  <pre class="flow">Request
+↓
+Validate API Key / Clerk Session
+↓
+Load Organization &amp; User Context
+↓
+Parse Request &amp; Reliability Settings
+(retry, timeout, fallback)
+↓
+Load Configurations
+(Guardrails, Cost Governance, Logging)
+↓
+Input Guardrails Enabled?
+├─ No → Continue
+│
+└─ Yes
+    ↓
+    Run Input Guardrails
+    (PII, Prompt Injection, Keywords, Max Input Tokens)
+    ↓
+    Request Allowed?
+    ├─ No → Return Error
+    │
+    └─ Yes → Continue
+
+↓
+Cost Governance Enabled?
+├─ No → Continue
+│
+└─ Yes
+    ↓
+    Load Current Monthly Spend
+    ↓
+    Budget Exceeded?
+    ├─ No → Continue
+    │
+    └─ Yes
+        ↓
+        Enforcement Policy?
+        ├─ Notify Only → Continue
+        │
+        ├─ Hard Stop → 403 budget_exceeded
+        │
+        └─ Fallback Model
+            ↓
+            Valid Fallback Available?
+            ├─ Yes → Use Fallback Model
+            │
+            └─ No → Continue + Alert
+
+↓
+Model = "auto"?
+├─ No → Use Requested Model
+│
+└─ Yes
+    ↓
+    Intelligent Routing
+    ↓
+    Select Best Provider &amp; Model
+    (Rules → Cost-Aware → Balanced)
+
+↓
+Usage Guardrails Enabled?
+├─ No → Continue
+│
+└─ Yes
+    ↓
+    Max Cost Per Request Exceeded?
+    ├─ Yes → Return Error
+    │
+    └─ No → Continue
+
+↓
+Build Provider Attempt List
+(Primary + Fallback Targets)
+
+↓
+Provider Available?
+├─ No → Try Next Fallback
+│
+└─ Yes
+    ↓
+    Load Organization Provider Key
+    ↓
+    Transform Request To Provider Format
+    ↓
+    Send Provider Request
+
+↓
+Provider Response Received?
+├─ No
+│   ↓
+│   Retry Eligible?
+│   ├─ Yes → Retry
+│   │
+│   └─ No
+│       ↓
+│       More Fallback Targets?
+│       ├─ Yes → Try Next Provider
+│       └─ No → Return Error
+│
+└─ Yes → Continue
+
+↓
+Parse Provider Response
+↓
+Extract Usage
+(tokens, cache tokens, reasoning tokens)
+↓
+Calculate Actual Cost
+↓
+Output Guardrails Enabled?
+├─ No → Continue
+│
+└─ Yes
+    ↓
+    Run Output Guardrails
+    ↓
+    Response Allowed?
+    ├─ No → Return Error / Log Violation
+    │
+    └─ Yes → Continue
+
+↓
+Return Response To Client
+(streaming or non-streaming)
+
+↓
+Background Tasks
+├─ Log Request
+├─ Store Usage &amp; Cost
+├─ Store Rate Limit Data
+├─ Store Routing Decision
+├─ Update Monthly Budget Spend
+├─ Check Budget Thresholds
+├─ Create Budget Actions
+├─ Send Budget Alert Emails
+└─ Update Analytics Data Source
+
+↓
+Request Complete</pre>
+
+  <div class="diagram">
+    <pre class="mermaid">
+flowchart TD
+    REQ["Request"] --> AUTH["Validate API key / Clerk session"]
+    AUTH --> CTX["Load org &amp; user context"]
+    CTX --> PARSE["Parse request + reliability settings"]
+    PARSE --> CFG["Load configs\n(guardrails · cost governance · logging)"]
+    CFG --> ING{"Input guardrails\nenabled?"}
+    ING -->|"no"| BUD{"Cost governance\nenabled?"}
+    ING -->|"yes"| INRUN["Run input guardrails"]
+    INRUN --> INOK{"Allowed?"}
+    INOK -->|"no"| ERR["Return error"]
+    INOK -->|"yes"| BUD
+    BUD -->|"no"| AUTO{"model = auto?"}
+    BUD -->|"yes"| SPEND["Load current monthly spend"]
+    SPEND --> OVER{"Budget\nexceeded?"}
+    OVER -->|"no"| AUTO
+    OVER -->|"yes"| POL{"Enforcement\npolicy?"}
+    POL -->|"notify_only"| AUTO
+    POL -->|"hard_stop"| BLOCK["403 budget_exceeded"]
+    POL -->|"fallback_model"| FBV{"Valid fallback\navailable?"}
+    FBV -->|"yes"| FBUSE["Use fallback model"]
+    FBV -->|"no"| AUTO
+    FBUSE --> USG
+    AUTO -->|"no"| USG{"Usage guardrails\nenabled?"}
+    AUTO -->|"yes"| ROUTE["Intelligent routing\n(rules → cost-aware → balanced)"]
+    ROUTE --> USG
+    USG -->|"no"| LIST["Build provider attempt list"]
+    USG -->|"yes"| MAXC{"Max cost per\nrequest exceeded?"}
+    MAXC -->|"yes"| ERR
+    MAXC -->|"no"| LIST
+    LIST --> AVAIL{"Provider\navailable?"}
+    AVAIL -->|"no"| NEXT["Try next fallback"]
+    NEXT --> AVAIL
+    AVAIL -->|"yes"| SEND["Load key → transform → send provider request"]
+    SEND --> GOT{"Response\nreceived?"}
+    GOT -->|"no"| RETRY{"Retry\neligible?"}
+    RETRY -->|"yes"| SEND
+    RETRY -->|"no"| MORE{"More fallback\ntargets?"}
+    MORE -->|"yes"| NEXT
+    MORE -->|"no"| ERR
+    GOT -->|"yes"| PROC["Parse response → extract usage → actual cost"]
+    PROC --> OUTG{"Output guardrails\nenabled?"}
+    OUTG -->|"yes"| OUTOK{"Response\nallowed?"}
+    OUTOK -->|"no"| ERRV["Return error / log violation"]
+    OUTOK -->|"yes"| RESP["Return response to client"]
+    OUTG -->|"no"| RESP
+    RESP --> BG["Background tasks:\nlog · usage/cost · rate limit · routing\nbudget spend · thresholds · actions · alerts · analytics"]
+    BG --> DONE["Request complete"]
+    </pre>
+  </div>
+
+  <div class="callout">
+    This is the master view. The numbered <a href="#complete-flow" style="color:var(--accent)">8-step
+    walkthrough</a>, <a href="#guardrails" style="color:var(--accent)">Guardrails</a>,
+    <a href="#cost-governance" style="color:var(--accent)">Cost Governance</a>, and
+    <a href="#routing" style="color:var(--accent)">Intelligent Routing</a> sections expand each
+    stage. Background tasks are fire-and-forget — they run after the response is flushed and
+    never delay the client.
   </div>
 </section>
 
@@ -878,6 +1097,227 @@ HTTP 400
   </div>
 </section>
 
+<!-- COST GOVERNANCE -->
+<section id="cost-governance">
+  <h2>Cost Governance (Organization Budgets)</h2>
+
+  <div class="summary">
+    Cost Governance lets an organization cap its monthly AI spend. You set a
+    <strong>monthly budget</strong> and an <strong>enforcement policy</strong>; the gateway
+    tracks spend for the current billing period in a <strong>dedicated table</strong>,
+    checks it <strong>before routing</strong> on every request, and — after each successful
+    response — adds the request's <strong>actual cost</strong> to the org's spend
+    <strong>atomically</strong> and emails admins as thresholds are crossed. Like guardrails,
+    it is <strong>fully opt-in</strong>: with budgets off, the engine is skipped entirely and
+    the hot path is unchanged.
+  </div>
+
+  <p>V1 is <strong>organization-level only</strong> — project- and API-key-level budgets are
+  out of scope. It reuses the existing pricing engine, routing, provider keys, request
+  logging, and Clerk org infrastructure.</p>
+
+  <h3>Where it sits in the request flow</h3>
+  <p>Enforcement runs <strong>before</strong> the provider is chosen, using the org's
+  <em>already-recorded</em> spend. The spend update runs <strong>after</strong> a successful
+  response — once the real cost is known — in the background, so it never adds latency:</p>
+
+  <pre class="flow">Request
+   │
+   ▼
+Auth  →  Safety Guardrails
+   │
+   ▼
+BUDGET CHECK            getActiveBudget(org)  (60s cache; null → skip, zero overhead)
+   • read recorded spend for the current period   (single-row PK lookup — no aggregation)
+   • over budget?  decide by policy:
+        notify_only    → allow  (alerts only)
+        hard_stop      → 403 budget_exceeded   (request never reaches a provider)
+        fallback_model → reroute to a configured cheaper model (or allow if none valid)
+   │
+   ▼
+Intelligent Routing  →  Provider Call  →  Provider Response
+   │
+   ▼
+Calculate ACTUAL cost   (existing pricing engine — never estimated for billing)
+   │
+   ▼
+Send Response to app
+   │
+   ▼
+Update Org Spend (background, atomic)  →  Trigger threshold Alerts  →  Log Request
+   │
+   ▼
+Your App</pre>
+
+  <div class="diagram">
+    <pre class="mermaid">
+flowchart TD
+    REQ["Request"] --> CHK{"Budget\nenabled?"}
+    CHK -->|"no"| SKIP["Normal routing\n(zero overhead)"]
+    CHK -->|"yes"| READ["Read recorded spend\n(single-row lookup)"]
+    READ --> OVER{"Over\nbudget?"}
+    OVER -->|"no"| ROUTE["Routing → Provider call"]
+    OVER -->|"hard_stop"| BLOCK["403 budget_exceeded\n+ log request_blocked"]
+    OVER -->|"fallback_model"| FB["Reroute to configured\ncheaper model (or allow)"]
+    OVER -->|"notify_only"| ROUTE
+    FB --> ROUTE
+    ROUTE --> COST["Actual cost\n(pricing engine)"]
+    COST --> RESP["Send response"]
+    RESP --> SPEND["Update spend atomically\n(background) → alerts → log"]
+    </pre>
+  </div>
+
+  <div class="callout">
+    <strong>The request that tips you over is allowed.</strong> Enforcement is based on
+    <em>recorded</em> spend (its own cost isn't known until the provider responds). Example:
+    budget <code>$100</code>, recorded spend <code>$99.90</code> → the request is allowed
+    because the org is still under budget. After it completes, spend is updated and the
+    <em>next</em> requests are blocked or rerouted per policy.
+  </div>
+
+  <h3>Enforcement policies</h3>
+  <pre class="flow">Policy            Over-budget behaviour                              budget_action
+──────────────────────────────────────────────────────────────────────────────────
+notify_only       allow every request; send threshold alerts         none
+hard_stop         reject with 403 budget_exceeded before any provider request_blocked
+fallback_model    reroute to a configured cheaper model              fallback_applied
+                  (if no valid fallback → allow through, notify)      none</pre>
+
+  <h3>Fallback model — safe by design</h3>
+  <p>The fallback target is validated against the org's <strong>configured providers</strong>
+  and the adapter registry before it's used, so the gateway never routes to a provider/model
+  the org hasn't set up. It reuses the same infrastructure as intelligent routing:</p>
+  <pre class="flow">fallback_model policy, over budget
+     │
+     ▼
+resolveBudgetFallback(org, config)
+     • fallback_provider in getConfiguredProviders(org)?   (org has a key)
+     • selectAdapter(fallback_model, fallback_provider) resolves?
+     │
+     ├── both pass → pin provider+model, skip intelligent routing  (fallback_applied)
+     │
+     └── otherwise → allow through to the original model  (notify-only behaviour)</pre>
+
+  <h3>Architecture — tables &amp; the atomic spend RPC</h3>
+  <p>Three new tables (migration <code>024_orgBudgets.sql</code>) plus four columns on
+  <code>request_logs</code> (migration <code>025</code>). <code>request_logs</code> stays the
+  source of truth for historical reporting and reconciliation:</p>
+
+  <pre class="flow">org_budgets       (config — one row per org, mirrors org_guardrails)
+  clerk_org_id PK · enabled · monthly_limit_usd
+  enforcement_policy  (notify_only | hard_stop | fallback_model)
+  alert_thresholds int[]  (default {80,90,100})
+  fallback_provider · fallback_model
+
+budget_periods    (current + historical spend — PK (clerk_org_id, period_start))
+  period_start  date    first day of the calendar month (UTC)
+  spend_usd     numeric(14,6)
+  alerts_sent   jsonb   thresholds already alerted this period, e.g. [80,90,100]
+  over_budget   boolean (informational; enforcement compares spend live — see below)
+
+budget_actions    (audit trail — powers the "Recent alerts" dashboard widget)
+  action  (alert_sent | fallback_applied | request_blocked) · threshold · detail
+
+request_logs (added)
+  budget_limit_usd · budget_usage_percent · budget_policy · budget_action</pre>
+
+  <p>Spend is updated through a single Postgres function so concurrent requests can't lose
+  updates or double-send an alert:</p>
+  <pre class="flow">increment_org_spend(org, period_start, amount, limit, thresholds)
+     │
+     │  INSERT … ON CONFLICT (org, period_start)
+     │  DO UPDATE SET spend_usd = spend_usd + amount
+     │      ↑ row lock held to COMMIT → concurrent requests for the same org serialize
+     ▼
+  for each threshold: newly crossed = (new_spend/limit*100 ≥ t) AND t ∉ alerts_sent
+     • append crossed thresholds to alerts_sent   (each alert fires once per period)
+     • set over_budget = (new_spend ≥ limit)
+     ▼
+  returns { new_spend, newly_crossed[], over_budget }</pre>
+
+  <div class="callout">
+    <strong>Why a dedicated table, not a <code>request_logs</code> aggregation:</strong> the
+    budget check is on the hot path of every request. Summing <code>request_logs</code> per
+    request would get slower as volume grows; a single primary-key read of
+    <code>budget_periods</code> stays fast and scalable.
+  </div>
+
+  <h3>Monthly billing periods</h3>
+  <p><code>period_start</code> is the first day of the current calendar month (UTC). When a
+  new month begins, the RPC lazily creates a fresh <code>budget_periods</code> row with spend
+  0 and empty <code>alerts_sent</code> — <strong>no cron, and historical rows are never
+  modified</strong>, so past usage and alerts remain available for reporting and audit.</p>
+
+  <h3>Enforcement compares spend live (self-healing)</h3>
+  <p>The read path computes over-budget from the <em>current</em> configured limit, not the
+  stored <code>over_budget</code> flag:</p>
+  <pre><code>const { spendUsd } = await getCurrentPeriodSpend(orgId);
+const overBudget =
+  budgetConfig.monthlyLimitUsd &gt; 0 &amp;&amp; spendUsd &gt;= budgetConfig.monthlyLimitUsd;</code></pre>
+  <div class="callout warn">
+    The stored <code>over_budget</code> flag is only recomputed by the spend RPC, which runs
+    only on a <em>successful</em> request. Under <code>hard_stop</code> that flag would latch:
+    once over budget every request is blocked, so none succeeds, so the flag never updates —
+    and <strong>raising the limit to recover wouldn't take effect</strong>. Comparing live
+    spend to the live limit self-heals the instant the limit changes. The stored flag is kept
+    for reporting only.
+  </div>
+
+  <h3>Threshold alerts (Resend)</h3>
+  <p>When the RPC reports newly-crossed thresholds, the gateway records a
+  <code>budget_actions</code> row per threshold and emails the org's <strong>admins</strong>
+  (resolved from Clerk via <code>clerkClient</code>, <code>org:admin</code> role). Each
+  threshold alerts <strong>once per billing period</strong> — crossing 80 → 90 → 100 sends
+  three emails total for the month.</p>
+  <div class="callout">
+    <strong>Enforcement never depends on email.</strong> The Resend wrapper is best-effort: if
+    <code>RESEND_API_KEY</code> / <code>RESEND_FROM_EMAIL</code> are unset, or a send fails, it
+    logs and returns. Spend tracking and enforcement are unaffected.
+  </div>
+
+  <h3>Background spend update</h3>
+  <p>The spend update and alerts run through the same fire-and-forget mechanism as request
+  logging (<code>runBackgroundTask</code>), using the exact <code>cost_usd</code> the caller
+  received — so the response is never delayed. In the rare event a background write is dropped
+  under extreme DB backpressure, <code>request_logs.cost_usd</code> remains the reconciliation
+  source of truth.</p>
+
+  <h3>Zero overhead when disabled</h3>
+  <pre class="flow">getActiveBudget(org)        (60s cached, fails open → null)
+     │
+     ├── null   →  skip budget check entirely  →  normal routing   (the free path)
+     │
+     └── config →  read period spend → enforce → (on success) update spend + alerts</pre>
+
+  <h3>API &amp; error responses</h3>
+  <pre><code>// Manage config + read status (dashboard / browser login):
+GET  /budgets    → { settings, status: { spendUsd, limitUsd, remainingUsd,
+                                          usagePercent, overBudget, policy }, recentActions }
+PUT  /budgets    { enabled, monthly_limit_usd, enforcement_policy,
+                   alert_thresholds, fallback_provider?, fallback_model? }
+
+// Over budget under hard_stop — request never reaches a provider:
+HTTP 403
+{ "error": { "message": "Organization monthly budget exceeded.",
+             "type": "budget_exceeded", "code": "budget_exceeded" } }</code></pre>
+
+  <h3>Configuration (stored per org)</h3>
+  <pre><code>{
+  "enabled": true,
+  "monthly_limit_usd": 500,
+  "enforcement_policy": "fallback_model",
+  "alert_thresholds": [80, 90, 100],
+  "fallback_provider": "openai",
+  "fallback_model": "gpt-4o-mini"
+}</code></pre>
+
+  <div class="callout">
+    <strong>Environment:</strong> <code>RESEND_API_KEY</code> and
+    <code>RESEND_FROM_EMAIL</code> are both optional — budget alert emails are disabled (and
+    a single warning is logged) when either is absent. Everything else works without them.
+  </div>
+</section>
+
 <!-- FALLBACK -->
 <section id="fallback">
   <h2>Fallback (Optional — Backup Provider)</h2>
@@ -1258,6 +1698,168 @@ PRICING_CHANGE_ALERT_THRESHOLD_PCT   20        % move that flags a change as "hi
   </div>
 </section>
 
+<!-- RESPONSES API FLOW -->
+<section id="responses-flow">
+  <h2>Responses API Flow (<code>POST /v1/responses</code>)</h2>
+
+  <div class="summary">
+    The Responses route is an <strong>OpenAI-only passthrough</strong>. It mirrors the chat
+    route's auth, guardrails, retry, timeout, cost, and logging behaviour, but with three
+    deliberate simplifications: <strong>no translation</strong> (OpenAI's native SSE is
+    exactly what the Responses SDK expects), <strong>no intelligent routing</strong> (the
+    model is used as-is), and <strong>no fallback chain</strong> (a single upstream attempt;
+    retry is the only resiliency beyond the timeout).
+  </div>
+
+  <h3>How it differs from <code>/v1/chat/completions</code></h3>
+  <pre class="flow">Stage                  /v1/chat/completions          /v1/responses
+──────────────────────────────────────────────────────────────────────────────
+Providers              OpenAI + Anthropic            OpenAI ONLY (others → 400)
+Request translation    yes (Anthropic)               none — pure passthrough
+Intelligent routing    yes (model: "auto")           none — model used as-is
+Fallback chain         yes (ordered targets)         none — single attempt
+Retry                  yes                           yes
+Timeout                yes (per-attempt + total)     yes (per-attempt + total)
+Input/Usage/Output     yes (3 phases)                yes (3 phases)
+  guardrails
+Cost calculation       yes (cost_usd)                yes (cost_usd)
+Request logging        yes (background)              yes (background)
+Cost Governance        yes (budget check + spend)    NOT wired (see note below)</pre>
+
+  <div class="callout warn">
+    <strong>Cost Governance is not applied on this route.</strong> The budget check (before
+    the call) and the spend update (after success) run only on
+    <code>/v1/chat/completions</code>. Spend through <code>/v1/responses</code> is therefore
+    neither enforced against the org budget nor counted toward it — a known gap.
+  </div>
+
+  <h3>Step-by-step flow</h3>
+  <pre class="flow">Request  (POST /v1/responses)
+↓
+Validate API Key / Clerk Session        (shared /openai auth)
+↓
+Load Organization &amp; User Context
+↓
+Parse Request &amp; Reliability Settings    (retry, timeout — NO fallback chain)
+↓
+Load Configurations                      (Guardrails, Logging — NOT Cost Governance)
+↓
+Input Guardrails Enabled?
+├─ No → Continue
+└─ Yes
+    ↓
+    Run Input Guardrails  (PII, Prompt Injection, Keywords, Max Input Tokens)
+    ↓
+    Request Allowed?
+    ├─ No → Return Error
+    └─ Yes → Continue
+↓
+Resolve Model  (OpenAI-only)
+├─ Unknown model          → 400 unknown_model
+├─ Routes to non-OpenAI   → 400 unsupported_provider
+└─ OpenAI model → Continue
+↓
+Load Organization Provider Key  (OpenAI)
+├─ Missing → 400 missing_provider_key
+└─ Found → Continue
+↓
+Usage Guardrails Enabled?
+├─ No → Continue
+└─ Yes
+    ↓
+    Max Cost Per Request Exceeded?
+    ├─ Yes → Return Error
+    └─ No → Continue
+↓
+Transform Request To Responses API Format   (passthrough — no translation)
+↓
+Send Provider Request  (single attempt)
+↓
+Provider Response Received?
+├─ No
+│   ↓
+│   Retry Eligible?  (transient 429 / 5xx / network)
+│   ├─ Yes → Retry   (no fallback chain — retry only)
+│   └─ No → Return Error  (504 / 502 / 499)
+└─ Yes → Continue
+↓
+Upstream OK?
+├─ No → Forward Error + Log → Return
+└─ Yes → Continue
+↓
+Parse Provider Response  (streaming SSE passthrough OR JSON)
+↓
+Extract Usage  (tokens, cache tokens, reasoning tokens)
+↓
+Calculate Actual Cost → inject cost_usd  (usage object / gateway_metadata event)
+↓
+Output Guardrails Enabled?
+├─ No → Continue
+└─ Yes
+    ↓
+    Run Output Guardrails
+    (non-streaming: mask / block · streaming: detect-only)
+    ↓
+    Response Allowed?
+    ├─ No → Return Error / Log Violation
+    └─ Yes → Continue
+↓
+Return Response To Client  (streaming or non-streaming)
+↓
+Background Tasks
+├─ Log Request
+├─ Store Usage &amp; Cost
+├─ Store Rate Limit Data
+└─ Update Analytics Data Source
+   (NO budget spend update · NO threshold alerts — Cost Governance not wired here)
+↓
+Request Complete</pre>
+
+  <div class="diagram">
+    <pre class="mermaid">
+sequenceDiagram
+    participant App as User App
+    participant GW as Gateway (/v1/responses)
+    participant DB as Database
+    participant OAI as OpenAI Responses API
+
+    App->>GW: POST /v1/responses + ag_live_xxx
+    GW->>GW: Auth → org context; strip reliability fields
+    GW->>GW: Input guardrails on `input`
+    GW->>GW: Resolve model (OpenAI-only; reject others → 400)
+    GW->>DB: Load + decrypt OpenAI key
+    GW->>GW: Usage guardrails (max cost per request)
+    GW->>OAI: POST /v1/responses + sk-... (passthrough · retry · no fallback)
+    OAI-->>GW: Response (SSE or JSON) + usage
+    GW->>GW: Extract usage → cost → output guardrails
+    GW-->>App: OpenAI-shaped response + cost_usd
+    GW->>DB: Log request (background — no budget update)
+    </pre>
+  </div>
+
+  <div class="callout">
+    <strong>Streaming vs non-streaming:</strong> identical to the chat route. Streaming pipes
+    raw OpenAI SSE bytes through and emits the <code>gateway_metadata</code> cost event
+    <em>after</em> <code>[DONE]</code>; non-streaming injects <code>cost_usd</code> into the
+    <code>usage</code> object. Output PII guardrails can mask/block on non-streaming responses
+    but are detect-only on streams (bytes already sent).
+  </div>
+
+  <h3>Stateful sub-resources (retrieve / cancel / delete)</h3>
+  <p>Three companion routes proxy OpenAI's stored-response endpoints. They are
+  <strong>stateless passthroughs</strong> — resolve the org key, forward to OpenAI verbatim,
+  forward the result back, and log an <strong>observability-only</strong> row:</p>
+  <pre class="flow">GET    /v1/responses/:id          retrieve / poll  (supports ?stream=true)
+POST   /v1/responses/:id/cancel   cancel a background response
+DELETE /v1/responses/:id          delete a stored response</pre>
+  <div class="callout warn">
+    These sub-resources <strong>never bill tokens or cost</strong>. A retrieve echoes the
+    stored response's full <code>usage</code>, and clients poll repeatedly — attributing cost
+    here would double-count. Background-response token cost is therefore not captured (a
+    documented limitation); synchronous responses are billed at create time as above.
+  </div>
+</section>
+
 <!-- OTHER ENDPOINTS -->
 <section id="other">
   <h2>Other Endpoints</h2>
@@ -1274,6 +1876,7 @@ GET/POST/DELETE  /routing-rules    Manage intelligent-routing rules (model: "aut
 GET              /routing-rules/catalog  Model catalog used for routing
 GET/PUT          /guardrails        Manage org guardrails config (safety / usage controls)
 GET              /guardrails/violations  Recent guardrail violations (audit log)
+GET/PUT          /budgets           Manage org budget config + read spend status (Cost Governance)
 GET              /me               Current org context
 GET              /health            Server + DB status
 
