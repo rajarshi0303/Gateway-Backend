@@ -108,6 +108,7 @@
   <a href="#high-level">High-Level Flow</a>
   <a href="#complete-flow">Complete Flow (8 Steps)</a>
   <a href="#full-sequence">Full Sequence</a>
+  <a href="#decision-flow">Decision Flow</a>
   <a href="#keys">Keys Setup</a>
   <a href="#anthropic">Anthropic Routing</a>
   <a href="#routing">Intelligent Routing</a>
@@ -117,6 +118,7 @@
   <a href="#streaming">Streaming</a>
   <a href="#cost">Cost Formula</a>
   <a href="#pricing-sync">Pricing Sync</a>
+  <a href="#responses-flow">Responses API</a>
   <a href="#other">Other Endpoints</a>
 </nav>
 
@@ -179,7 +181,7 @@ flowchart TD
 
 <!-- COMPLETE 8 STEP FLOW -->
 <section id="complete-flow">
-  <h2>Complete Backend Request Flow</h2>
+  <h2>Complete Backend Request Flow (<code>POST /v1/chat/completions</code>)</h2>
   <p>Walk through every step for a typical OpenAI chat request.</p>
 
   <!-- STEP 1 -->
@@ -383,6 +385,222 @@ sequenceDiagram
     GW-->>App: OpenAI-shaped response
     GW->>DB: Log tokens, cost, latency (background)
     </pre>
+  </div>
+</section>
+
+<!-- DECISION FLOW -->
+<section id="decision-flow">
+  <h2>Complete Decision Flow (End-to-End)</h2>
+
+  <div class="summary">
+    The full <strong>request lifecycle with every decision branch</strong> — from API-key
+    validation through enforcement, routing, the provider call, response processing, and the
+    fire-and-forget background tasks. Each <code>├─ / └─</code> is a branch the gateway takes
+    at runtime; opt-in stages (guardrails, cost governance) short-circuit to
+    <em>Continue</em> when disabled, so the common path stays fast.
+  </div>
+
+  <pre class="flow">Request
+↓
+Validate API Key / Clerk Session
+↓
+Load Organization &amp; User Context
+↓
+Parse Request &amp; Reliability Settings
+(retry, timeout, fallback)
+↓
+Load Configurations
+(Guardrails, Cost Governance, Logging)
+↓
+Input Guardrails Enabled?
+├─ No → Continue
+│
+└─ Yes
+    ↓
+    Run Input Guardrails
+    (PII, Prompt Injection, Keywords, Max Input Tokens)
+    ↓
+    Request Allowed?
+    ├─ No → Return Error
+    │
+    └─ Yes → Continue
+
+↓
+Cost Governance Enabled?
+├─ No → Continue
+│
+└─ Yes
+    ↓
+    Load Current Monthly Spend
+    ↓
+    Budget Exceeded?
+    ├─ No → Continue
+    │
+    └─ Yes
+        ↓
+        Enforcement Policy?
+        ├─ Notify Only → Continue
+        │
+        ├─ Hard Stop → 403 budget_exceeded
+        │
+        └─ Fallback Model
+            ↓
+            Valid Fallback Available?
+            ├─ Yes → Use Fallback Model
+            │
+            └─ No → Continue + Alert
+
+↓
+Model = "auto"?
+├─ No → Use Requested Model
+│
+└─ Yes
+    ↓
+    Intelligent Routing
+    ↓
+    Select Best Provider &amp; Model
+    (Rules → Cost-Aware → Balanced)
+
+↓
+Usage Guardrails Enabled?
+├─ No → Continue
+│
+└─ Yes
+    ↓
+    Max Cost Per Request Exceeded?
+    ├─ Yes → Return Error
+    │
+    └─ No → Continue
+
+↓
+Build Provider Attempt List
+(Primary + Fallback Targets)
+
+↓
+Provider Available?
+├─ No → Try Next Fallback
+│
+└─ Yes
+    ↓
+    Load Organization Provider Key
+    ↓
+    Transform Request To Provider Format
+    ↓
+    Send Provider Request
+
+↓
+Provider Response Received?
+├─ No
+│   ↓
+│   Retry Eligible?
+│   ├─ Yes → Retry
+│   │
+│   └─ No
+│       ↓
+│       More Fallback Targets?
+│       ├─ Yes → Try Next Provider
+│       └─ No → Return Error
+│
+└─ Yes → Continue
+
+↓
+Parse Provider Response
+↓
+Extract Usage
+(tokens, cache tokens, reasoning tokens)
+↓
+Calculate Actual Cost
+↓
+Output Guardrails Enabled?
+├─ No → Continue
+│
+└─ Yes
+    ↓
+    Run Output Guardrails
+    ↓
+    Response Allowed?
+    ├─ No → Return Error / Log Violation
+    │
+    └─ Yes → Continue
+
+↓
+Return Response To Client
+(streaming or non-streaming)
+
+↓
+Background Tasks
+├─ Log Request
+├─ Store Usage &amp; Cost
+├─ Store Rate Limit Data
+├─ Store Routing Decision
+├─ Update Monthly Budget Spend
+├─ Check Budget Thresholds
+├─ Create Budget Actions
+├─ Send Budget Alert Emails
+└─ Update Analytics Data Source
+
+↓
+Request Complete</pre>
+
+  <div class="diagram">
+    <pre class="mermaid">
+flowchart TD
+    REQ["Request"] --> AUTH["Validate API key / Clerk session"]
+    AUTH --> CTX["Load org &amp; user context"]
+    CTX --> PARSE["Parse request + reliability settings"]
+    PARSE --> CFG["Load configs\n(guardrails · cost governance · logging)"]
+    CFG --> ING{"Input guardrails\nenabled?"}
+    ING -->|"no"| BUD{"Cost governance\nenabled?"}
+    ING -->|"yes"| INRUN["Run input guardrails"]
+    INRUN --> INOK{"Allowed?"}
+    INOK -->|"no"| ERR["Return error"]
+    INOK -->|"yes"| BUD
+    BUD -->|"no"| AUTO{"model = auto?"}
+    BUD -->|"yes"| SPEND["Load current monthly spend"]
+    SPEND --> OVER{"Budget\nexceeded?"}
+    OVER -->|"no"| AUTO
+    OVER -->|"yes"| POL{"Enforcement\npolicy?"}
+    POL -->|"notify_only"| AUTO
+    POL -->|"hard_stop"| BLOCK["403 budget_exceeded"]
+    POL -->|"fallback_model"| FBV{"Valid fallback\navailable?"}
+    FBV -->|"yes"| FBUSE["Use fallback model"]
+    FBV -->|"no"| AUTO
+    FBUSE --> USG
+    AUTO -->|"no"| USG{"Usage guardrails\nenabled?"}
+    AUTO -->|"yes"| ROUTE["Intelligent routing\n(rules → cost-aware → balanced)"]
+    ROUTE --> USG
+    USG -->|"no"| LIST["Build provider attempt list"]
+    USG -->|"yes"| MAXC{"Max cost per\nrequest exceeded?"}
+    MAXC -->|"yes"| ERR
+    MAXC -->|"no"| LIST
+    LIST --> AVAIL{"Provider\navailable?"}
+    AVAIL -->|"no"| NEXT["Try next fallback"]
+    NEXT --> AVAIL
+    AVAIL -->|"yes"| SEND["Load key → transform → send provider request"]
+    SEND --> GOT{"Response\nreceived?"}
+    GOT -->|"no"| RETRY{"Retry\neligible?"}
+    RETRY -->|"yes"| SEND
+    RETRY -->|"no"| MORE{"More fallback\ntargets?"}
+    MORE -->|"yes"| NEXT
+    MORE -->|"no"| ERR
+    GOT -->|"yes"| PROC["Parse response → extract usage → actual cost"]
+    PROC --> OUTG{"Output guardrails\nenabled?"}
+    OUTG -->|"yes"| OUTOK{"Response\nallowed?"}
+    OUTOK -->|"no"| ERRV["Return error / log violation"]
+    OUTOK -->|"yes"| RESP["Return response to client"]
+    OUTG -->|"no"| RESP
+    RESP --> BG["Background tasks:\nlog · usage/cost · rate limit · routing\nbudget spend · thresholds · actions · alerts · analytics"]
+    BG --> DONE["Request complete"]
+    </pre>
+  </div>
+
+  <div class="callout">
+    This is the master view. The numbered <a href="#complete-flow" style="color:var(--accent)">8-step
+    walkthrough</a>, <a href="#guardrails" style="color:var(--accent)">Guardrails</a>,
+    <a href="#cost-governance" style="color:var(--accent)">Cost Governance</a>, and
+    <a href="#routing" style="color:var(--accent)">Intelligent Routing</a> sections expand each
+    stage. Background tasks are fire-and-forget — they run after the response is flushed and
+    never delay the client.
   </div>
 </section>
 
@@ -1477,6 +1695,168 @@ PRICING_CHANGE_ALERT_THRESHOLD_PCT   20        % move that flags a change as "hi
     <strong>Why this design:</strong> billing and routing read the <em>same</em> price source,
     so they never drift; the hot path stays I/O-free via the cache; and keeping prices current
     is an ops task (call an endpoint) rather than an engineering task (edit + deploy code).
+  </div>
+</section>
+
+<!-- RESPONSES API FLOW -->
+<section id="responses-flow">
+  <h2>Responses API Flow (<code>POST /v1/responses</code>)</h2>
+
+  <div class="summary">
+    The Responses route is an <strong>OpenAI-only passthrough</strong>. It mirrors the chat
+    route's auth, guardrails, retry, timeout, cost, and logging behaviour, but with three
+    deliberate simplifications: <strong>no translation</strong> (OpenAI's native SSE is
+    exactly what the Responses SDK expects), <strong>no intelligent routing</strong> (the
+    model is used as-is), and <strong>no fallback chain</strong> (a single upstream attempt;
+    retry is the only resiliency beyond the timeout).
+  </div>
+
+  <h3>How it differs from <code>/v1/chat/completions</code></h3>
+  <pre class="flow">Stage                  /v1/chat/completions          /v1/responses
+──────────────────────────────────────────────────────────────────────────────
+Providers              OpenAI + Anthropic            OpenAI ONLY (others → 400)
+Request translation    yes (Anthropic)               none — pure passthrough
+Intelligent routing    yes (model: "auto")           none — model used as-is
+Fallback chain         yes (ordered targets)         none — single attempt
+Retry                  yes                           yes
+Timeout                yes (per-attempt + total)     yes (per-attempt + total)
+Input/Usage/Output     yes (3 phases)                yes (3 phases)
+  guardrails
+Cost calculation       yes (cost_usd)                yes (cost_usd)
+Request logging        yes (background)              yes (background)
+Cost Governance        yes (budget check + spend)    NOT wired (see note below)</pre>
+
+  <div class="callout warn">
+    <strong>Cost Governance is not applied on this route.</strong> The budget check (before
+    the call) and the spend update (after success) run only on
+    <code>/v1/chat/completions</code>. Spend through <code>/v1/responses</code> is therefore
+    neither enforced against the org budget nor counted toward it — a known gap.
+  </div>
+
+  <h3>Step-by-step flow</h3>
+  <pre class="flow">Request  (POST /v1/responses)
+↓
+Validate API Key / Clerk Session        (shared /openai auth)
+↓
+Load Organization &amp; User Context
+↓
+Parse Request &amp; Reliability Settings    (retry, timeout — NO fallback chain)
+↓
+Load Configurations                      (Guardrails, Logging — NOT Cost Governance)
+↓
+Input Guardrails Enabled?
+├─ No → Continue
+└─ Yes
+    ↓
+    Run Input Guardrails  (PII, Prompt Injection, Keywords, Max Input Tokens)
+    ↓
+    Request Allowed?
+    ├─ No → Return Error
+    └─ Yes → Continue
+↓
+Resolve Model  (OpenAI-only)
+├─ Unknown model          → 400 unknown_model
+├─ Routes to non-OpenAI   → 400 unsupported_provider
+└─ OpenAI model → Continue
+↓
+Load Organization Provider Key  (OpenAI)
+├─ Missing → 400 missing_provider_key
+└─ Found → Continue
+↓
+Usage Guardrails Enabled?
+├─ No → Continue
+└─ Yes
+    ↓
+    Max Cost Per Request Exceeded?
+    ├─ Yes → Return Error
+    └─ No → Continue
+↓
+Transform Request To Responses API Format   (passthrough — no translation)
+↓
+Send Provider Request  (single attempt)
+↓
+Provider Response Received?
+├─ No
+│   ↓
+│   Retry Eligible?  (transient 429 / 5xx / network)
+│   ├─ Yes → Retry   (no fallback chain — retry only)
+│   └─ No → Return Error  (504 / 502 / 499)
+└─ Yes → Continue
+↓
+Upstream OK?
+├─ No → Forward Error + Log → Return
+└─ Yes → Continue
+↓
+Parse Provider Response  (streaming SSE passthrough OR JSON)
+↓
+Extract Usage  (tokens, cache tokens, reasoning tokens)
+↓
+Calculate Actual Cost → inject cost_usd  (usage object / gateway_metadata event)
+↓
+Output Guardrails Enabled?
+├─ No → Continue
+└─ Yes
+    ↓
+    Run Output Guardrails
+    (non-streaming: mask / block · streaming: detect-only)
+    ↓
+    Response Allowed?
+    ├─ No → Return Error / Log Violation
+    └─ Yes → Continue
+↓
+Return Response To Client  (streaming or non-streaming)
+↓
+Background Tasks
+├─ Log Request
+├─ Store Usage &amp; Cost
+├─ Store Rate Limit Data
+└─ Update Analytics Data Source
+   (NO budget spend update · NO threshold alerts — Cost Governance not wired here)
+↓
+Request Complete</pre>
+
+  <div class="diagram">
+    <pre class="mermaid">
+sequenceDiagram
+    participant App as User App
+    participant GW as Gateway (/v1/responses)
+    participant DB as Database
+    participant OAI as OpenAI Responses API
+
+    App->>GW: POST /v1/responses + ag_live_xxx
+    GW->>GW: Auth → org context; strip reliability fields
+    GW->>GW: Input guardrails on `input`
+    GW->>GW: Resolve model (OpenAI-only; reject others → 400)
+    GW->>DB: Load + decrypt OpenAI key
+    GW->>GW: Usage guardrails (max cost per request)
+    GW->>OAI: POST /v1/responses + sk-... (passthrough · retry · no fallback)
+    OAI-->>GW: Response (SSE or JSON) + usage
+    GW->>GW: Extract usage → cost → output guardrails
+    GW-->>App: OpenAI-shaped response + cost_usd
+    GW->>DB: Log request (background — no budget update)
+    </pre>
+  </div>
+
+  <div class="callout">
+    <strong>Streaming vs non-streaming:</strong> identical to the chat route. Streaming pipes
+    raw OpenAI SSE bytes through and emits the <code>gateway_metadata</code> cost event
+    <em>after</em> <code>[DONE]</code>; non-streaming injects <code>cost_usd</code> into the
+    <code>usage</code> object. Output PII guardrails can mask/block on non-streaming responses
+    but are detect-only on streams (bytes already sent).
+  </div>
+
+  <h3>Stateful sub-resources (retrieve / cancel / delete)</h3>
+  <p>Three companion routes proxy OpenAI's stored-response endpoints. They are
+  <strong>stateless passthroughs</strong> — resolve the org key, forward to OpenAI verbatim,
+  forward the result back, and log an <strong>observability-only</strong> row:</p>
+  <pre class="flow">GET    /v1/responses/:id          retrieve / poll  (supports ?stream=true)
+POST   /v1/responses/:id/cancel   cancel a background response
+DELETE /v1/responses/:id          delete a stored response</pre>
+  <div class="callout warn">
+    These sub-resources <strong>never bill tokens or cost</strong>. A retrieve echoes the
+    stored response's full <code>usage</code>, and clients poll repeatedly — attributing cost
+    here would double-count. Background-response token cost is therefore not captured (a
+    documented limitation); synchronous responses are billed at create time as above.
   </div>
 </section>
 
