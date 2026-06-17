@@ -81,8 +81,9 @@ condition, so a typical `auto` request never pays the `JSON.stringify` cost.
 
 An opt-in extension that runs **after** `resolveRoute` picks a model and **before**
 the attempt list is built. Instead of letting the `max_cost_per_request` usage
-guardrail block an over-budget `model: "auto"` request outright, it tries cheaper
-candidate models and re-pins the cheapest that fits under the limit.
+guardrail block an over-budget `model: "auto"` request outright, it re-pins the
+**best model that still fits** under the limit — ranked by a weighted blend of
+quality, cost, and latency (not the absolute cheapest).
 
 - **Scope:** only `model: "auto"` requests. An explicitly-requested concrete model
   is never swapped — it keeps the original guardrail-block behavior.
@@ -102,8 +103,13 @@ candidate models and re-pins the cheapest that fits under the limit.
   3. Drop candidates that can't serve the request: missing a required capability
      (vision when the prompt has images, tools when tools/functions are defined)
      or whose `contextWindow` is below the estimated input.
-  4. Estimate each remaining candidate; keep those `≤ limit_usd`; pick the cheapest.
-  5. If none qualifies, return the selection **unchanged** — the `max_cost_per_request`
+  4. Estimate each remaining candidate; keep those `≤ limit_usd`.
+  5. Among the in-budget candidates, pick the **best value** — a weighted score
+     (`pickBestValue`) over relative quality / cost / latency, mirroring the engine's
+     `pickBalanced` normalization but with quality-leaning weights
+     (`SELECTION_WEIGHTS = quality 0.60, cost 0.25, latency 0.15`). So a stronger
+     model that still fits beats a cheaper, lower-quality one.
+  6. If none qualifies, return the selection **unchanged** — the `max_cost_per_request`
      guardrail then blocks exactly as before.
 - **Provider-agnostic & fallback-safe:** it only re-pins the primary model (like
   the routing engine); `buildAttemptList`/`executeWithFallback` are unchanged.

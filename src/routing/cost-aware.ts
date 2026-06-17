@@ -1,8 +1,13 @@
-// Cost-Aware Routing — runs AFTER Intelligent Routing has picked a model and
-// BEFORE the attempt list / provider call. When the picked model's estimated
-// cost exceeds the org's max_cost_per_request limit, instead of letting the
-// usage guardrail block the request, we try cheaper candidate models and pick
-// the cheapest that fits under the limit while preserving the request's needs.
+// Cost-Aware Routing (Budget-Aware Model Selection) — runs AFTER Intelligent
+// Routing has picked a model and BEFORE the attempt list / provider call. When
+// the picked model's estimated cost exceeds the org's max_cost_per_request limit,
+// instead of letting the usage guardrail block the request, we pick the BEST
+// model that still fits under the limit while preserving the request's needs.
+//
+// "Best" = a weighted blend of quality, cost, and latency (SELECTION_WEIGHTS
+// below), not pure cost — a higher-quality model that's still within budget beats
+// the absolute cheapest one. Scoring mirrors the engine's `pickBalanced`
+// (relative min/max normalization) but with quality-leaning weights.
 //
 // Provider-agnostic by construction: it ranks MODEL_CATALOG entries by the same
 // pricing source as Intelligent Routing and resolves nothing OpenAI/Anthropic-
@@ -37,9 +42,9 @@ export interface CostAwareResult {
   reason: string;
 }
 
-// Capabilities the request requires; a cheaper candidate must satisfy all of
-// them or it would break the request (e.g. downgrading to a non-vision model for
-// an image prompt). Detected structurally from the OpenAI-shaped body.
+// Capabilities the request requires; a candidate must satisfy all of them or it
+// would break the request (e.g. downgrading to a non-vision model for an image
+// prompt). Detected structurally from the OpenAI-shaped body.
 interface RequiredCapabilities {
   vision: boolean;
   tools: boolean;
@@ -127,9 +132,9 @@ export async function selectCostAwareModel(
       inputTokens <= e.contextWindow,
   );
 
-  // 4. Estimate each candidate's actual cost; keep those within the limit and
-  //    pick the cheapest. Skip candidates with unknown pricing (null).
-  let best: { entry: CatalogEntry; cost: number } | null = null;
+  // 4. Estimate each candidate's actual cost; keep those within the limit. Skip
+  //    candidates with unknown pricing (null).
+  const qualifying: Candidate[] = [];
   for (const entry of candidates) {
     const cost = await estimateRequestCostUsd({
       provider: entry.provider,
@@ -138,10 +143,14 @@ export async function selectCostAwareModel(
       content,
     });
     if (cost === null || cost > limitUsd) continue;
-    if (best === null || cost < best.cost) best = { entry, cost };
+    qualifying.push({ entry, cost });
   }
 
-  if (best === null) return unchanged; // nothing qualifies → guardrail blocks.
+  if (qualifying.length === 0) return unchanged; // none fit → guardrail blocks.
+
+  // 5. Among the in-budget candidates, pick the best value (weighted quality /
+  //    cost / latency), not the absolute cheapest.
+  const best = pickBestValue(qualifying);
 
   return {
     provider: best.entry.provider,
@@ -149,6 +158,58 @@ export async function selectCostAwareModel(
     changed: true,
     reason: `cost-aware: switched ${selected.model} ($${selectedCost.toFixed(
       6,
-    )}) → ${best.entry.model} ($${best.cost.toFixed(6)} ≤ limit $${limitUsd})`,
+    )}) → ${best.entry.model} (q${best.entry.qualityScore}, $${best.cost.toFixed(
+      6,
+    )} ≤ limit $${limitUsd})`,
   };
+}
+
+interface Candidate {
+  entry: CatalogEntry;
+  cost: number;
+}
+
+// Quality-leaning weights. Quality intentionally exceeds cost + latency combined
+// so a better model that still fits the budget wins over a cheaper/faster one.
+// Sum is 1; only relative magnitude matters. Tune here.
+const SELECTION_WEIGHTS = { quality: 0.6, cost: 0.25, latency: 0.15 };
+
+// Rank in-budget candidates by a weighted blend of quality, cost, and latency.
+// Mirrors the engine's `pickBalanced` normalization (relative min/max across the
+// set; lower cost/latency and higher quality score better) but with weights
+// instead of equal thirds. A uniform metric contributes 0 to every candidate, so
+// it drops out of differentiation rather than dividing by zero.
+function pickBestValue(qualifying: Candidate[]): Candidate {
+  if (qualifying.length === 1) return qualifying[0];
+
+  const costs = qualifying.map((c) => c.cost);
+  const latencies = qualifying.map((c) => c.entry.avgLatencyMs);
+  const qualities = qualifying.map((c) => c.entry.qualityScore);
+
+  const minCost = Math.min(...costs);
+  const maxCost = Math.max(...costs);
+  const minLat = Math.min(...latencies);
+  const maxLat = Math.max(...latencies);
+  const minQual = Math.min(...qualities);
+  const maxQual = Math.max(...qualities);
+
+  const norm = (v: number, lo: number, hi: number) =>
+    hi === lo ? 0 : (v - lo) / (hi - lo);
+
+  let best = qualifying[0];
+  let bestScore = -Infinity;
+  for (const candidate of qualifying) {
+    const costScore = 1 - norm(candidate.cost, minCost, maxCost); // cheaper better
+    const latScore = 1 - norm(candidate.entry.avgLatencyMs, minLat, maxLat); // faster better
+    const qualScore = norm(candidate.entry.qualityScore, minQual, maxQual); // higher better
+    const score =
+      SELECTION_WEIGHTS.quality * qualScore +
+      SELECTION_WEIGHTS.cost * costScore +
+      SELECTION_WEIGHTS.latency * latScore;
+    if (score > bestScore) {
+      bestScore = score;
+      best = candidate;
+    }
+  }
+  return best;
 }

@@ -611,6 +611,14 @@ data: {"cost_usd":0.00021,"usage":{...},"routing":{...}}</code></pre>
 
   <p>Fails safe: if rules or provider keys can't be read (transient DB blip), routing
   falls back to goal / default selection instead of erroring the request.</p>
+
+  <div class="callout">
+    <strong>Cost-aware routing:</strong> if the org sets a <em>Max cost per request</em>
+    limit with cost-aware routing enabled, an <code>auto</code> pick that lands over
+    budget is re-routed to the best model that still fits — see
+    <a href="#guardrails" style="color:var(--accent)">cost-aware routing</a> under
+    Guardrails.
+  </div>
 </section>
 
 <!-- GUARDRAILS -->
@@ -650,9 +658,12 @@ PHASE 1 — SAFETY        (before routing — no provider/model needed yet)
 INTELLIGENT ROUTING     (resolve concrete provider + model)
    │
    ▼
+COST-AWARE ROUTING      (optional — model: "auto" only)
+   • over budget? → re-pick the best model that still fits (quality/cost/latency)
+   ▼
 PHASE 2 — USAGE         (after routing — needs the selected model)
    • Max cost per request   estimate with the chosen model's pricing → block
-   │   blocked → 400  + violation logged
+   │   blocked → 400  (only when NO model fits the budget) + violation logged
    ▼
 PROVIDER CALL
    │
@@ -672,8 +683,9 @@ flowchart TD
     CHK -->|"yes"| SAFETY["PHASE 1 — Safety\nPII · injection · keywords · max input tokens"]
     SAFETY -->|"block"| ERR1["403 / 400\n+ log violation"]
     SAFETY -->|"allow (maybe masked)"| ROUTE["Intelligent Routing"]
-    ROUTE --> USAGE["PHASE 2 — Usage\nmax cost per request"]
-    USAGE -->|"block"| ERR2["400\n+ log violation"]
+    ROUTE --> CA["Cost-aware routing\n(auto only): best model within budget"]
+    CA --> USAGE["PHASE 2 — Usage\nmax cost per request"]
+    USAGE -->|"block (no model fits budget)"| ERR2["400\n+ log violation"]
     USAGE -->|"allow"| CALL["Provider call"]
     CALL --> OUT["PHASE 3 — Output\nPII mask / block · stream: detect-only"]
     OUT --> RESP["Response"]
@@ -687,6 +699,68 @@ flowchart TD
     <em>after</em> routing — the estimate always uses the model actually selected.
   </div>
 
+  <h3>Cost-aware routing (best model within budget)</h3>
+  <p>By default the <strong>Max cost per request</strong> guardrail simply
+  <em>blocks</em> an over-budget request. With <strong>cost-aware routing</strong>
+  enabled, the gateway instead re-routes a <code>model: "auto"</code> request to the
+  <strong>best model that still fits the budget</strong> — and only blocks if none
+  qualifies. It runs <em>after</em> Intelligent Routing and <em>before</em> the
+  Max-cost guardrail, so the guardrail becomes the final safety net rather than the
+  first line of defence.</p>
+
+  <pre class="flow">model: "auto"  →  Intelligent Routing picks  gpt-5.5  ($0.40)
+     │
+     ▼
+Cost limit = $0.25.  Picked model is OVER budget.
+     │
+     ▼
+Cost-aware routing — among models that FIT the budget, rank by value:
+     gpt-5.5          $0.40   ❌ over budget (excluded)
+     claude-sonnet-4-6 $0.12  ✅ fits   (quality 89)
+     gpt-5.4-mini     $0.05   ✅ fits   (quality 84)
+     │
+     ▼
+Pick BEST value (quality 0.60 · cost 0.25 · latency 0.15), NOT the cheapest
+     │
+     ▼
+Resolved:  claude-sonnet-4-6   ✅  higher quality, still within budget
+           (picking the cheapest would have downgraded to gpt-5.4-mini)</pre>
+
+  <ul>
+    <li><strong>Best value, not cheapest</strong> — a weighted blend of quality, cost,
+    and latency over the in-budget candidates. Quality is weighted highest
+    (0.60 vs 0.25 + 0.15), so a stronger model that still fits beats a cheaper one.</li>
+    <li><strong>Compatible models only</strong> — a candidate must keep the request's
+    capabilities (vision when the prompt has images, tools when tools are defined) and
+    have a large enough context window.</li>
+    <li><strong>Auto only</strong> — applies solely to <code>model: "auto"</code>. A
+    request that names a concrete model is never swapped; it still blocks if over budget.</li>
+    <li><strong>Behavior preserved</strong> — if no candidate fits the budget, the
+    selection is left unchanged and the Max-cost guardrail blocks with the same
+    <code>400</code> as before.</li>
+    <li><strong>Zero overhead when off</strong> — it only runs when
+    <code>cost_aware_routing</code> is enabled <em>and</em> the routed model is over budget.</li>
+  </ul>
+
+  <p>Enable it on the same <code>max_cost_per_request</code> block. Optionally scope the
+  candidate set with <code>candidates</code> (each must be a routing-catalog model);
+  omit it to consider every model from your configured providers:</p>
+  <pre><code>"max_cost_per_request": {
+  "limit_usd": 0.25,
+  "cost_aware_routing": true,
+  "candidates": ["claude-sonnet-4-6", "gpt-5.4-mini"]   // optional
+}</code></pre>
+
+  <p>The chosen model is surfaced in the response <code>routing.reason</code> and logged
+  to <code>request_logs</code> (<code>routing_reason</code>), e.g.
+  <code>cost-aware: switched gpt-5.5 ($0.40) → claude-sonnet-4-6 (q89, $0.12 ≤ limit $0.25)</code>.</p>
+
+  <div class="callout">
+    Cost-aware routing reuses the <strong>same</strong> cost estimate the Max-cost
+    guardrail enforces, so the two can never disagree — a model it re-routes to is
+    guaranteed to pass the guardrail.
+  </div>
+
   <h3>The V1 guardrails</h3>
   <pre class="flow">Guardrail              Phase     Actions                       Notes
 ──────────────────────────────────────────────────────────────────────────────────────
@@ -697,8 +771,9 @@ Prompt injection       safety    disabled | warn | block       "ignore previous
 Keyword blocking       safety    disabled | warn | block       org-defined keyword list
 Max input tokens       safety    block                         reject when estimated
                                                                 input &gt; limit
-Max cost per request   usage     block                         reject when estimated
-                                                                cost &gt; limit (USD)</pre>
+Max cost per request   usage     block                         reject when estimated cost
+                                                                &gt; limit — or re-route, see
+                                                                "cost-aware routing" below</pre>
 
   <p><strong>Action meanings:</strong></p>
   <ul>
@@ -753,9 +828,12 @@ Provider sees:   "Email me at [REDACTED_EMAIL] or call [REDACTED_PHONE]"</pre>
     "prompt_injection": { "action": "block" },
     "keyword_blocking": { "action": "block", "keywords": ["confidential", "internal-only"] },
     "max_input_tokens": { "limit": 20000 },
-    "max_cost_per_request": { "limit_usd": 0.50 }
+    "max_cost_per_request": { "limit_usd": 0.50, "cost_aware_routing": true, "candidates": ["claude-sonnet-4-6", "gpt-5.4-mini"] }
   }
 }</code></pre>
+  <p><code>cost_aware_routing</code> and <code>candidates</code> are optional (see
+  <a href="#guardrails" style="color:var(--accent)">cost-aware routing</a> above);
+  omit them and the guardrail behaves as a plain over-budget block.</p>
 
   <h3>Violation logging</h3>
   <p>Every action (detect / warn / mask / block) is written to the

@@ -81,11 +81,12 @@ concrete model) and **fails open** when the model isn't priced.
 
 When `cost_aware_routing: true` **and** the request used `model: "auto"`, an
 over-limit request is **not** blocked outright. Before this guardrail runs, the
-router (`src/routing/cost-aware.ts`) tries cheaper candidate models and re-pins the
-cheapest that fits under `limit_usd` while preserving the request's capabilities
-(vision/tools/context). If a cheaper model is found, this guardrail then passes; if
-none qualifies, the selection is unchanged and the guardrail blocks exactly as
-before. `candidates` optionally constrains/orders the fallback set (each must be a
+router (`src/routing/cost-aware.ts`) re-pins the **best model that still fits** under
+`limit_usd` — ranked by a weighted blend of quality, cost, and latency (not the
+absolute cheapest) — while preserving the request's capabilities
+(vision/tools/context). If a qualifying model is found, this guardrail then passes;
+if none qualifies, the selection is unchanged and the guardrail blocks exactly as
+before. `candidates` optionally constrains the eligible set (each must be a
 routing-catalog model, validated at write time); omitted → the catalog (the org's
 configured providers). See [14 — Intelligent Routing](14-routing.md#cost-aware-routing--srcroutingcost-awarets).
 
