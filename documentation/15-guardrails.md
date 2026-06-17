@@ -64,9 +64,30 @@ The `config` shape (each block independent; absent or `action:"disabled"` = off)
   "prompt_injection": { "action": "warn"|"block" },
   "keyword_blocking": { "action": "warn"|"block", "keywords": ["..."] },
   "max_input_tokens": { "limit": 20000 },
-  "max_cost_per_request": { "limit_usd": 0.50 }
+  "max_cost_per_request": {
+    "limit_usd": 0.50,
+    "cost_aware_routing": false,        // opt-in; see below
+    "candidates": ["gpt-4o-mini", "claude-haiku-4-5"]  // optional, catalog models only
+  }
 }
 ```
+
+### `max_cost_per_request` & Cost-Aware Routing
+
+The guardrail estimates the request's cost **before** the provider call
+(`estimateRequestCostUsd`, `src/lib/cost-estimate.ts`) and blocks (HTTP 400) when
+it exceeds `limit_usd`. It runs in the **usage** phase (after routing resolves the
+concrete model) and **fails open** when the model isn't priced.
+
+When `cost_aware_routing: true` **and** the request used `model: "auto"`, an
+over-limit request is **not** blocked outright. Before this guardrail runs, the
+router (`src/routing/cost-aware.ts`) tries cheaper candidate models and re-pins the
+cheapest that fits under `limit_usd` while preserving the request's capabilities
+(vision/tools/context). If a cheaper model is found, this guardrail then passes; if
+none qualifies, the selection is unchanged and the guardrail blocks exactly as
+before. `candidates` optionally constrains/orders the fallback set (each must be a
+routing-catalog model, validated at write time); omitted → the catalog (the org's
+configured providers). See [14 — Intelligent Routing](14-routing.md#cost-aware-routing--srcroutingcost-awarets).
 
 ## Violations (`guardrail_violations` table)
 
