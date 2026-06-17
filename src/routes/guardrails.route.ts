@@ -2,6 +2,7 @@ import { Router, Request, Response, NextFunction } from "express";
 import { z } from "zod";
 import { requireOrg } from "../middleware/clerk-auth";
 import { guardrailConfigSchema } from "../guardrails/types";
+import { isCatalogModel } from "../routing/catalog";
 import {
   getGuardrailSettings,
   upsertGuardrailSettings,
@@ -12,7 +13,22 @@ const router = Router();
 
 const putBodySchema = z.object({
   enabled: z.boolean(),
-  config: guardrailConfigSchema,
+  // Reject cost-aware candidate models that aren't in the routing catalog — a
+  // stale/typo'd name would silently never qualify. Same pattern as routing-rule
+  // action validation. Schema-level shape is enforced by guardrailConfigSchema.
+  config: guardrailConfigSchema.superRefine((cfg, ctx) => {
+    const candidates = cfg.max_cost_per_request?.candidates;
+    if (!candidates) return;
+    candidates.forEach((model, i) => {
+      if (!isCatalogModel(model)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["max_cost_per_request", "candidates", i],
+          message: `Unknown model "${model}" — not in the routing catalog`,
+        });
+      }
+    });
+  }),
 });
 
 const violationsQuerySchema = z.object({

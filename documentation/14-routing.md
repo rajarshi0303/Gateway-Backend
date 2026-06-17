@@ -77,6 +77,46 @@ heuristic — good enough for a `prompt_tokens` rule threshold, **not** for bill
 It's computed lazily: only when at least one active rule has a `prompt_tokens`
 condition, so a typical `auto` request never pays the `JSON.stringify` cost.
 
+## Cost-Aware Routing — `src/routing/cost-aware.ts`
+
+An opt-in extension that runs **after** `resolveRoute` picks a model and **before**
+the attempt list is built. Instead of letting the `max_cost_per_request` usage
+guardrail block an over-budget `model: "auto"` request outright, it re-pins the
+**best model that still fits** under the limit — ranked by a weighted blend of
+quality, cost, and latency (not the absolute cheapest).
+
+- **Scope:** only `model: "auto"` requests. An explicitly-requested concrete model
+  is never swapped — it keeps the original guardrail-block behavior.
+- **Config** lives with the guardrail it relates to (the limit and the over-limit
+  behavior are coupled): `max_cost_per_request` in the org guardrail config (see
+  [the guardrails doc](#) / `src/guardrails/types.ts`):
+  - `cost_aware_routing: true` — enable (absent/false → skipped, **zero overhead**).
+  - `candidates?: string[]` — optional ordered candidate models (each must be a
+    catalog model, validated at write time). Omitted → candidates derive from the
+    catalog (the org's configured providers).
+- **Selection** (`selectCostAwareModel`):
+  1. Estimate the picked model's cost (shared helper `estimateRequestCostUsd`,
+     `src/lib/cost-estimate.ts` — the **same** estimate the guardrail enforces, so
+     they can't disagree). If it already fits, do nothing.
+  2. Build candidates (configured list or catalog), restricted to the org's
+     configured providers, excluding the picked model.
+  3. Drop candidates that can't serve the request: missing a required capability
+     (vision when the prompt has images, tools when tools/functions are defined)
+     or whose `contextWindow` is below the estimated input.
+  4. Estimate each remaining candidate; keep those `≤ limit_usd`.
+  5. Among the in-budget candidates, pick the **best value** — a weighted score
+     (`pickBestValue`) over relative quality / cost / latency, mirroring the engine's
+     `pickBalanced` normalization but with quality-leaning weights
+     (`SELECTION_WEIGHTS = quality 0.60, cost 0.25, latency 0.15`). So a stronger
+     model that still fits beats a cheaper, lower-quality one.
+  6. If none qualifies, return the selection **unchanged** — the `max_cost_per_request`
+     guardrail then blocks exactly as before.
+- **Provider-agnostic & fallback-safe:** it only re-pins the primary model (like
+  the routing engine); `buildAttemptList`/`executeWithFallback` are unchanged.
+- **Observability:** on a swap, the reason is appended to `routing_reason` (the
+  swap is also visible as `requested_model` vs resolved `model`). `routing_goal`
+  keeps the original goal. No `guardrail_violations` row — a swap is a success.
+
 ## Routing rules — `routing_rules` table
 
 Org-wide, stored via `src/services/routing-rules.service.ts`, CRUD'd through
