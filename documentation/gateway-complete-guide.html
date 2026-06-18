@@ -114,6 +114,7 @@
   <a href="#routing">Intelligent Routing</a>
   <a href="#guardrails">Guardrails</a>
   <a href="#cost-governance">Cost Governance</a>
+  <a href="#cost-forecast">Cost Forecast</a>
   <a href="#fallback">Fallback</a>
   <a href="#streaming">Streaming</a>
   <a href="#cost">Cost Formula</a>
@@ -1315,6 +1316,193 @@ HTTP 403
     <strong>Environment:</strong> <code>RESEND_API_KEY</code> and
     <code>RESEND_FROM_EMAIL</code> are both optional — budget alert emails are disabled (and
     a single warning is logged) when either is absent. Everything else works without them.
+  </div>
+</section>
+
+<!-- COST FORECAST -->
+<section id="cost-forecast">
+  <h2>Cost Forecast (Spend Prediction)</h2>
+
+  <div class="summary">
+    Cost Forecast projects an organization's <strong>month-end spend</strong> before the month
+    is over. Once a day a background <strong>sweep</strong> reads each org's request history,
+    computes a projected total — a dependable <strong>run-rate</strong> plus a
+    <strong>trend</strong> regression — and stores a <strong>daily snapshot</strong>. The
+    dashboard reads that snapshot; and when forecast alerts are enabled, the sweep emails admins
+    the moment they're <strong>projected</strong> to cross a threshold — a warning days before
+    actual spend would reach the target. It is the forward-looking companion to
+    <a href="#cost-governance">Cost Governance</a>.
+  </div>
+
+  <p>Where budgets <em>react</em> to spend already booked, the forecast <em>predicts</em> where
+  you're headed. It is <strong>org-level with a provider/model breakdown</strong>, reuses the
+  cost data already in <code>request_logs</code>, and adds <strong>no work to the request hot
+  path</strong> — all computation happens in the daily sweep.</p>
+
+  <div class="callout">
+    <strong>Shared with Cost Governance.</strong> The forecast reuses the org's
+    <code>org_budgets</code> settings — <code>monthly_limit_usd</code> as the spend target and
+    <code>alert_thresholds</code> for proactive alerts. Configure them on the Cost Governance page;
+    no separate forecast config is needed.
+  </div>
+
+  <h3>Where it sits — a daily sweep, not the request path</h3>
+  <p>Unlike the budget check (which runs inline on every request), the forecast runs once a day
+  in the background:</p>
+
+  <pre class="flow">node-cron (daily, 06:00 UTC)
+   │
+   ▼
+runForecastSweep()        for each organization:
+   │
+   ├─ cost_forecast(org, period_start, lookback)   SQL function — one range scan
+   │      → spend so far, run-rate, trend, confidence, by_provider, by_model
+   │
+   ├─ read budget settings (org_budgets)   target + alert thresholds
+   │      → projected % of budget, overage, threshold cross-dates
+   │
+   ├─ UPSERT cost_forecasts                         one snapshot row per org per day
+   │
+   └─ projected to cross a NEW threshold?           (forecast alerts enabled only)
+          → record forecast_alert + email admins    (once per threshold per period)
+   ▼
+Dashboard reads the latest snapshot  (no recompute)</pre>
+
+  <div class="diagram">
+    <pre class="mermaid">
+flowchart TD
+    CRON["node-cron\n(daily, UTC)"] --> SWEEP["runForecastSweep()"]
+    SWEEP --> FN["cost_forecast(org,…)\nrun-rate + trend"]
+    FN --> SKIP{"spend this\nmonth > 0?"}
+    SKIP -->|"no"| NEXT["skip org"]
+    SKIP -->|"yes"| SNAP["UPSERT cost_forecasts\n(daily snapshot)"]
+    SNAP --> DASH[("Dashboard reads\nlatest snapshot")]
+    SNAP --> BUD{"forecast alerts on &amp;\nprojected to cross\na new threshold?"}
+    BUD -->|"no"| DONE["done"]
+    BUD -->|"yes"| ALERT["forecast_alert\n+ email admins"]
+    </pre>
+  </div>
+
+  <h3>The two projections</h3>
+  <p>Both are computed from spend so far this month; the panel shows the more trustworthy one
+  and labels which:</p>
+  <pre class="flow">run-rate (the floor)
+     daily_avg   = spend_to_date / days_elapsed
+     projected   = daily_avg × days_in_month             flat extrapolation
+
+trend (regression)
+     fit a least-squares line over a DENSE trailing daily-spend series
+     (default 30 days; quiet days count as $0), then sum the predicted
+     spend for each remaining day of the month, clamped ≥ spend_to_date
+
+chosen = trend      when confidence ≥ medium and a slope was fitted
+         run-rate   otherwise</pre>
+
+  <p>Confidence reflects how much history backs the projection — thin data is surfaced
+  honestly, never dressed up as precise:</p>
+  <pre class="flow">high     ≥ 14 days with data AND a good regression fit (r² ≥ 0.5)   → trend
+medium   ≥ 7 days with data                                        → trend
+low      sparse history, or the 1st of the month                   → run-rate</pre>
+
+  <h3>Architecture — function, snapshot table, dedup</h3>
+  <p>One read-only SQL function (migration <code>026</code>) and one snapshot table plus two small
+  extensions to Cost Governance's tables (migration <code>027</code>). Settings are shared with
+  Cost Governance — no additional settings table. <code>request_logs</code> stays the source of
+  truth — the function only reads it:</p>
+
+  <pre class="flow">cost_forecast(p_org_id, p_period_start, p_lookback_days)   STABLE, read-only   (026)
+   • aggregates over the (clerk_org_id, started_at) range scan — same as analytics
+   • target-agnostic: returns the projection only; target comparison lives in the sweep
+   • returns one JSON blob (below)
+
+cost_forecasts    (one snapshot per org per day — the dashboard read source)     (027)
+   PK (clerk_org_id, snapshot_date) · period_start
+   spend_to_date · projected_eom_runrate · projected_eom_trend · projected_eom_chosen
+   daily_avg · method · confidence
+   monthly_limit_usd · projected_pct_of_budget · projected_overage_usd  (from org_budgets;
+                                                   null when no budget configured)
+   forecast_cross_dates jsonb   { "80": "2026-06-21", "100": "2026-06-29" }
+   breakdown jsonb              { by_provider:[…], by_model:[…] }
+
+budget_actions.action      + 'forecast_alert'    (shares the Recent-alerts widget)  (027)
+budget_periods.forecast_alerts_sent jsonb         per-period dedup (sibling of       (027)
+                                                   alerts_sent; fires each once)</pre>
+
+  <p>The function returns a single JSON object:</p>
+  <pre><code>{
+  "period_start": "2026-06-01",
+  "spend_to_date": 312.40,
+  "days_elapsed": 18, "days_in_month": 30,
+  "daily_avg": 17.35,
+  "projected_runrate": 520.70,
+  "projected_trend": 480.20,
+  "projected_chosen": 480.20,
+  "method": "trend",
+  "confidence": "high",
+  "by_provider": [{ "provider": "openai", "spend_to_date": 300.0, "projected_chosen": 461.1 }],
+  "by_model":    [{ "model": "gpt-4o",   "spend_to_date": 290.0, "projected_chosen": 445.7 }]
+}</code></pre>
+  <div class="callout">
+    <strong>The parts always sum to the whole.</strong> Each provider/model projection is the
+    org's chosen projection distributed in proportion to that group's spend so far, so the
+    breakdown reconciles exactly to the headline number.
+  </div>
+
+  <h3>Proactive alerts (projected overage)</h3>
+  <p>When the org has an enabled Cost Governance budget, the sweep compares the projection to the
+  budget's <code>alert_thresholds</code>. The first time the org is <em>projected</em> to reach a
+  threshold this month, it records a <code>forecast_alert</code> action and emails the org admins
+  — reusing the exact Cost Governance alert path (<code>getOrgAdminEmails</code> + the
+  best-effort Resend wrapper). Configure the target and thresholds on the Cost Governance page.</p>
+  <pre class="flow">projected % of target ≥ threshold T   AND   T ∉ budget_periods.forecast_alerts_sent
+     │
+     ├─ append T to forecast_alerts_sent            (each forecast threshold alerts once/period)
+     ├─ INSERT budget_actions (forecast_alert, T)    (appears in "Recent alerts &amp; actions")
+     └─ email org admins once (highest new T)        "projected to reach 90% by Jun 27"</pre>
+  <div class="callout">
+    <strong>Separate from actual-spend alerts.</strong> <code>forecast_alerts_sent</code> dedups
+    the <em>projected</em> alerts; <code>alerts_sent</code> dedups the <em>actual</em> ones. You
+    can get a forecast warning early in the month and the real threshold alert later — each at
+    most once per period.
+  </div>
+
+  <h3>Scheduling (node-cron, in-process)</h3>
+  <p>The sweep is scheduled in-process with <code>node-cron</code>, started after the pricing
+  cache loads and stopped on shutdown. Disabled by default — it runs only when
+  <code>FORECAST_SWEEP_ENABLED=true</code>. An in-flight guard skips a tick if the previous
+  sweep is still running.</p>
+  <div class="callout warn">
+    <strong>Run on a single instance.</strong> The forecast-alert dedup is a read-modify-write,
+    not cross-instance atomic like <code>increment_org_spend</code>. Under multiple instances the
+    sweep would run on each → duplicate alert emails (snapshots stay idempotent via the upsert).
+    Enable <code>FORECAST_SWEEP_ENABLED</code> on exactly one instance.
+  </div>
+
+  <h3>Dashboard</h3>
+  <p>A dedicated <strong>Cost Forecast</strong> page (<code>/dashboard/forecast</code>,
+  admin-only, with its own sidebar entry) shows the <strong>Spend forecast</strong> panel:
+  projected month-end spend, percent of budget target, projected overage/headroom, a confidence +
+  method note, a threshold cross-date callout, and per-provider + per-model breakdowns. It reads
+  the latest snapshot via <code>GET /api/budgets/forecast</code> (a direct service-role read,
+  mirroring billing history) — it never recomputes, and shows explicit loading / empty / error
+  states until the first snapshot exists. Budget target and alert thresholds are configured on the
+  <strong>Cost Governance</strong> page (<code>/dashboard/cost-governance</code>).</p>
+
+  <h3>Configuration (environment)</h3>
+  <pre><code>FORECAST_SWEEP_ENABLED   true | false   (default false — feature is off until set)
+FORECAST_SWEEP_CRON      cron expr      (default "0 6 * * *" — 06:00 UTC daily)
+FORECAST_LOOKBACK_DAYS   integer        (default 30 — trailing window for the trend)</code></pre>
+  <div class="callout">
+    <strong>Reuses budget email config.</strong> Forecast alerts go through the same Resend
+    wrapper as budget alerts; if <code>RESEND_API_KEY</code> / <code>RESEND_FROM_EMAIL</code> are
+    unset, snapshots and the dashboard still work and the <code>forecast_alert</code> audit rows
+    are still written — only the emails are skipped.
+  </div>
+
+  <div class="callout warn">
+    <strong>It's a projection, refreshed daily.</strong> The spend-to-date behind a forecast can
+    be up to a day old; for authoritative current spend use the Cost Governance budget status. A
+    brand-new org or month shows nothing until usage accumulates and the first sweep runs.
   </div>
 </section>
 

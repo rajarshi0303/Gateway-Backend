@@ -24,6 +24,16 @@ const envSchema = z.object({
   // either is absent (budget enforcement never depends on email delivery).
   RESEND_API_KEY: z.string().optional(),
   RESEND_FROM_EMAIL: z.string().email().optional(),
+
+  // Cost forecast sweep (daily, in-process node-cron). Disabled by default; enable
+  // on exactly ONE instance (the dedup is not cross-instance atomic — see
+  // cost-forecast.service.ts). FORECAST_SWEEP_CRON is a standard cron expression.
+  FORECAST_SWEEP_ENABLED: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
+  FORECAST_SWEEP_CRON: z.string().default("0 6 * * *"), // 06:00 UTC daily
+  FORECAST_LOOKBACK_DAYS: z.coerce.number().int().positive().default(30),
 });
 
 const parsed = envSchema.safeParse(process.env);
