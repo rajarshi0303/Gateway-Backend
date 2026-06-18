@@ -162,11 +162,17 @@ async function processOrg(orgId: string, periodStart: string): Promise<{ snapsho
   const projectedChosen = Number(f.projected_chosen ?? 0);
 
   // Target-relative fields: shared with Cost Governance — use the org's budget
-  // monthly_limit_usd and alert_thresholds. Null when no budget is configured.
-  const budget = await getBudgetSettings(orgId);
+  // monthly_limit_usd and alert_thresholds. Null when no budget is configured or
+  // when the DB lookup fails (fail-open so a transient error never drops the snapshot).
+  let budget: Awaited<ReturnType<typeof getBudgetSettings>> | null = null;
+  try {
+    budget = await getBudgetSettings(orgId);
+  } catch (err) {
+    console.error(`Failed to read budget settings for org ${orgId}:`, err);
+  }
   const enabled =
-    budget.enabled && budget.monthly_limit_usd != null && budget.monthly_limit_usd > 0;
-  const limit = enabled ? (budget.monthly_limit_usd as number) : null;
+    budget != null && budget.enabled && budget.monthly_limit_usd != null && budget.monthly_limit_usd > 0;
+  const limit = enabled ? (budget!.monthly_limit_usd as number) : null;
 
   let pct: number | null = null;
   let overage: number | null = null;
@@ -179,7 +185,7 @@ async function processOrg(orgId: string, periodStart: string): Promise<{ snapsho
       dailyAvg,
       daysInMonth: Number(f.days_in_month),
       monthlyLimit: limit,
-      thresholds: budget.alert_thresholds,
+      thresholds: budget?.alert_thresholds ?? [],
     });
   }
 
@@ -210,7 +216,7 @@ async function processOrg(orgId: string, periodStart: string): Promise<{ snapsho
   }
 
   // Proactive alerts: thresholds the org is PROJECTED to cross, not yet alerted.
-  if (limit == null || pct == null) return { snapshot: true, alerts: 0 };
+  if (limit == null || pct == null || budget == null) return { snapshot: true, alerts: 0 };
   const projectedCrossed = budget.alert_thresholds.filter((t) => pct! >= t);
   if (projectedCrossed.length === 0) return { snapshot: true, alerts: 0 };
 
