@@ -26,8 +26,12 @@ reconciliation.
   `alerts_sent` (jsonb array of thresholds already alerted this period),
   `over_budget`. `period_start` is the first day of the calendar month (UTC). A
   new month lazily creates a fresh row — historical rows are never modified.
+  Migration `027` adds `forecast_alerts_sent` (sibling dedup array used by the
+  forecast sweep, see [Cost Forecast](17-cost-forecast.md)).
 - **`budget_actions`** — audit trail (`alert_sent` | `fallback_applied` |
-  `request_blocked`), powers the dashboard "Recent Alerts" widget.
+  `request_blocked` | `forecast_alert`), powers the dashboard "Recent Alerts"
+  widget. `forecast_alert` is added by the forecast sweep (migration `027`, see
+  [Cost Forecast](17-cost-forecast.md)).
 - **`request_logs`** gains `budget_limit_usd`, `budget_usage_percent`,
   `budget_policy`, `budget_action` (all null for orgs without budgets enabled).
 - **RPC `increment_org_spend(...)`** — atomically adds a request's cost to the

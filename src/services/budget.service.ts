@@ -265,7 +265,7 @@ function budgetAlertHtml(p: {
 export async function recordBudgetAction(params: {
   orgId: string;
   periodStart: string;
-  action: "alert_sent" | "fallback_applied" | "request_blocked";
+  action: "alert_sent" | "fallback_applied" | "request_blocked" | "forecast_alert";
   threshold?: number;
   detail?: string;
 }): Promise<void> {
@@ -300,7 +300,7 @@ export function recordSpendInBackground(params: {
 export function recordBudgetActionInBackground(params: {
   orgId: string;
   periodStart: string;
-  action: "alert_sent" | "fallback_applied" | "request_blocked";
+  action: "alert_sent" | "fallback_applied" | "request_blocked" | "forecast_alert";
   threshold?: number;
   detail?: string;
 }): void {

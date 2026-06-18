@@ -16,6 +16,8 @@ import openaiModelsRouter from "./routes/openai-models.route";
 import pricingSyncRouter from "./routes/pricing-sync.route";
 import { loadPricingCache } from "./services/pricing.service";
 import { drainBackgroundTasks } from "./lib/background-tasks";
+import { startForecastCron } from "./jobs/forecast-cron";
+import type { ScheduledTask } from "node-cron";
 
 const app = express();
 
@@ -113,6 +115,7 @@ app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
 const SHUTDOWN_DRAIN_MS = 5_000;
 let shuttingDown = false;
 let server: ReturnType<typeof app.listen>;
+let forecastCron: ScheduledTask | null = null;
 
 async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return; // ignore a second signal
@@ -120,6 +123,8 @@ async function shutdown(signal: string): Promise<void> {
   console.log(
     `${signal} received: closing server and draining background tasks...`,
   );
+  // Stop the forecast scheduler so no new sweep starts mid-shutdown.
+  forecastCron?.stop();
   // Stop accepting new connections; existing ones are allowed to finish (or are
   // cut off when we exit below). We don't await the callback — the drain window
   // is the authoritative shutdown bound.
@@ -135,6 +140,10 @@ async function start(): Promise<void> {
   // have data from the first request. Failure is non-fatal — the server still
   // starts and falls back to per-request DB lookups.
   await loadPricingCache();
+
+  // Daily cost-forecast sweep (no-op unless FORECAST_SWEEP_ENABLED). Started after
+  // the pricing cache so cost calculations have data; stopped on shutdown.
+  forecastCron = startForecastCron();
 
   server = app.listen(env.PORT, () => {
     console.log(`Server running on http://localhost:${env.PORT}`);

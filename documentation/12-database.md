@@ -28,6 +28,7 @@ Reference for the Postgres (Supabase) schema, migration conventions, and indexes
 | `routing_rules` | 019 | org-wide `model: "auto"` routing rules | cascade |
 | `model_pricing` | 021 | per-token rates synced from LiteLLM registry | — |
 | `pricing_sync_logs` | 021 | audit log for each pricing sync run | — |
+| `cost_forecasts` | 027 | daily spend-forecast snapshot per org | cascade |
 
 ## `request_logs` (current shape)
 PK `id` uuid. Tenant `clerk_org_id` (FK cascade), `clerk_user_id` (FK set null).
@@ -88,6 +89,11 @@ index would mostly store nulls.
 - `set_updated_at()` — trigger fn (001).
 - `analytics_overview(...)` — the dashboard aggregation RPC (016→021); see
   [07-analytics.md](07-analytics.md).
+- `cost_forecast(p_org_id, p_period_start, p_lookback_days)` — STABLE,
+  read-only month-end spend projection (run-rate + regression), migration 026.
+  The forecast sweep persists snapshots to `cost_forecasts` and dedups its alerts
+  via `budget_periods.forecast_alerts_sent` (027); see
+  [17-cost-forecast.md](17-cost-forecast.md).
 
 ## Referential integrity highlights
 - `organizations.created_by` → `users` **restrict** (can't delete a founding
