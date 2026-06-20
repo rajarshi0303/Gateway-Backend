@@ -1,6 +1,9 @@
 import cron, { ScheduledTask } from "node-cron";
 import { env } from "../config/env";
 import { runForecastSweep } from "../services/cost-forecast.service";
+import { createLogger } from "../lib/logger";
+
+const log = createLogger();
 
 // Daily in-process scheduler for the cost-forecast sweep. Disabled unless
 // FORECAST_SWEEP_ENABLED is true, and intended to run on a SINGLE instance (the
@@ -13,7 +16,7 @@ let running = false;
 
 async function tick(): Promise<void> {
   if (running) {
-    console.warn("Forecast sweep skipped: previous run still in progress.");
+    log.warn("forecast", "Sweep skipped: previous run still in progress");
     return;
   }
   running = true;
@@ -21,7 +24,7 @@ async function tick(): Promise<void> {
     await runForecastSweep();
   } catch (err) {
     // runForecastSweep is best-effort and shouldn't throw, but guard the timer.
-    console.error("Forecast sweep failed:", err);
+    log.error("forecast", "Sweep failed", { error: err instanceof Error ? err.message : String(err) });
   } finally {
     running = false;
   }
@@ -34,19 +37,17 @@ async function tick(): Promise<void> {
  */
 export function startForecastCron(): ScheduledTask | null {
   if (!env.FORECAST_SWEEP_ENABLED) {
-    console.log("Forecast sweep is disabled (FORECAST_SWEEP_ENABLED=false).");
+    log.info("forecast", "Sweep is disabled (FORECAST_SWEEP_ENABLED=false)");
     return null;
   }
   if (!cron.validate(env.FORECAST_SWEEP_CRON)) {
-    console.error(
-      `Invalid FORECAST_SWEEP_CRON "${env.FORECAST_SWEEP_CRON}"; forecast sweep not scheduled.`,
-    );
+    log.error("forecast", "Invalid FORECAST_SWEEP_CRON; sweep not scheduled", { cron: env.FORECAST_SWEEP_CRON });
     return null;
   }
 
   const task = cron.schedule(env.FORECAST_SWEEP_CRON, () => void tick(), {
     timezone: "UTC",
   });
-  console.log(`Forecast sweep scheduled (cron "${env.FORECAST_SWEEP_CRON}", UTC).`);
+  log.info("forecast", "Sweep scheduled (UTC)", { cron: env.FORECAST_SWEEP_CRON });
   return task;
 }

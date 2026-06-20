@@ -1,4 +1,7 @@
 import { supabase } from "../config/supabase";
+import { createLogger } from "../lib/logger";
+
+const log = createLogger();
 
 export interface ModelPricingRow {
   model_name: string;
@@ -33,21 +36,21 @@ async function loadFromDb(): Promise<Map<string, ModelPricingRow>> {
 }
 
 export async function loadPricingCache(): Promise<void> {
-  console.log("[pricing] Loading pricing cache...");
+  log.info("pricing", "Loading pricing cache");
   try {
     pricingCache = await loadFromDb();
-    console.log(`[pricing] Pricing cache loaded (${pricingCache.size} models)`);
+    log.info("pricing", "Pricing cache loaded", { models: pricingCache.size });
   } catch (err) {
-    console.error("[pricing] Failed to load pricing cache:", err);
+    log.error("pricing", "Failed to load pricing cache", { error: err instanceof Error ? err.message : String(err) });
     // Non-fatal: server still starts; per-request lookups fall through to DB.
   }
 }
 
 export async function refreshPricingCache(): Promise<void> {
-  console.log("[pricing-sync] Refreshing pricing cache");
+  log.info("pricing", "Refreshing pricing cache");
   const map = await loadFromDb();
   pricingCache = map;
-  console.log(`[pricing-sync] Pricing cache refreshed (${pricingCache.size} models)`);
+  log.info("pricing", "Pricing cache refreshed", { models: pricingCache.size });
 }
 
 // Synchronous Map-only lookup — no DB fallback. Used by the routing engine
@@ -64,7 +67,7 @@ export async function getModelPricing(modelName: string): Promise<ModelPricingRo
   if (cached) return cached;
 
   // 2. Cache miss — query DB and warm the cache for next time.
-  console.log(`[pricing] Cache miss: ${modelName}`);
+  log.info("pricing", "Cache miss", { model: modelName });
   try {
     const { data, error } = await supabase
       .from("model_pricing")
@@ -73,16 +76,16 @@ export async function getModelPricing(modelName: string): Promise<ModelPricingRo
       .single();
 
     if (error || !data) {
-      console.log(`[pricing] No pricing found for model: ${modelName}`);
+      log.warn("pricing", "No pricing found for model", { model: modelName });
       return null;
     }
 
     const row = data as ModelPricingRow;
-    console.log(`[pricing] DB fallback hit: ${modelName}`);
+    log.info("pricing", "DB fallback hit", { model: modelName });
     pricingCache.set(modelName, row);
     return row;
   } catch {
-    console.log(`[pricing] No pricing found for model: ${modelName}`);
+    log.warn("pricing", "No pricing found for model", { model: modelName });
     return null;
   }
 }

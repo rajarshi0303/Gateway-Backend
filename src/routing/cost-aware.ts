@@ -22,6 +22,8 @@ import { MODEL_CATALOG, getCatalogEntry, type CatalogEntry } from "./catalog";
 import { estimatePromptTokens } from "./estimate-tokens";
 import { estimateRequestCostUsd } from "../lib/cost-estimate";
 import { getConfiguredProviders } from "../services/org-settings.service";
+import type { StepLogger } from "../lib/logger";
+import { createLogger } from "../lib/logger";
 
 export interface CostAwareInput {
   orgId: string;
@@ -32,6 +34,9 @@ export interface CostAwareInput {
   limitUsd: number;
   // Optional configured override; when omitted candidates derive from the catalog.
   candidates?: string[];
+  // Scoped request logger for the detailed cost-aware trace. Optional so
+  // non-route callers/tests need not supply one.
+  log?: StepLogger;
 }
 
 export interface CostAwareResult {
@@ -86,6 +91,7 @@ export async function selectCostAwareModel(
   input: CostAwareInput,
 ): Promise<CostAwareResult> {
   const { selected, body, content, limitUsd } = input;
+  const log = input.log ?? createLogger();
 
   const unchanged: CostAwareResult = {
     provider: selected.provider,
@@ -103,7 +109,25 @@ export async function selectCostAwareModel(
     body,
     content,
   });
-  if (selectedCost === null || selectedCost <= limitUsd) return unchanged;
+  if (selectedCost === null) {
+    log.info("cost-routing", "Selected model unpriced — deferring to guardrail", {
+      model: selected.model,
+    });
+    return unchanged;
+  }
+  if (selectedCost <= limitUsd) {
+    log.info("cost-routing", "Selected model within cost limit", {
+      model: selected.model,
+      estUsd: selectedCost,
+      limitUsd,
+    });
+    return unchanged;
+  }
+  log.info("cost-routing", "Selected model over cost limit — searching cheaper candidates", {
+    model: selected.model,
+    estUsd: selectedCost,
+    limitUsd,
+  });
 
   // 2. Build the candidate set, restricted to providers the org can actually call.
   const configured = await getConfiguredProviders(input.orgId);
@@ -131,6 +155,12 @@ export async function selectCostAwareModel(
       satisfies(e, need) &&
       inputTokens <= e.contextWindow,
   );
+  log.info("cost-routing", "Capability-filtered candidates", {
+    remaining: candidates.length,
+    needVision: need.vision,
+    needTools: need.tools,
+    inputTokens,
+  });
 
   // 4. Estimate each candidate's actual cost; keep those within the limit. Skip
   //    candidates with unknown pricing (null).
@@ -146,11 +176,27 @@ export async function selectCostAwareModel(
     qualifying.push({ entry, cost });
   }
 
-  if (qualifying.length === 0) return unchanged; // none fit → guardrail blocks.
+  if (qualifying.length === 0) {
+    log.warn("cost-routing", "No candidate fits cost limit — guardrail will block", {
+      limitUsd,
+      consideredCandidates: candidates.length,
+    });
+    return unchanged; // none fit → guardrail blocks.
+  }
+  log.info("cost-routing", "In-budget candidates found", {
+    qualifying: qualifying.length,
+    limitUsd,
+  });
 
   // 5. Among the in-budget candidates, pick the best value (weighted quality /
   //    cost / latency), not the absolute cheapest.
   const best = pickBestValue(qualifying);
+  log.info("cost-routing", "Best-value candidate selected", {
+    provider: best.entry.provider,
+    model: best.entry.model,
+    estUsd: best.cost,
+    qualityScore: best.entry.qualityScore,
+  });
 
   return {
     provider: best.entry.provider,

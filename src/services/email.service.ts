@@ -1,5 +1,8 @@
 import { Resend } from "resend";
 import { env } from "../config/env";
+import { createLogger } from "../lib/logger";
+
+const log = createLogger();
 
 // Thin Resend wrapper for budget alert emails. Email is strictly best-effort:
 // budget enforcement (blocking / fallback / spend tracking) must NEVER depend on
@@ -13,9 +16,7 @@ let warnedMissingConfig = false;
 function getClient(): Resend | null {
   if (!env.RESEND_API_KEY || !env.RESEND_FROM_EMAIL) {
     if (!warnedMissingConfig) {
-      console.warn(
-        "Resend is not configured (RESEND_API_KEY / RESEND_FROM_EMAIL missing); budget alert emails are disabled.",
-      );
+      log.warn("email", "Resend not configured — skipping email", {});
       warnedMissingConfig = true;
     }
     return null;
@@ -45,9 +46,9 @@ export async function sendBudgetAlertEmail(params: {
       html: params.html,
     });
     if (error) {
-      console.error("Failed to send budget alert email:", error);
+      log.error("email", "Failed to send budget alert email", { error: error.message });
     }
   } catch (err) {
-    console.error("Unexpected error sending budget alert email:", err);
+    log.error("email", "Unexpected error sending budget alert email", { error: err instanceof Error ? err.message : String(err) });
   }
 }

@@ -1,3 +1,5 @@
+import { createLogger } from "./logger";
+
 // Tracker for detached "fire-and-forget" work (currently the request_logs
 // writes scheduled off the proxy hot path). Bare `void promise.catch(...)` has
 // two failure modes this module closes:
@@ -19,6 +21,8 @@
 // is widely enabled (entries are larger) or up for very high steady throughput.
 const MAX_CONCURRENT = 200;
 
+const log = createLogger();
+
 let inFlight = 0;
 let dropped = 0;
 const pending = new Set<Promise<void>>();
@@ -38,9 +42,7 @@ export function runBackgroundTask(
     // Surface the first drop and then periodically, so silent loss under a DB
     // stall is observable without flooding the log.
     if (dropped === 1 || dropped % 100 === 0) {
-      console.error(
-        `background task dropped: ${inFlight} in flight (cap ${MAX_CONCURRENT}); ${dropped} dropped since start`,
-      );
+      log.error("background", "Task dropped", { inFlight, cap: MAX_CONCURRENT, dropped });
     }
     return;
   }

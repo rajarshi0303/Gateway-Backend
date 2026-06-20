@@ -206,6 +206,29 @@ export function extractRateLimitSnapshot(
   return Object.keys(snapshot).length > 0 ? snapshot : null;
 }
 
+// Flatten a snapshot into scalar log fields for the `[rate-limit]` trace line.
+// Only the operationally useful numbers (the most-restrictive remaining/limit
+// per family + retry-after) — never the full nested object (the logger takes
+// scalars only). Returns {} for a null/empty snapshot so the caller can spread
+// it unconditionally.
+export function rateLimitLogFields(
+  snapshot: RateLimitSnapshot | null,
+): Record<string, number> {
+  if (!snapshot) return {};
+  const fields: Record<string, number> = {};
+  if (snapshot.retryAfterSeconds !== undefined)
+    fields.retryAfterSeconds = snapshot.retryAfterSeconds;
+  if (snapshot.requests?.remaining !== undefined)
+    fields.requestsRemaining = snapshot.requests.remaining;
+  if (snapshot.requests?.limit !== undefined)
+    fields.requestsLimit = snapshot.requests.limit;
+  if (snapshot.tokens?.remaining !== undefined)
+    fields.tokensRemaining = snapshot.tokens.remaining;
+  if (snapshot.tokens?.limit !== undefined)
+    fields.tokensLimit = snapshot.tokens.limit;
+  return fields;
+}
+
 // Classify an upstream HTTP error into the normalized vocabulary. The body is
 // inspected only to split OpenAI's two distinct 429s: a true rate limit vs
 // `insufficient_quota` (billing). Anthropic acceleration / fast-mode 429s stay

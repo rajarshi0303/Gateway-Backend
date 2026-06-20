@@ -1,12 +1,20 @@
 import { supabase } from "../config/supabase";
 import { calculateCostUsd } from "../lib/pricing";
 import { runBackgroundTask } from "../lib/background-tasks";
+import { createLogger } from "../lib/logger";
 import type { ErrorType, RateLimitSnapshot } from "../lib/rate-limit";
 import type { RetryEvent } from "../lib/fetch-retry";
+
+const log = createLogger();
 
 export interface RequestLogEntry {
   orgId: string;
   userId: string | null;
+  // Gateway-issued request id (`req_<uuid>`) for this request. Threaded through
+  // the structured logs and returned to the caller as x-gateway-request-id;
+  // stored so a log line and its DB row share one id. Absent for callers/paths
+  // that don't mint one.
+  requestId?: string;
   provider: string;
   model: string;
   inputTokens: number;
@@ -114,6 +122,7 @@ export async function logRequest(entry: RequestLogEntry): Promise<void> {
     .insert({
       clerk_org_id: entry.orgId,
       clerk_user_id: entry.userId,
+      gateway_request_id: entry.requestId ?? null,
       provider: entry.provider,
       model: entry.model,
       input_tokens: entry.inputTokens,
@@ -149,7 +158,11 @@ export async function logRequest(entry: RequestLogEntry): Promise<void> {
 
   if (error) {
     // Never fail the user's request because logging broke. Surface in server logs.
-    console.error("Failed to write request_log:", error);
+    log.error("log", "Failed to write request_log", {
+      org: entry.orgId,
+      req: entry.requestId,
+      error: error.message,
+    });
     return;
   }
 
@@ -165,7 +178,11 @@ export async function logRequest(entry: RequestLogEntry): Promise<void> {
         response_body: entry.responseBody ?? null,
       });
     if (payloadError) {
-      console.error("Failed to write request_log_payloads:", payloadError);
+      log.error("log", "Failed to write request_log_payloads", {
+        org: entry.orgId,
+        req: entry.requestId,
+        error: payloadError.message,
+      });
     }
   }
 }
@@ -193,6 +210,11 @@ export async function logRequest(entry: RequestLogEntry): Promise<void> {
 export function logRequestInBackground(entry: RequestLogEntry): void {
   runBackgroundTask(
     () => logRequest(entry),
-    (err) => console.error("Unexpected error in background logRequest:", err),
+    (err) =>
+      log.error("log", "Unexpected error in background logRequest", {
+        org: entry.orgId,
+        req: entry.requestId,
+        error: err instanceof Error ? err.message : String(err),
+      }),
   );
 }

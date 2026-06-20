@@ -3,6 +3,9 @@ import { env } from "../config/env";
 import { fetchWithRetry } from "../lib/fetch-retry";
 import { refreshPricingCache } from "./pricing.service";
 import type { ModelPricingRow } from "./pricing.service";
+import { createLogger } from "../lib/logger";
+
+const log = createLogger();
 
 const LITELLM_PRICING_URL =
   "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json";
@@ -50,7 +53,7 @@ function changePct(oldVal: number, newVal: number): number {
 
 export async function runPricingSync(): Promise<SyncResult> {
   const startedAt = Date.now();
-  console.log("[pricing-sync] Starting sync");
+  log.info("pricing-sync", "Starting sync");
 
   // Insert a running sync log row so we can track it even if something blows up.
   const { data: logRow, error: logInsertError } = await supabase
@@ -60,7 +63,7 @@ export async function runPricingSync(): Promise<SyncResult> {
     .single();
 
   if (logInsertError || !logRow) {
-    console.error("[pricing-sync] Failed to insert sync log row:", logInsertError);
+    log.error("pricing-sync", "Failed to insert sync log row", { error: logInsertError?.message });
   }
 
   const syncLogId: string | null = logRow?.id ?? null;
@@ -83,7 +86,7 @@ export async function runPricingSync(): Promise<SyncResult> {
         .eq("id", syncLogId);
     }
     if (result.status === "completed") {
-      console.log(`[pricing-sync] Completed in ${duration_ms}ms`);
+      log.info("pricing-sync", "Completed", { durationMs: duration_ms });
     }
     return { ...result, duration_ms };
   }
@@ -105,7 +108,7 @@ export async function runPricingSync(): Promise<SyncResult> {
         (entry.mode === "chat" || entry.mode === undefined),
     );
 
-    console.log(`[pricing-sync] Fetched ${filtered.length} models from LiteLLM`);
+    log.info("pricing-sync", "Fetched models from LiteLLM", { count: filtered.length });
 
     // Load current DB rows for change detection (one query, all providers).
     const { data: existingRows } = await supabase
@@ -147,10 +150,12 @@ export async function runPricingSync(): Promise<SyncResult> {
           changes.push(change);
           if (pct > threshold) {
             highChanges.push(change);
-            console.error(
-              `[pricing-alert] ${modelName}: input cost changed ${change.change_pct.toFixed(1)}% ` +
-                `(${existing.input_cost_per_token} → ${entry.input_cost_per_token})`,
-            );
+            log.warn("pricing-sync", "Input cost changed", {
+              model: modelName,
+              changePct: change.change_pct,
+              oldValue: existing.input_cost_per_token,
+              newValue: entry.input_cost_per_token,
+            });
           }
         }
 
@@ -171,10 +176,12 @@ export async function runPricingSync(): Promise<SyncResult> {
           changes.push(change);
           if (pct > threshold) {
             highChanges.push(change);
-            console.error(
-              `[pricing-alert] ${modelName}: output cost changed ${change.change_pct.toFixed(1)}% ` +
-                `(${existing.output_cost_per_token} → ${entry.output_cost_per_token})`,
-            );
+            log.warn("pricing-sync", "Output cost changed", {
+              model: modelName,
+              changePct: change.change_pct,
+              oldValue: existing.output_cost_per_token,
+              newValue: entry.output_cost_per_token,
+            });
           }
         }
       }
@@ -207,7 +214,7 @@ export async function runPricingSync(): Promise<SyncResult> {
       if (upsertError) throw upsertError;
     }
 
-    console.log(`[pricing-sync] Upserted ${upsertRows.length} models`);
+    log.info("pricing-sync", "Upserted models", { count: upsertRows.length });
 
     // Refresh in-memory cache from the updated DB.
     await refreshPricingCache();
@@ -222,7 +229,7 @@ export async function runPricingSync(): Promise<SyncResult> {
     });
   } catch (err) {
     const errorMsg = err instanceof Error ? err.message : String(err);
-    console.error("[pricing-sync] Sync failed:", errorMsg);
+    log.error("pricing-sync", "Sync failed", { error: errorMsg });
     return finalize({
       status: "failed",
       models_fetched: 0,

@@ -8,6 +8,7 @@ import { resolveRoute } from "../routing/engine";
 import { selectCostAwareModel } from "../routing/cost-aware";
 import {
   extractRateLimitSnapshot,
+  rateLimitLogFields,
   classifyUpstreamError,
 } from "../lib/rate-limit";
 import type { ErrorType } from "../lib/rate-limit";
@@ -31,6 +32,7 @@ import {
 } from "./proxy-shared";
 import { calculateCostUsd } from "../lib/pricing";
 import { randomUUID } from "crypto";
+import { createRequestLogger } from "../lib/logger";
 import { selectAdapter } from "../providers/registry";
 import { getActiveGuardrails } from "../services/guardrails.service";
 import {
@@ -87,6 +89,18 @@ router.post(
     const userId = req.gateway!.userId;
     const t0 = Date.now();
 
+    // Per-request id, minted at entry and used for three correlated purposes:
+    //   1. returned to the caller as x-gateway-request-id (set before any write,
+    //      so it lands on streaming responses too),
+    //   2. threaded into every structured log line for this request,
+    //   3. stored on the request_logs row and guardrail_violations rows.
+    // Grep one `req_…` to reconstruct the whole journey end to end.
+    const requestId = `req_${randomUUID()}`;
+    res.setHeader("x-gateway-request-id", requestId);
+    // Scoped logger; gains provider/model via .child() once routing resolves them.
+    let log = createRequestLogger({ org: orgId, req: requestId });
+    log.info("auth", "Authenticated", { authType: req.gateway!.authType });
+
     const body = (req.body ?? {}) as OpenAIShapedRequest;
     // Strip the gateway-only envelopes off the body before forwarding upstream:
     // first the intelligent-routing envelope, then the fallback/retry/timeout
@@ -116,6 +130,14 @@ router.post(
     // body — this is gateway-level observability, not a provider param.
     const metadata = pickMetadata(cleanBody);
 
+    log.info("request", "Request received", {
+      requestedModel,
+      stream: isStreaming,
+      hasTools: Array.isArray((cleanBody as { tools?: unknown[] }).tools)
+        ? (cleanBody as { tools?: unknown[] }).tools!.length > 0
+        : false,
+    });
+
     // Per-org opt-in: persist full request/response bodies for debugging/audit.
     // Gates both the request body we attach and whether we accumulate the
     // streamed response. Off → zero extra work or memory. We log the ORIGINAL
@@ -129,10 +151,6 @@ router.post(
     // response. getOrgLogPayloads never rejects (it fails closed → false).
     const logPayloadsPromise = getOrgLogPayloads(orgId);
 
-    // Per-request id, threaded into guardrail violation rows so all violations
-    // from one request correlate. Generated regardless of guardrails so it's
-    // always available.
-    const requestId = randomUUID();
     // Per-org guardrail config, read on every request via a 60s-cached lookup
     // (fails open → null). Kicked off concurrently with the payload-flag read;
     // awaited at the safety-enforcement point below. null → guardrails are
@@ -156,6 +174,9 @@ router.post(
     let timedOut = false;
     const timeout = setTimeout(() => {
       timedOut = true;
+      log.warn("upstream", "Global timeout reached — aborting request", {
+        totalTimeoutMs,
+      });
       controller.abort();
     }, totalTimeoutMs);
     const onClientClose = () => controller.abort();
@@ -196,6 +217,11 @@ router.post(
           body: cleanBody,
           content: cleanBody.messages,
         });
+        log.info("guardrail", "Safety guardrails evaluated", {
+          phase: "safety",
+          violations: safety.violations.length,
+          blocked: safety.blocked,
+        });
         if (safety.violations.length > 0) {
           logGuardrailViolationsInBackground({
             orgId,
@@ -208,11 +234,27 @@ router.post(
         if (safety.blocked) {
           const v = blockingViolation(safety.violations)!;
           const { status, body: errBody } = guardrailBlockResponse(v);
+          log.warn("guardrail", "Blocked by safety guardrail", {
+            phase: "safety",
+            type: v.guardrailType,
+            action: "block",
+            http: status,
+          });
           res.status(status).json(errBody);
+          log.error("request", "Request failed", {
+            status: "error",
+            http: status,
+            errorType: "guardrail_blocked",
+            totalMs: Date.now() - t0,
+          });
           return;
         }
         // Adopt the (possibly PII-masked) messages for routing + upstream.
         if (safety.content !== cleanBody.messages) {
+          log.info("guardrail", "Input masked by safety guardrail", {
+            phase: "safety",
+            action: "mask",
+          });
           cleanBody = { ...cleanBody, messages: safety.content };
         }
       }
@@ -252,10 +294,24 @@ router.post(
         const overBudget =
           budgetConfig.monthlyLimitUsd > 0 && spendUsd >= budgetConfig.monthlyLimitUsd;
 
+        log.info("budget", "Budget evaluated", {
+          spend: spendUsd,
+          limit: budgetConfig.monthlyLimitUsd,
+          pct: budgetUsagePercent,
+          overBudget,
+          policy: budgetConfig.enforcementPolicy,
+        });
+
         if (overBudget) {
           switch (budgetConfig.enforcementPolicy) {
             case "hard_stop": {
               budgetAction = "request_blocked";
+              log.warn("budget", "Over budget — request blocked", {
+                action: "hard_stop",
+                spend: spendUsd,
+                limit: budgetConfig.monthlyLimitUsd,
+                pct: budgetUsagePercent,
+              });
               recordBudgetActionInBackground({
                 orgId,
                 periodStart: currentPeriodStart(),
@@ -270,9 +326,16 @@ router.post(
                 },
               });
               const logPayloads = await logPayloadsPromise;
+              log.error("request", "Request failed", {
+                status: "error",
+                http: 403,
+                errorType: "budget_exceeded",
+                totalMs: Date.now() - t0,
+              });
               logRequestInBackground({
                 orgId,
                 userId,
+                requestId,
                 provider: ctx.resolvedProvider,
                 model: requestedModel,
                 inputTokens: 0,
@@ -299,6 +362,12 @@ router.post(
               if (fb) {
                 budgetFallback = fb;
                 budgetAction = "fallback_applied";
+                log.warn("budget", "Over budget — model fallback applied", {
+                  action: "fallback_model",
+                  to: `${fb.provider}/${fb.model}`,
+                  spend: spendUsd,
+                  limit: budgetConfig.monthlyLimitUsd,
+                });
                 recordBudgetActionInBackground({
                   orgId,
                   periodStart: currentPeriodStart(),
@@ -312,6 +381,12 @@ router.post(
             case "notify_only":
             default:
               // Allowed; threshold alerts are fired by the spend updater.
+              log.info("budget", "Over budget — allowed (notify_only)", {
+                action: "notify_only",
+                spend: spendUsd,
+                limit: budgetConfig.monthlyLimitUsd,
+                pct: budgetUsagePercent,
+              });
               break;
           }
         }
@@ -326,6 +401,11 @@ router.post(
         routingReason = `budget fallback → ${budgetFallback.provider}/${budgetFallback.model}`;
         ctx.resolvedProvider = budgetFallback.provider;
         ctx.resolvedModel = budgetFallback.model;
+        log.info("routing", "Routing skipped — budget fallback pinned model", {
+          skipped: "budget_fallback",
+          provider: budgetFallback.provider,
+          model: budgetFallback.model,
+        });
       }
 
       // Intelligent routing: resolve `model: "auto"` to a concrete provider +
@@ -340,6 +420,7 @@ router.post(
           orgId,
           routing,
           messages: cleanBody.messages,
+          log,
         });
         canonicalModel = decision.model;
         routingOverride = decision.provider;
@@ -347,6 +428,12 @@ router.post(
         routingReason = decision.reason;
         ctx.resolvedProvider = decision.provider;
         ctx.resolvedModel = decision.model;
+        log.info("routing", "Selected route", {
+          provider: decision.provider,
+          model: decision.model,
+          goal: decision.goal,
+          reason: decision.reason,
+        });
 
         // ── COST-AWARE ROUTING (after routing, before attempt building) ──
         // Opt-in per org. When the routed model would exceed the cost limit, try
@@ -365,14 +452,27 @@ router.post(
               content: cleanBody.messages,
               limitUsd: costGuard.limit_usd,
               candidates: costGuard.candidates,
+              log,
             });
             if (ca.changed) {
+              log.info("cost-routing", "Swapped model for cost", {
+                changed: true,
+                from: `${sel.adapter.id}/${canonicalModel}`,
+                to: `${ca.provider}/${ca.model}`,
+                limitUsd: costGuard.limit_usd,
+                reason: ca.reason,
+              });
               canonicalModel = ca.model;
               routingOverride = ca.provider;
               ctx.resolvedProvider = ca.provider;
               ctx.resolvedModel = ca.model;
               // Keep the original goal; record the swap in the reason.
               routingReason = `${routingReason} | ${ca.reason}`;
+            } else {
+              log.info("cost-routing", "Model fits cost limit — no swap", {
+                model: canonicalModel,
+                limitUsd: costGuard.limit_usd,
+              });
             }
           }
         }
@@ -408,6 +508,10 @@ router.post(
         attempts.length > 1,
       );
 
+      // From here on every log line carries the resolved provider/model. The
+      // orchestrator (upstream/retry/fallback steps) receives this same logger.
+      log = log.child({ provider: ctx.resolvedProvider, model: ctx.resolvedModel });
+
       // Logs an intermediate (skipped / failed-over) attempt as its own
       // request_logs row (status="error", zero tokens). Fire-and-forget: a failed
       // attempt must NOT block failover to the next provider on a DB write, so the
@@ -425,6 +529,7 @@ router.post(
             logRequestInBackground({
               orgId,
               userId,
+              requestId,
               provider: f.provider,
               model: f.model,
               inputTokens: 0,
@@ -448,7 +553,9 @@ router.post(
             }),
           )
           .catch((err) =>
-            console.error("Unexpected error in background logIntermediate:", err),
+            log.error("log", "Unexpected error in background logIntermediate", {
+              error: err instanceof Error ? err.message : String(err),
+            }),
           );
       };
 
@@ -467,6 +574,11 @@ router.post(
             model: selection.providerModel,
             provider: selection.adapter.id,
           });
+          log.info("guardrail", "Usage guardrails evaluated", {
+            phase: "usage",
+            violations: usageResult.violations.length,
+            blocked: usageResult.blocked,
+          });
           if (usageResult.violations.length > 0) {
             logGuardrailViolationsInBackground({
               orgId,
@@ -479,7 +591,19 @@ router.post(
           if (usageResult.blocked) {
             const v = blockingViolation(usageResult.violations)!;
             const { status, body: errBody } = guardrailBlockResponse(v);
+            log.warn("guardrail", "Blocked by usage guardrail", {
+              phase: "usage",
+              type: v.guardrailType,
+              action: "block",
+              http: status,
+            });
             res.status(status).json(errBody);
+            log.error("request", "Request failed", {
+              status: "error",
+              http: status,
+              errorType: "guardrail_blocked",
+              totalMs: Date.now() - t0,
+            });
             return;
           }
         }
@@ -495,11 +619,18 @@ router.post(
         orgId,
         ctx,
         logIntermediate,
+        log,
       });
 
       // Pre-upstream failure on the primary (unknown model / missing key): the
       // orchestrator never reached a provider. Mirror the prior 400 + log.
       if (result.kind === "preflight") {
+        log.error("provider", "Preflight failed", {
+          reason: result.code,
+          provider: result.provider,
+          model: result.model,
+          http: result.status,
+        });
         res.status(result.status).json({
           error: {
             message: result.message,
@@ -512,9 +643,16 @@ router.post(
         });
         // Response already sent; resolve the payload flag only now (for logging).
         const logPayloads = await logPayloadsPromise;
+        log.error("request", "Request failed", {
+          status: "error",
+          http: result.status,
+          errorType: "preflight",
+          totalMs: Date.now() - t0,
+        });
         logRequestInBackground({
           orgId,
           userId,
+          requestId,
           provider: result.provider,
           model: result.model,
           inputTokens: 0,
@@ -562,6 +700,23 @@ router.post(
       // as a synthetic SSE event so their SSE parser doesn't choke on JSON.
       if (!upstream.ok) {
         const errorText = await upstream.text();
+        log.warn("upstream", "Upstream returned error", {
+          status: upstream.status,
+          provider: adapter.id,
+          model: providerModel,
+          latencyMs: upstreamLatencyMs(),
+        });
+        // Surface rate-limit intelligence into the trace when the provider
+        // throttled us (429) or reported a retry-after window, so the limit /
+        // remaining / wait can be reconstructed from logs alone.
+        if (upstream.status === 429 || rateLimit?.retryAfterSeconds !== undefined) {
+          log.warn("rate-limit", "Provider rate-limited", {
+            provider: adapter.id,
+            model: providerModel,
+            classification: classifyUpstreamError(upstream.status, errorText),
+            ...rateLimitLogFields(rateLimit),
+          });
+        }
         if (isStreaming) {
           res.setHeader("Content-Type", "text/event-stream");
           res.setHeader("Cache-Control", "no-cache");
@@ -574,9 +729,16 @@ router.post(
           if (upstreamContentType) res.setHeader("Content-Type", upstreamContentType);
           res.send(errorText);
         }
+        log.error("request", "Request failed", {
+          status: "error",
+          http: upstream.status,
+          errorType: "upstream_error",
+          totalMs: Date.now() - t0,
+        });
         logRequestInBackground({
           orgId,
           userId,
+          requestId,
           provider: adapter.id,
           model: providerModel,
           inputTokens: 0,
@@ -622,6 +784,7 @@ router.post(
 
       // Streaming path.
       if (isStreaming && upstream.body) {
+        log.info("stream", "Stream started", { mode: adapter.streamHandling.mode });
         const reader = upstream.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
@@ -808,6 +971,10 @@ router.post(
               usage: lastUsage,
               streaming: true,
             });
+            log.info("guardrail", "Output guardrails evaluated (stream, detect-only)", {
+              phase: "output",
+              violations: out.violations.length,
+            });
             if (out.violations.length > 0) {
               logGuardrailViolationsInBackground({
                 orgId,
@@ -820,9 +987,51 @@ router.post(
           }
         }
 
+        if (responseTruncated) {
+          log.warn("stream", "Response payload truncated at capture cap", {
+            truncated: true,
+          });
+        }
+        if (clientGone) {
+          log.warn("stream", "Client disconnected mid-stream", {
+            reason: "client_disconnect",
+          });
+          log.error("request", "Request failed", {
+            status: "error",
+            http: 499,
+            errorType: "client_disconnect",
+            totalMs: Date.now() - t0,
+          });
+        } else if (streamError) {
+          log.error("stream", "Upstream error mid-stream", {
+            reason: "upstream_error",
+            type: streamError.type,
+          });
+          log.error("request", "Request failed", {
+            status: "error",
+            errorType: "upstream_error",
+            totalMs: Date.now() - t0,
+          });
+        } else {
+          log.info("cost", "Calculated cost", {
+            costUsd: lastCostUsd ?? null,
+            in: lastUsage?.inputTokens ?? 0,
+            out: lastUsage?.outputTokens ?? 0,
+            cached: lastUsage?.cachedInputTokens ?? 0,
+            reasoning: lastUsage?.reasoningTokens ?? 0,
+          });
+          log.info("request", "Request completed", {
+            status: "ok",
+            http: providerStatusCode,
+            stream: true,
+            totalMs: Date.now() - t0,
+          });
+        }
+
         logRequestInBackground({
           orgId,
           userId,
+          requestId,
           provider: adapter.id,
           model: providerModel,
           inputTokens: lastUsage?.inputTokens ?? 0,
@@ -896,6 +1105,13 @@ router.post(
       if (openaiJson.usage && typeof openaiJson.usage === "object") {
         (openaiJson.usage as Record<string, unknown>).cost_usd = costUsd;
       }
+      log.info("cost", "Calculated cost", {
+        costUsd: costUsd ?? null,
+        in: usage.inputTokens,
+        out: usage.outputTokens,
+        cached: usage.cachedInputTokens ?? 0,
+        reasoning: usage.reasoningTokens ?? 0,
+      });
 
       // ── PHASE 3: OUTPUT GUARDRAILS (non-streaming) ──
       // Full response in hand and not yet sent, so mask/block are both valid.
@@ -904,6 +1120,11 @@ router.post(
       let outputBlocked: Violation | null = null;
       if (guardrails) {
         const out = await applyChatOutputGuardrails(guardrails, openaiJson, usage);
+        log.info("guardrail", "Output guardrails evaluated", {
+          phase: "output",
+          violations: out.violations.length,
+          blocked: out.blocked,
+        });
         if (out.violations.length > 0) {
           logGuardrailViolationsInBackground({
             orgId,
@@ -921,6 +1142,12 @@ router.post(
       if (routingInfo) (openaiJson as Record<string, unknown>).routing = routingInfo;
 
       if (outputBlocked) {
+        log.warn("guardrail", "Response blocked by output guardrail", {
+          phase: "output",
+          type: outputBlocked.guardrailType,
+          action: "block",
+          http: 403,
+        });
         res.status(403).json({
           error: {
             message: `Response blocked by organization guardrail: ${outputBlocked.guardrailType}`,
@@ -932,9 +1159,16 @@ router.post(
         res.json(openaiJson);
       }
 
+      log.info("request", "Request completed", {
+        status: "ok",
+        http: outputBlocked ? 403 : providerStatusCode,
+        stream: false,
+        totalMs: Date.now() - t0,
+      });
       logRequestInBackground({
         orgId,
         userId,
+        requestId,
         provider: adapter.id,
         model: providerModel,
         inputTokens: usage.inputTokens,
@@ -1039,9 +1273,24 @@ router.post(
         : "network_error";
       // Response already sent; resolve the payload flag only now (for logging).
       const logPayloads = await logPayloadsPromise;
+      const httpStatus = validationErr
+        ? 400
+        : timedOut || perAttemptTimeout
+        ? 504
+        : aborted
+        ? 499
+        : 502;
+      log.error("request", "Request failed", {
+        status: "error",
+        http: httpStatus,
+        errorType: errorType ?? "unknown",
+        totalMs: Date.now() - t0,
+        message,
+      });
       logRequestInBackground({
         orgId,
         userId,
+        requestId,
         provider: ctx.resolvedProvider,
         model: ctx.resolvedModel,
         inputTokens: 0,

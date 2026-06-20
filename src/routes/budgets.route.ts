@@ -1,5 +1,6 @@
 import { Router, Request, Response, NextFunction } from "express";
 import { requireOrg } from "../middleware/clerk-auth";
+import { createLogger } from "../lib/logger";
 import { isCatalogModel } from "../routing/catalog";
 import { z } from "zod";
 import {
@@ -32,6 +33,7 @@ router.use(requireOrg);
 
 // Settings + current-period status + recent actions for the dashboard.
 router.get("/", async (req: Request, res: Response, next: NextFunction) => {
+  const log = createLogger({ org: req.gateway!.orgId });
   try {
     const orgId = req.gateway!.orgId;
     const signal = res.locals.abortSignal;
@@ -64,6 +66,7 @@ router.get("/", async (req: Request, res: Response, next: NextFunction) => {
         recentActions,
       },
     });
+    log.info("budget", "Read budget config", { recentActions: recentActions.length });
   } catch (err) {
     next(err);
   }
@@ -71,8 +74,10 @@ router.get("/", async (req: Request, res: Response, next: NextFunction) => {
 
 // Create/replace the org's budget config (singleton per org).
 router.put("/", async (req: Request, res: Response, next: NextFunction) => {
+  const log = createLogger({ org: req.gateway!.orgId });
   const parsed = putBodySchema.safeParse(req.body);
   if (!parsed.success) {
+    log.warn("budget", "Invalid request", { reason: "config body validation failed" });
     return res
       .status(400)
       .json({ error: "Invalid body", details: parsed.error.issues });
@@ -86,6 +91,10 @@ router.put("/", async (req: Request, res: Response, next: NextFunction) => {
       signal: res.locals.abortSignal,
     });
     res.json({ data: saved });
+    log.info("budget", "Updated budget config", {
+      enabled: parsed.data.enabled,
+      limitUsd: parsed.data.monthly_limit_usd,
+    });
   } catch (err) {
     next(err);
   }

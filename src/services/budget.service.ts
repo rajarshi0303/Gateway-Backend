@@ -1,11 +1,14 @@
 import { z } from "zod";
 import { supabase } from "../config/supabase";
+import { createLogger } from "../lib/logger";
 import { runBackgroundTask } from "../lib/background-tasks";
 import { getConfiguredProviders } from "./org-settings.service";
 import { selectAdapter } from "../providers/registry";
 import { getOrgAdminEmails } from "./org-admins.service";
 import { sendBudgetAlertEmail } from "./email.service";
 import type { ProviderId } from "../providers/types";
+
+const log = createLogger();
 
 // ── Config & validation ──────────────────────────────────────────────────────
 
@@ -83,7 +86,7 @@ export async function getActiveBudget(orgId: string): Promise<BudgetConfig | nul
     .maybeSingle();
 
   if (error) {
-    console.error("Failed to read org_budgets:", error);
+    log.error("budget", "Failed to read org_budgets", { org: orgId, error: error.message });
     return null;
   }
 
@@ -138,7 +141,7 @@ export async function getCurrentPeriodSpend(orgId: string): Promise<PeriodSpend>
     .maybeSingle();
 
   if (error) {
-    console.error("Failed to read budget_periods:", error);
+    log.error("budget", "Failed to read budget_periods", { org: orgId, error: error.message });
     return { periodStart, spendUsd: 0, overBudget: false };
   }
 
@@ -201,7 +204,7 @@ export async function recordSpendAndAlerts(params: {
   });
 
   if (error) {
-    console.error("Failed to increment org spend:", error);
+    log.error("budget", "Failed to increment org spend", { org: orgId, error: error.message });
     return;
   }
 
@@ -212,6 +215,13 @@ export async function recordSpendAndAlerts(params: {
 
   const newSpend = Number(row?.new_spend ?? 0);
   const limit = config.monthlyLimitUsd;
+
+  log.info("budget", "Budget threshold(s) crossed", {
+    org: orgId,
+    crossed: newlyCrossed.join(","),
+    spend: newSpend,
+    limit,
+  });
 
   // Record an audit action per crossed threshold (powers the Recent Alerts widget).
   for (const threshold of newlyCrossed) {
@@ -236,6 +246,11 @@ export async function recordSpendAndAlerts(params: {
   const html = budgetAlertHtml({ newSpend, limit, threshold: highest, policy: config.enforcementPolicy, exceeded });
 
   await sendBudgetAlertEmail({ to: recipients, subject, html });
+  log.info("budget", "Budget alert email sent", {
+    org: orgId,
+    threshold: highest,
+    recipients: recipients.length,
+  });
 }
 
 function budgetAlertHtml(p: {
@@ -276,7 +291,7 @@ export async function recordBudgetAction(params: {
     threshold: params.threshold ?? null,
     detail: params.detail ?? null,
   });
-  if (error) console.error("Failed to write budget_action:", error);
+  if (error) log.error("budget", "Failed to write budget_action", { org: params.orgId, error: error.message });
 }
 
 /**
@@ -292,7 +307,7 @@ export function recordSpendInBackground(params: {
 }): void {
   runBackgroundTask(
     () => recordSpendAndAlerts(params),
-    (err) => console.error("Unexpected error in background recordSpendAndAlerts:", err),
+    (err) => log.error("budget", "Unexpected error in background recordSpendAndAlerts", { org: params.orgId, error: err instanceof Error ? err.message : String(err) }),
   );
 }
 
@@ -306,7 +321,7 @@ export function recordBudgetActionInBackground(params: {
 }): void {
   runBackgroundTask(
     () => recordBudgetAction(params),
-    (err) => console.error("Unexpected error in background recordBudgetAction:", err),
+    (err) => log.error("budget", "Unexpected error in background recordBudgetAction", { org: params.orgId, error: err instanceof Error ? err.message : String(err) }),
   );
 }
 
