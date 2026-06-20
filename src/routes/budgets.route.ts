@@ -40,7 +40,7 @@ router.get("/", async (req: Request, res: Response, next: NextFunction) => {
     const [settings, spend, recentActions] = await Promise.all([
       getBudgetSettings(orgId, signal),
       getCurrentPeriodSpend(orgId),
-      listRecentBudgetActions(orgId, 20, signal),
+      listRecentBudgetActions(orgId, 10, signal),
     ]);
 
     const limit = settings.monthly_limit_usd;
