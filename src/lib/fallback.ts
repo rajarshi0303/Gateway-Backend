@@ -22,9 +22,12 @@ import { selectAdapter } from "../providers/registry";
 import { getDecryptedProviderKey } from "../services/provider-keys.service";
 import { fetchWithRetry } from "./fetch-retry";
 import type { RetryEvent } from "./fetch-retry";
+import { createLogger } from "./logger";
+import type { StepLogger } from "./logger";
 import { isOpen, recordFailure, recordSuccess } from "./circuit-breaker";
 import {
   extractRateLimitSnapshot,
+  rateLimitLogFields,
   classifyUpstreamError,
 } from "./rate-limit";
 import type { ErrorType, RateLimitSnapshot } from "./rate-limit";
@@ -155,9 +158,10 @@ export function buildAttemptList(
     if (targets.length > MAX_FALLBACK_TARGETS) {
       // Surface the truncation so a silently-dropped target is debuggable
       // rather than looking like the fallback chain was never configured.
-      console.warn(
-        `fallback: ${targets.length} targets supplied, capping at ${MAX_FALLBACK_TARGETS}; extras dropped.`,
-      );
+      createLogger().warn("fallback", "Too many fallback targets — capping", {
+        supplied: targets.length,
+        cap: MAX_FALLBACK_TARGETS,
+      });
     }
     for (const t of targets.slice(0, MAX_FALLBACK_TARGETS)) {
       if (t && typeof t.provider === "string" && typeof t.model === "string") {
@@ -216,8 +220,12 @@ export async function executeWithFallback(args: {
   // promise to await). The route's implementation schedules the write in the
   // background.
   logIntermediate: (failure: AttemptFailure) => void;
+  // Scoped request logger (org/req bound). Used for the upstream/retry/fallback
+  // step lines. Optional so non-route callers/tests need not supply one.
+  log?: StepLogger;
 }): Promise<FallbackResult> {
   const { attempts, cleanBody, controller, req, orgId, ctx, logIntermediate } = args;
+  const log = args.log ?? createLogger();
   const maxAttempts = clampMaxAttempts(args.maxAttempts);
   // Per-attempt deadline applied independently to each attempt. The route
   // resolves/clamps this against the whole-request budget and passes the final
@@ -262,6 +270,9 @@ export async function executeWithFallback(args: {
           model: target.model,
         };
       }
+      log.warn("fallback", "Skipping target — unknown model / unsupported provider", {
+        target: `${target.provider ?? "?"}/${target.model}`,
+      });
       logIntermediate({
         provider: target.provider ?? "unknown",
         model: target.model,
@@ -290,10 +301,14 @@ export async function executeWithFallback(args: {
         // worse than probing a provider that may have recovered. The normal
         // per-attempt retry + timeout machinery applies, so the worst case is
         // the same terminal error path as without the circuit breaker.
-        console.info(
-          `[circuit-breaker] ${adapter.id} is open but no remaining targets — probing`,
-        );
+        log.info("circuit-breaker", "Provider open but no remaining targets — probing", {
+          provider: adapter.id,
+        });
       } else {
+        log.warn("fallback", "Skipping target — circuit breaker open", {
+          provider: adapter.id,
+          model: providerModel,
+        });
         logIntermediate({
           provider: adapter.id,
           model: providerModel,
@@ -318,6 +333,10 @@ export async function executeWithFallback(args: {
           model: providerModel,
         };
       }
+      log.warn("fallback", "Skipping target — missing provider key", {
+        provider: adapter.id,
+        model: providerModel,
+      });
       logIntermediate({
         provider: adapter.id,
         model: providerModel,
@@ -369,6 +388,12 @@ export async function executeWithFallback(args: {
     // body, which fetch ties to deadline.signal).
     const deadline = createAttemptDeadline(controller.signal, perAttemptTimeoutMs);
 
+    log.info("upstream", "Calling provider", {
+      provider: adapter.id,
+      model: providerModel,
+      attempt: `${i + 1}/${attempts.length}`,
+    });
+
     let upstream: Response;
     try {
       upstream = await fetchWithRetry(
@@ -379,7 +404,23 @@ export async function executeWithFallback(args: {
           body: upstreamReq.body,
           signal: deadline.signal,
         },
-        { maxAttempts, onRetry: (e) => attemptRetryEvents.push(e) },
+        {
+          maxAttempts,
+          onRetry: (e) => {
+            attemptRetryEvents.push(e);
+            log.warn(
+              "retry",
+              e.status ? `Retrying after ${e.status}` : "Retrying after network error",
+              {
+                provider: adapter.id,
+                model: providerModel,
+                attempt: e.attempt,
+                status: e.status ?? "network",
+                delayMs: e.delayMs,
+              },
+            );
+          },
+        },
       );
     } catch (err) {
       deadline.dispose();
@@ -394,6 +435,11 @@ export async function executeWithFallback(args: {
       if (hasMore) {
         const errorType: ErrorType = attemptTimedOut ? "timeout" : "network_error";
         if (isBreakerTrigger(errorType)) recordFailure(adapter.id);
+        log.warn("fallback", "Switching provider after failure", {
+          from: `${adapter.id}/${providerModel}`,
+          to: `${attempts[i + 1].provider ?? "?"}/${attempts[i + 1].model}`,
+          reason: attemptTimedOut ? "per_attempt_timeout" : "network_error",
+        });
         logIntermediate({
           provider: adapter.id,
           model: providerModel,
@@ -441,6 +487,19 @@ export async function executeWithFallback(args: {
         const rateLimit = extractRateLimitSnapshot(upstream, adapter.id) ?? undefined;
         const failoverErrorType = classifyUpstreamError(upstream.status, errorText);
         if (isBreakerTrigger(failoverErrorType)) recordFailure(adapter.id);
+        log.warn("fallback", "Switching provider after upstream error", {
+          from: `${adapter.id}/${providerModel}`,
+          to: `${attempts[i + 1].provider ?? "?"}/${attempts[i + 1].model}`,
+          status: upstream.status,
+        });
+        if (upstream.status === 429 || rateLimit?.retryAfterSeconds !== undefined) {
+          log.warn("rate-limit", "Provider rate-limited", {
+            provider: adapter.id,
+            model: providerModel,
+            classification: failoverErrorType,
+            ...rateLimitLogFields(rateLimit ?? null),
+          });
+        }
         logIntermediate({
           provider: adapter.id,
           model: providerModel,
@@ -481,6 +540,12 @@ export async function executeWithFallback(args: {
     // Success — provider responded with 2xx. Reset its breaker so future
     // requests don't needlessly skip a provider that has recovered.
     recordSuccess(adapter.id);
+    log.info("upstream", "Provider responded", {
+      provider: adapter.id,
+      model: providerModel,
+      status: upstream.status,
+      latencyMs: Date.now() - attemptStart,
+    });
     return { kind: "response", adapter, providerModel, upstream };
   }
 

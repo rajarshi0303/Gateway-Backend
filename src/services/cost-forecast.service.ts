@@ -3,6 +3,9 @@ import { env } from "../config/env";
 import { currentPeriodStart, recordBudgetAction, getBudgetSettings } from "./budget.service";
 import { getOrgAdminEmails } from "./org-admins.service";
 import { sendBudgetAlertEmail } from "./email.service";
+import { createLogger } from "../lib/logger";
+
+const log = createLogger();
 
 // ── Cost Forecast sweep ────────────────────────────────────────────────────────
 //
@@ -123,7 +126,7 @@ async function markForecastAlerts(
       { clerk_org_id: orgId, period_start: periodStart, forecast_alerts_sent: merged },
       { onConflict: "clerk_org_id,period_start" },
     );
-  if (error) console.error("Failed to persist forecast_alerts_sent:", error);
+  if (error) log.error("forecast", "Failed to persist forecast_alerts_sent", { org: orgId, error: error.message });
 }
 
 async function readForecastAlertsSent(orgId: string, periodStart: string): Promise<number[]> {
@@ -134,7 +137,7 @@ async function readForecastAlertsSent(orgId: string, periodStart: string): Promi
     .eq("period_start", periodStart)
     .maybeSingle();
   if (error) {
-    console.error("Failed to read forecast_alerts_sent:", error);
+    log.error("forecast", "Failed to read forecast_alerts_sent", { org: orgId, error: error.message });
     return [];
   }
   const arr = data?.forecast_alerts_sent;
@@ -149,7 +152,7 @@ async function processOrg(orgId: string, periodStart: string): Promise<{ snapsho
     p_lookback_days: env.FORECAST_LOOKBACK_DAYS,
   });
   if (error) {
-    console.error(`cost_forecast RPC failed for org ${orgId}:`, error);
+    log.error("forecast", "cost_forecast RPC failed", { org: orgId, error: error.message });
     return { snapshot: false, alerts: 0 };
   }
 
@@ -168,7 +171,7 @@ async function processOrg(orgId: string, periodStart: string): Promise<{ snapsho
   try {
     budget = await getBudgetSettings(orgId);
   } catch (err) {
-    console.error(`Failed to read budget settings for org ${orgId}:`, err);
+    log.error("forecast", "Failed to read budget settings", { org: orgId, error: err instanceof Error ? err.message : String(err) });
   }
   const enabled =
     budget != null && budget.enabled && budget.monthly_limit_usd != null && budget.monthly_limit_usd > 0;
@@ -211,7 +214,7 @@ async function processOrg(orgId: string, periodStart: string): Promise<{ snapsho
     { onConflict: "clerk_org_id,snapshot_date" },
   );
   if (upsertErr) {
-    console.error(`Failed to upsert cost_forecasts for org ${orgId}:`, upsertErr);
+    log.error("forecast", "Failed to upsert cost_forecasts", { org: orgId, error: upsertErr.message });
     return { snapshot: false, alerts: 0 };
   }
 
@@ -225,6 +228,13 @@ async function processOrg(orgId: string, periodStart: string): Promise<{ snapsho
   if (newlyFired.length === 0) return { snapshot: true, alerts: 0 };
 
   await markForecastAlerts(orgId, periodStart, alreadySent, newlyFired);
+
+  log.info("forecast", "Projected budget threshold(s) crossed", {
+    org: orgId,
+    crossed: newlyFired.join(","),
+    projectedPct: Math.round(pct),
+    confidence: f.confidence,
+  });
 
   for (const threshold of newlyFired) {
     await recordBudgetAction({
@@ -253,6 +263,11 @@ async function processOrg(orgId: string, periodStart: string): Promise<{ snapsho
       crossDate: crossDates[String(highest)] ?? null,
     });
     await sendBudgetAlertEmail({ to: recipients, subject, html });
+    log.info("forecast", "Forecast alert email sent", {
+      org: orgId,
+      threshold: highest,
+      recipients: recipients.length,
+    });
   }
 
   return { snapshot: true, alerts: newlyFired.length };
@@ -275,7 +290,7 @@ export async function runForecastSweep(): Promise<ForecastSweepResult> {
 
   const { data: orgs, error } = await supabase.from("organizations").select("clerk_org_id");
   if (error) {
-    console.error("Forecast sweep: failed to list organizations:", error);
+    log.error("forecast", "Sweep: failed to list organizations", { error: error.message });
     result.durationMs = Date.now() - startedAt;
     return result;
   }
@@ -289,13 +304,17 @@ export async function runForecastSweep(): Promise<ForecastSweepResult> {
       result.alertsSent += r.alerts;
     } catch (err) {
       result.errors += 1;
-      console.error(`Forecast sweep: unexpected error for org ${orgId}:`, err);
+      log.error("forecast", "Sweep: unexpected error for org", { org: orgId, error: err instanceof Error ? err.message : String(err) });
     }
   }
 
   result.durationMs = Date.now() - startedAt;
-  console.log(
-    `Forecast sweep complete: scanned ${result.orgsScanned}, snapshots ${result.snapshotsWritten}, alerts ${result.alertsSent}, errors ${result.errors}, ${result.durationMs}ms`,
-  );
+  log.info("forecast", "Sweep complete", {
+    orgsScanned: result.orgsScanned,
+    snapshots: result.snapshotsWritten,
+    alerts: result.alertsSent,
+    errors: result.errors,
+    durationMs: result.durationMs,
+  });
   return result;
 }

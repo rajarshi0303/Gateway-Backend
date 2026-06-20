@@ -2,6 +2,9 @@ import type { Request, Response, NextFunction } from "express";
 import { getAuth } from "@clerk/express";
 import { isGatewayKey } from "../lib/gateway-keys";
 import { lookupGatewayKey } from "../services/gateway-keys.service";
+import { createLogger } from "../lib/logger";
+
+const log = createLogger();
 
 function extractBearerToken(req: Request): string | null {
   const header = req.headers.authorization;
@@ -21,6 +24,7 @@ export async function requireGatewayAuth(
     try {
       const result = await lookupGatewayKey(token);
       if (!result) {
+        log.warn("auth", "Gateway key rejected", { reason: "invalid_or_revoked" });
         return res.status(401).json({ error: "Invalid or revoked API key." });
       }
       req.gateway = {
@@ -37,9 +41,11 @@ export async function requireGatewayAuth(
 
   const auth = getAuth(req);
   if (!auth.userId) {
+    log.warn("auth", "Request rejected", { reason: "unauthenticated" });
     return res.status(401).json({ error: "Unauthorized" });
   }
   if (!auth.orgId) {
+    log.warn("auth", "Request rejected", { reason: "no_active_org" });
     return res.status(400).json({
       error: "No active organization. Select an organization in the dashboard first.",
     });

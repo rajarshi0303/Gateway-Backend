@@ -1,6 +1,9 @@
 import { supabase } from "../config/supabase";
+import { createLogger } from "../lib/logger";
 import { runBackgroundTask } from "../lib/background-tasks";
 import type { Violation } from "../guardrails/types";
+
+const log = createLogger();
 
 export interface GuardrailViolationLogEntry {
   orgId: string;
@@ -40,6 +43,6 @@ export function logGuardrailViolationsInBackground(
   if (entry.violations.length === 0) return;
   runBackgroundTask(
     () => insertViolations(entry),
-    (err) => console.error("Failed to log guardrail violations:", err),
+    (err) => log.error("guardrail", "Failed to log guardrail violations", { error: err instanceof Error ? err.message : String(err) }),
   );
 }

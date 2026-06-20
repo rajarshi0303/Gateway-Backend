@@ -1,6 +1,9 @@
 import { supabase } from "../config/supabase";
 import { guardrailConfigSchema, type GuardrailConfig } from "../guardrails/types";
 import { hasAnyActiveGuardrail } from "../guardrails/engine";
+import { createLogger } from "../lib/logger";
+
+const log = createLogger();
 
 // Per-org guardrail config. `getActiveGuardrails` is read on every proxied
 // request, so it's cached in-memory with a short TTL (same pattern as
@@ -39,7 +42,7 @@ export async function getActiveGuardrails(
     .maybeSingle();
 
   if (error) {
-    console.error("Failed to read org_guardrails:", error);
+    log.error("guardrail", "Failed to read org_guardrails", { error: error.message });
     return null;
   }
 
@@ -49,7 +52,7 @@ export async function getActiveGuardrails(
     if (!parsed.success) {
       // A malformed stored row must never crash the hot path — log and treat as
       // off until it's fixed via the dashboard.
-      console.error("Invalid org_guardrails.config, ignoring:", parsed.error.issues);
+      log.error("guardrail", "Invalid org_guardrails.config, ignoring", { issues: parsed.error.issues.length });
     } else if (hasAnyActiveGuardrail(parsed.data)) {
       value = parsed.data;
     }

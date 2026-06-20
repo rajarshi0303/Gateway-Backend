@@ -18,6 +18,9 @@ import { loadPricingCache } from "./services/pricing.service";
 import { drainBackgroundTasks } from "./lib/background-tasks";
 import { startForecastCron } from "./jobs/forecast-cron";
 import type { ScheduledTask } from "node-cron";
+import { createLogger } from "./lib/logger";
+
+const log = createLogger();
 
 const app = express();
 
@@ -63,12 +66,18 @@ app.get("/health", async (_req: Request, res: Response) => {
     ? query.abortSignal(res.locals.abortSignal)
     : query);
   if (error) {
+    // Liveness success is intentionally NOT logged (LBs poll /health constantly
+    // — logging every hit floods the stream); only a real DB failure is surfaced.
+    log.error("health", "Health check failed — db unreachable", { error: error.message });
     return res.status(500).json({ status: "error", db: error.message });
   }
   res.json({ status: "ok", db: "connected" });
 });
 
 app.get("/me", requireOrg, (req: Request, res: Response) => {
+  createLogger({ org: req.gateway!.orgId }).info("auth", "Profile read", {
+    authType: req.gateway!.authType,
+  });
   res.json(req.gateway);
 });
 
@@ -89,6 +98,11 @@ app.use("/openai", openaiModelsRouter); // OpenAI-only passthrough for Models AP
 app.use("/internal", pricingSyncRouter); // Internal ops endpoints (pricing sync, etc.)
 // Catch-all for unrecognized /openai/* paths — must come after all supported route mounts.
 app.use("/openai", (req: Request, res: Response) => {
+  createLogger({ org: req.gateway?.orgId }).warn("request", "Unsupported endpoint", {
+    method: req.method,
+    path: req.path,
+    http: 501,
+  });
   res.status(501).json({
     error: {
       message: `The endpoint ${req.method} ${req.path} is not supported by this gateway.`,
@@ -103,7 +117,7 @@ app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
   // and then the aborted Supabase call rejected), let Express's default handler
   // close the socket — a second write would only throw ERR_HTTP_HEADERS_SENT.
   if (res.headersSent) return next(err);
-  console.error("Unhandled error:", err);
+  log.error("startup", "Unhandled error", { error: err instanceof Error ? err.message : String(err) });
   res.status(500).json({ error: "Internal server error" });
 });
 
@@ -120,9 +134,7 @@ let forecastCron: ScheduledTask | null = null;
 async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return; // ignore a second signal
   shuttingDown = true;
-  console.log(
-    `${signal} received: closing server and draining background tasks...`,
-  );
+  log.info("shutdown", "Signal received: closing server and draining background tasks", { signal });
   // Stop the forecast scheduler so no new sweep starts mid-shutdown.
   forecastCron?.stop();
   // Stop accepting new connections; existing ones are allowed to finish (or are
@@ -146,7 +158,7 @@ async function start(): Promise<void> {
   forecastCron = startForecastCron();
 
   server = app.listen(env.PORT, () => {
-    console.log(`Server running on http://localhost:${env.PORT}`);
+    log.info("startup", "Server running", { port: env.PORT });
   });
 
   // Socket-level HTTP server hardening (applies to every route). These bound how
@@ -164,6 +176,6 @@ async function start(): Promise<void> {
 }
 
 start().catch((err) => {
-  console.error("Fatal startup error:", err);
+  log.error("startup", "Fatal startup error", { error: err instanceof Error ? err.message : String(err) });
   process.exit(1);
 });

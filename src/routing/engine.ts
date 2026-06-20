@@ -22,6 +22,8 @@ import {
 } from "../services/routing-rules.service";
 import { getConfiguredProviders } from "../services/org-settings.service";
 import { estimatePromptTokens } from "./estimate-tokens";
+import type { StepLogger } from "../lib/logger";
+import { createLogger } from "../lib/logger";
 
 const DEFAULT_GOAL: RoutingGoal = "balanced";
 
@@ -43,14 +45,20 @@ export async function resolveRoute(args: {
   // it unconditionally would JSON.stringify a potentially large body on every
   // `auto` request for nothing.
   messages: unknown;
+  // Scoped request logger for the detailed routing trace (candidate set, rule
+  // evaluation, goal scoring). Optional so non-route callers/tests need none.
+  log?: StepLogger;
 }): Promise<RoutingDecision> {
   const { orgId, routing, messages } = args;
+  const log = args.log ?? createLogger();
 
   // Candidate set: models whose provider the org has a key for, so we never
   // resolve to a provider it can't call. If the org has no keys configured,
   // fall back to the full catalog — the normal missing-key preflight still
   // surfaces downstream rather than failing here.
   const configured = await getConfiguredProviders(orgId);
+  let candidateSource: "configured" | "catalog_fallback" =
+    configured.length > 0 ? "configured" : "catalog_fallback";
   let candidates =
     configured.length > 0
       ? MODEL_CATALOG.filter((e) => configured.includes(e.provider))
@@ -59,28 +67,58 @@ export async function resolveRoute(args: {
   // added to provider_keys before its catalog models land) could empty the
   // candidate set, and the goal-ranking reduces below assume it's non-empty.
   // Fall back to the full catalog rather than crash on the hot path.
-  if (candidates.length === 0) candidates = MODEL_CATALOG;
+  if (candidates.length === 0) {
+    candidates = MODEL_CATALOG;
+    candidateSource = "catalog_fallback";
+  }
+  log.info("routing", "Auto routing — candidate set built", {
+    candidates: candidates.length,
+    source: candidateSource,
+    configuredProviders: configured.join(",") || "none",
+  });
 
   // 1. Org routing rules (explicit business rules win over goals).
   const rules = await getActiveRoutingRules(orgId);
   // Only the prompt_tokens rules need the token estimate; skip the (potentially
   // large) JSON.stringify when no active rule reads it.
   const needsTokens = rules.some((r) => r.condition.field === "prompt_tokens");
-  const ruleDecision = matchRule(rules, {
-    task: routing.task,
-    promptTokens: needsTokens ? estimatePromptTokens(messages) : 0,
-    // Only let a rule resolve to a provider the org can actually call — mirrors
-    // the candidate filter above. null = org has no keys (or none in catalog),
-    // so don't filter; the missing-key preflight surfaces downstream as before.
-    allowedProviders: configured.length > 0 ? configured : null,
+  const promptTokens = needsTokens ? estimatePromptTokens(messages) : 0;
+  log.info("routing", "Evaluating org routing rules", {
+    rules: rules.length,
+    task: routing.task ?? null,
+    promptTokens: needsTokens ? promptTokens : null,
   });
-  if (ruleDecision) return ruleDecision;
+  const ruleDecision = matchRule(
+    rules,
+    {
+      task: routing.task,
+      promptTokens,
+      // Only let a rule resolve to a provider the org can actually call — mirrors
+      // the candidate filter above. null = org has no keys (or none in catalog),
+      // so don't filter; the missing-key preflight surfaces downstream as before.
+      allowedProviders: configured.length > 0 ? configured : null,
+    },
+    log,
+  );
+  if (ruleDecision) {
+    log.info("routing", "Resolved by org rule", {
+      provider: ruleDecision.provider,
+      model: ruleDecision.model,
+      reason: ruleDecision.reason,
+    });
+    return ruleDecision;
+  }
 
   // 2. Request routing goal (validated; unknown/absent → system default).
   const goal: RoutingGoal = isRoutingGoal(routing.goal) ? routing.goal : DEFAULT_GOAL;
   const isDefault = !isRoutingGoal(routing.goal);
+  log.info("routing", "No rule matched — applying goal", {
+    goal,
+    requestedGoal: typeof routing.goal === "string" ? routing.goal : null,
+    systemDefault: isDefault,
+  });
 
-  return pickByGoal(candidates, goal, isDefault);
+  return pickByGoal(candidates, goal, isDefault, log);
 }
 
 function isRoutingGoal(v: unknown): v is RoutingGoal {
@@ -97,6 +135,7 @@ function matchRule(
     promptTokens: number;
     allowedProviders: ProviderId[] | null;
   },
+  log: StepLogger,
 ): RoutingDecision | null {
   for (const rule of rules) {
     if (!conditionMatches(rule.condition, ctx)) continue;
@@ -105,15 +144,32 @@ function matchRule(
     const entry = provider
       ? getCatalogEntry(provider, model)
       : MODEL_CATALOG.find((e) => e.model === model);
-    if (!entry) continue;
+    if (!entry) {
+      // A matched rule pointing at a stale/typo'd model is skipped so a bad
+      // rule can't break routing — surface why it was ignored.
+      log.warn("routing", "Rule matched but skipped — model not in catalog", {
+        priority: rule.priority,
+        model: provider ? `${provider}/${model}` : model,
+      });
+      continue;
+    }
 
     // Skip a rule resolving to a provider the org has no key for, so a stale
     // rule degrades to goal routing instead of hard-failing the request with a
     // missing-key 400 (mirrors the goal-path candidate filter).
     if (ctx.allowedProviders && !ctx.allowedProviders.includes(entry.provider)) {
+      log.warn("routing", "Rule matched but skipped — provider not configured", {
+        priority: rule.priority,
+        provider: entry.provider,
+        model: entry.model,
+      });
       continue;
     }
 
+    log.info("routing", "Routing rule condition matched", {
+      priority: rule.priority,
+      condition: `${rule.condition.field} ${rule.condition.operator} ${rule.condition.value}`,
+    });
     return {
       provider: entry.provider,
       model: entry.model,
@@ -161,6 +217,7 @@ function pickByGoal(
   candidates: CatalogEntry[],
   goal: RoutingGoal,
   isDefault: boolean,
+  log: StepLogger,
 ): RoutingDecision {
   const reasonPrefix = isDefault ? "system default (balanced): " : "";
 
@@ -168,25 +225,55 @@ function pickByGoal(
     case "cheapest": {
       const ranked = withCost(candidates);
       // All candidates unpriced (shouldn't happen) → fall back to quality.
-      if (ranked.length === 0) return pickByGoal(candidates, "best_quality", isDefault);
+      if (ranked.length === 0) {
+        log.warn("routing", "No priced candidates for 'cheapest' — falling back to best_quality", {
+          candidates: candidates.length,
+        });
+        return pickByGoal(candidates, "best_quality", isDefault, log);
+      }
       const best = ranked.reduce((a, b) => (b.cost < a.cost ? b : a));
+      log.info("routing", "Goal pick: cheapest", {
+        provider: best.entry.provider,
+        model: best.entry.model,
+        costPer1K: best.cost,
+        scored: ranked.length,
+      });
       return decide(best.entry, "cheapest", `cheapest model at $${best.cost}/1K reference tokens`);
     }
     case "fastest": {
       const best = candidates.reduce((a, b) =>
         b.avgLatencyMs < a.avgLatencyMs ? b : a,
       );
+      log.info("routing", "Goal pick: fastest", {
+        provider: best.provider,
+        model: best.model,
+        avgLatencyMs: best.avgLatencyMs,
+        scored: candidates.length,
+      });
       return decide(best, "fastest", `lowest latency at ~${best.avgLatencyMs}ms`);
     }
     case "best_quality": {
       const best = candidates.reduce((a, b) =>
         b.qualityScore > a.qualityScore ? b : a,
       );
+      log.info("routing", "Goal pick: best_quality", {
+        provider: best.provider,
+        model: best.model,
+        qualityScore: best.qualityScore,
+        scored: candidates.length,
+      });
       return decide(best, "best_quality", `highest quality score (${best.qualityScore})`);
     }
     case "balanced":
     default: {
-      const best = pickBalanced(candidates);
+      const best = pickBalanced(candidates, log);
+      log.info("routing", "Goal pick: balanced", {
+        provider: best.provider,
+        model: best.model,
+        qualityScore: best.qualityScore,
+        avgLatencyMs: best.avgLatencyMs,
+        systemDefault: isDefault,
+      });
       return decide(
         best,
         "balanced",
@@ -212,9 +299,12 @@ function withCost(
 // blend with equal weight. Lower cost/latency and higher quality score better.
 // Candidates without a price are excluded (balanced weighs cost); if that leaves
 // nothing, fall back to the highest-quality candidate.
-function pickBalanced(candidates: CatalogEntry[]): CatalogEntry {
+function pickBalanced(candidates: CatalogEntry[], log: StepLogger): CatalogEntry {
   const priced = withCost(candidates);
   if (priced.length === 0) {
+    log.warn("routing", "No priced candidates for 'balanced' — using highest quality", {
+      candidates: candidates.length,
+    });
     return candidates.reduce((a, b) => (b.qualityScore > a.qualityScore ? b : a));
   }
 

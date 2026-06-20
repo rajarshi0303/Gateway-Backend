@@ -1,5 +1,8 @@
 import { supabase } from "../config/supabase";
+import { createLogger } from "../lib/logger";
 import { generateGatewayKey, hashGatewayKey } from "../lib/gateway-keys";
+
+const log = createLogger();
 
 export interface GatewayKeyMetadata {
   id: string;
@@ -104,7 +107,7 @@ export async function lookupGatewayKey(
       .eq("id", data.id)
       .then(({ error: updateErr }) => {
         if (updateErr) {
-          console.error("Failed to update gateway_api_keys.last_used_at:", updateErr);
+          log.error("auth", "Failed to update gateway_api_keys.last_used_at", { org: data.clerk_org_id, error: updateErr.message });
         }
       });
   }

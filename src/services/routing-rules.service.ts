@@ -1,5 +1,8 @@
 import { supabase } from "../config/supabase";
 import type { ProviderId } from "../providers/types";
+import { createLogger } from "../lib/logger";
+
+const log = createLogger();
 
 // Org-wide routing rules: declarative "IF condition THEN use model" overrides
 // applied to `model: "auto"` requests, evaluated before any routing goal. Stored
@@ -129,7 +132,7 @@ export async function getActiveRoutingRules(orgId: string): Promise<RoutingRule[
     .order("created_at", { ascending: true });
 
   if (error) {
-    console.error("Failed to read active routing rules:", error);
+    log.error("routing", "Failed to read active routing rules", { error: error.message });
     return [];
   }
 

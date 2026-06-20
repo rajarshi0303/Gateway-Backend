@@ -14,6 +14,10 @@
 // The breaker is per-provider (not per-org): if a provider endpoint is down,
 // it's down for all orgs sharing this gateway process.
 
+import { createLogger } from "./logger";
+
+const log = createLogger();
+
 const OPEN_DURATION_MS = 5 * 60 * 1_000; // 5 minutes
 
 interface BreakerState {
@@ -46,9 +50,7 @@ export function isOpen(provider: string): boolean {
  */
 export function recordFailure(provider: string): void {
   breakers.set(provider, { openUntil: Date.now() + OPEN_DURATION_MS });
-  console.warn(
-    `[circuit-breaker] ${provider} opened — recovers in ${OPEN_DURATION_MS / 60_000}min`,
-  );
+  log.warn("circuit-breaker", "Provider opened", { provider, recoversInMin: OPEN_DURATION_MS / 60_000 });
 }
 
 /**
@@ -58,7 +60,7 @@ export function recordFailure(provider: string): void {
  */
 export function recordSuccess(provider: string): void {
   if (breakers.has(provider)) {
-    console.info(`[circuit-breaker] ${provider} recovered — breaker reset to closed`);
+    log.info("circuit-breaker", "Provider recovered — breaker reset to closed", { provider });
     breakers.delete(provider);
   }
 }

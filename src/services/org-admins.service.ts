@@ -1,4 +1,7 @@
 import { clerkClient } from "@clerk/express";
+import { createLogger } from "../lib/logger";
+
+const log = createLogger();
 
 // Resolve the email addresses of an organization's admins from Clerk — the
 // existing source of truth for org membership. Used to address budget alert
@@ -23,7 +26,7 @@ export async function getOrgAdminEmails(orgId: string): Promise<string[]> {
     // De-duplicate (a user could appear once, but guard against surprises).
     return Array.from(new Set(emails));
   } catch (err) {
-    console.error("Failed to fetch org admin emails from Clerk:", err);
+    log.error("org", "Failed to fetch org admin emails from Clerk", { org: orgId, error: err instanceof Error ? err.message : String(err) });
     return [];
   }
 }

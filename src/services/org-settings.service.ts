@@ -1,5 +1,8 @@
 import { supabase } from "../config/supabase";
 import type { ProviderId } from "../providers/types";
+import { createLogger } from "../lib/logger";
+
+const log = createLogger();
 
 // Per-org `log_payloads` flag is read on every proxied request. Cache it
 // in-memory with a short TTL to avoid a DB round-trip on the hot path (same
@@ -26,7 +29,7 @@ export async function getOrgLogPayloads(orgId: string): Promise<boolean> {
   if (error) {
     // Don't cache failures — surface and fail closed so a transient DB blip
     // doesn't pin payload logging off for a full TTL.
-    console.error("Failed to read organizations.log_payloads:", error);
+    log.error("org", "Failed to read organizations.log_payloads", { error: error.message });
     return false;
   }
 
@@ -59,7 +62,7 @@ export async function getConfiguredProviders(
   if (error) {
     // Don't cache failures. Fail open (empty) so a transient DB blip doesn't
     // pin routing to a stale provider set for a full TTL.
-    console.error("Failed to read configured providers:", error);
+    log.error("org", "Failed to read configured providers", { error: error.message });
     return [];
   }
 

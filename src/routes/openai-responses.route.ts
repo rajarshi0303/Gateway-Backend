@@ -12,6 +12,7 @@ import { fetchWithRetry } from "../lib/fetch-retry";
 import type { RetryEvent } from "../lib/fetch-retry";
 import {
   extractRateLimitSnapshot,
+  rateLimitLogFields,
   classifyUpstreamError,
 } from "../lib/rate-limit";
 import { extractReliabilityConfig } from "../lib/fallback";
@@ -30,6 +31,7 @@ import {
 import { calculateCostUsd } from "../lib/pricing";
 import type { AttemptDeadline } from "./proxy-shared";
 import { randomUUID } from "crypto";
+import { createRequestLogger } from "../lib/logger";
 import { getActiveGuardrails } from "../services/guardrails.service";
 import {
   runSafetyGuardrails,
@@ -108,6 +110,13 @@ router.post(
     const userId = req.gateway!.userId;
     const t0 = Date.now();
 
+    // Gateway request id: returned as x-gateway-request-id, threaded into the
+    // structured logs + the request_logs row. See documentation/18-logging.md.
+    const requestId = `req_${randomUUID()}`;
+    res.setHeader("x-gateway-request-id", requestId);
+    const log = createRequestLogger({ org: orgId, req: requestId, route: "responses" });
+    log.info("auth", "Authenticated", { authType: req.gateway!.authType });
+
     const body = (req.body ?? {}) as OpenAIShapedRequest;
     // Strip gateway-only reliability fields (fallback/retry/timeout) off the
     // body so they're never forwarded to OpenAI's Responses API (which rejects
@@ -136,6 +145,11 @@ router.post(
     // read it here for our own request_logs row.
     const metadata = pickMetadata(cleanBody);
 
+    log.info("request", "Request received", {
+      requestedModel: canonicalModel,
+      stream: isStreaming,
+    });
+
     // Per-org opt-in: persist full request/response bodies for debugging/audit.
     // Gates both the request body we attach and whether we accumulate the
     // streamed response. Off → zero extra work or memory.
@@ -147,9 +161,8 @@ router.post(
     // written. getOrgLogPayloads never rejects (it fails closed → false).
     const logPayloadsPromise = getOrgLogPayloads(orgId);
 
-    // Per-request id + per-org guardrail config (60s-cached, fails open → null).
-    // null → guardrails disabled for this org; the engine is bypassed entirely.
-    const requestId = randomUUID();
+    // Per-org guardrail config (60s-cached, fails open → null). null →
+    // guardrails disabled for this org; the engine is bypassed entirely.
     const guardrailsPromise = getActiveGuardrails(orgId);
 
     // Single AbortController governs the upstream fetch + stream reader. Trips
@@ -159,6 +172,9 @@ router.post(
     let timedOut = false;
     const timeout = setTimeout(() => {
       timedOut = true;
+      log.warn("upstream", "Global timeout reached — aborting request", {
+        totalTimeoutMs,
+      });
       controller.abort();
     }, totalTimeoutMs);
     const onClientClose = () => controller.abort();
@@ -197,6 +213,11 @@ router.post(
           body: cleanBody,
           content: cleanBody.input,
         });
+        log.info("guardrail", "Safety guardrails evaluated", {
+          phase: "safety",
+          violations: safety.violations.length,
+          blocked: safety.blocked,
+        });
         if (safety.violations.length > 0) {
           logGuardrailViolationsInBackground({
             orgId,
@@ -209,10 +230,26 @@ router.post(
         if (safety.blocked) {
           const v = blockingViolation(safety.violations)!;
           const { status, body: errBody } = guardrailBlockResponse(v);
+          log.warn("guardrail", "Blocked by safety guardrail", {
+            phase: "safety",
+            type: v.guardrailType,
+            action: "block",
+            http: status,
+          });
           res.status(status).json(errBody);
+          log.error("request", "Request failed", {
+            status: "error",
+            http: status,
+            errorType: "guardrail_blocked",
+            totalMs: Date.now() - t0,
+          });
           return;
         }
         if (safety.content !== cleanBody.input) {
+          log.info("guardrail", "Input masked by safety guardrail", {
+            phase: "safety",
+            action: "mask",
+          });
           cleanBody = { ...cleanBody, input: safety.content };
         }
       }
@@ -222,6 +259,11 @@ router.post(
       // anything that routes to another provider before any upstream call.
       const selection = selectAdapter(canonicalModel);
       if (!selection) {
+        log.error("provider", "Preflight failed", {
+          reason: "unknown_model",
+          model: canonicalModel,
+          http: 400,
+        });
         res.status(400).json({
           error: {
             message: `Unknown model: ${canonicalModel}`,
@@ -231,9 +273,16 @@ router.post(
         });
         // Response already sent; resolve the payload flag only now (for logging).
         const logPayloads = await logPayloadsPromise;
+        log.error("request", "Request failed", {
+          status: "error",
+          http: 400,
+          errorType: "unknown_model",
+          totalMs: Date.now() - t0,
+        });
         logRequestInBackground({
           orgId,
           userId,
+          requestId,
           provider,
           model: canonicalModel,
           inputTokens: 0,
@@ -250,6 +299,12 @@ router.post(
         return;
       }
       if (selection.adapter.id !== "openai") {
+        log.error("provider", "Preflight failed", {
+          reason: "unsupported_provider",
+          model: canonicalModel,
+          routedTo: selection.adapter.id,
+          http: 400,
+        });
         res.status(400).json({
           error: {
             message:
@@ -262,9 +317,16 @@ router.post(
         // reflects what was attempted rather than the route's default.
         // Response already sent; resolve the payload flag only now (for logging).
         const logPayloads = await logPayloadsPromise;
+        log.error("request", "Request failed", {
+          status: "error",
+          http: 400,
+          errorType: "unsupported_provider",
+          totalMs: Date.now() - t0,
+        });
         logRequestInBackground({
           orgId,
           userId,
+          requestId,
           provider: selection.adapter.id,
           model: selection.providerModel,
           inputTokens: 0,
@@ -292,6 +354,12 @@ router.post(
       const logPayloads = await logPayloadsPromise;
       const requestBody = logPayloads ? body : undefined;
       if (!apiKey) {
+        log.error("provider", "Preflight failed", {
+          reason: "missing_provider_key",
+          provider,
+          model: providerModel,
+          http: 400,
+        });
         res.status(400).json({
           error: {
             message: "No openai API key configured for this organization.",
@@ -299,9 +367,16 @@ router.post(
             code: "missing_provider_key",
           },
         });
+        log.error("request", "Request failed", {
+          status: "error",
+          http: 400,
+          errorType: "missing_provider_key",
+          totalMs: Date.now() - t0,
+        });
         logRequestInBackground({
           orgId,
           userId,
+          requestId,
           provider,
           model: providerModel,
           inputTokens: 0,
@@ -328,6 +403,11 @@ router.post(
           model: providerModel,
           provider,
         });
+        log.info("guardrail", "Usage guardrails evaluated", {
+          phase: "usage",
+          violations: usageResult.violations.length,
+          blocked: usageResult.blocked,
+        });
         if (usageResult.violations.length > 0) {
           logGuardrailViolationsInBackground({
             orgId,
@@ -340,7 +420,19 @@ router.post(
         if (usageResult.blocked) {
           const v = blockingViolation(usageResult.violations)!;
           const { status, body: errBody } = guardrailBlockResponse(v);
+          log.warn("guardrail", "Blocked by usage guardrail", {
+            phase: "usage",
+            type: v.guardrailType,
+            action: "block",
+            http: status,
+          });
           res.status(status).json(errBody);
+          log.error("request", "Request failed", {
+            status: "error",
+            http: status,
+            errorType: "guardrail_blocked",
+            totalMs: Date.now() - t0,
+          });
           return;
         }
       }
@@ -351,6 +443,7 @@ router.post(
         pickForwardedHeaders(req),
       );
 
+      log.info("upstream", "Calling provider", { provider, model: providerModel });
       upstreamStartMs = Date.now();
       deadline = createAttemptDeadline(controller.signal, perAttemptMs);
       const upstream = await fetchWithRetry(
@@ -365,7 +458,17 @@ router.post(
         // defaults to fetchWithRetry's built-in 3 attempts when unset. No
         // fallback chain on this route, so retries are the only resiliency layer
         // beyond the timeout.
-        { maxAttempts: config.retry?.maxAttempts, onRetry: (e) => retryEvents.push(e) },
+        {
+          maxAttempts: config.retry?.maxAttempts,
+          onRetry: (e) => {
+            retryEvents.push(e);
+            log.warn(
+              "retry",
+              e.status ? `Retrying after ${e.status}` : "Retrying after network error",
+              { provider, model: providerModel, attempt: e.attempt, status: e.status ?? "network", delayMs: e.delayMs },
+            );
+          },
+        },
       );
       // Headers received — stop the per-attempt timer so it can't fire during a
       // long streaming body read (governed only by the global deadline). Keep
@@ -384,6 +487,20 @@ router.post(
       // a synthetic SSE event so their SSE parser doesn't choke on JSON.
       if (!upstream.ok) {
         const errorText = await upstream.text();
+        log.warn("upstream", "Upstream returned error", {
+          status: upstream.status,
+          provider,
+          model: providerModel,
+          latencyMs: upstreamLatencyMs(),
+        });
+        if (upstream.status === 429 || rateLimit?.retryAfterSeconds !== undefined) {
+          log.warn("rate-limit", "Provider rate-limited", {
+            provider,
+            model: providerModel,
+            classification: classifyUpstreamError(upstream.status, errorText),
+            ...rateLimitLogFields(rateLimit),
+          });
+        }
         if (isStreaming) {
           res.setHeader("Content-Type", "text/event-stream");
           res.setHeader("Cache-Control", "no-cache");
@@ -396,9 +513,16 @@ router.post(
           if (upstreamContentType) res.setHeader("Content-Type", upstreamContentType);
           res.send(errorText);
         }
+        log.error("request", "Request failed", {
+          status: "error",
+          http: upstream.status,
+          errorType: "upstream_error",
+          totalMs: Date.now() - t0,
+        });
         logRequestInBackground({
           orgId,
           userId,
+          requestId,
           provider,
           model: providerModel,
           inputTokens: 0,
@@ -428,6 +552,7 @@ router.post(
       // Streaming path. Write raw upstream bytes immediately to preserve
       // latency, and observe SSE events only to extract usage / detect errors.
       if (isStreaming && upstream.body) {
+        log.info("stream", "Stream started", { mode: "passthrough" });
         const reader = upstream.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
@@ -570,6 +695,10 @@ router.post(
               usage: lastUsage,
               streaming: true,
             });
+            log.info("guardrail", "Output guardrails evaluated (stream, detect-only)", {
+              phase: "output",
+              violations: out.violations.length,
+            });
             if (out.violations.length > 0) {
               logGuardrailViolationsInBackground({
                 orgId,
@@ -582,9 +711,35 @@ router.post(
           }
         }
 
+        if (responseTruncated) {
+          log.warn("stream", "Response payload truncated at capture cap", { truncated: true });
+        }
+        if (clientGone) {
+          log.warn("stream", "Client disconnected mid-stream", { reason: "client_disconnect" });
+          log.error("request", "Request failed", {
+            status: "error", http: 499, errorType: "client_disconnect", totalMs: Date.now() - t0,
+          });
+        } else if (streamError) {
+          log.error("stream", "Upstream error mid-stream", { reason: "upstream_error", type: streamError.type });
+          log.error("request", "Request failed", {
+            status: "error", errorType: "upstream_error", totalMs: Date.now() - t0,
+          });
+        } else {
+          log.info("cost", "Calculated cost", {
+            costUsd: lastCostUsd ?? null,
+            in: lastUsage?.inputTokens ?? 0,
+            out: lastUsage?.outputTokens ?? 0,
+            cached: lastUsage?.cachedInputTokens ?? 0,
+          });
+          log.info("request", "Request completed", {
+            status: "ok", http: providerStatusCode, stream: true, totalMs: Date.now() - t0,
+          });
+        }
+
         logRequestInBackground({
           orgId,
           userId,
+          requestId,
           provider,
           model: providerModel,
           inputTokens: lastUsage?.inputTokens ?? 0,
@@ -641,6 +796,12 @@ router.post(
       if (providerJson.usage && typeof providerJson.usage === "object") {
         providerJson.usage.cost_usd = costUsd;
       }
+      log.info("cost", "Calculated cost", {
+        costUsd: costUsd ?? null,
+        in: usage.inputTokens,
+        out: usage.outputTokens,
+        cached: usage.cachedInputTokens ?? 0,
+      });
 
       // ── PHASE 3: OUTPUT GUARDRAILS (non-streaming) ──
       let outputBlocked: Violation | null = null;
@@ -650,6 +811,11 @@ router.post(
           providerJson as Record<string, unknown>,
           usage,
         );
+        log.info("guardrail", "Output guardrails evaluated", {
+          phase: "output",
+          violations: out.violations.length,
+          blocked: out.blocked,
+        });
         if (out.violations.length > 0) {
           logGuardrailViolationsInBackground({
             orgId,
@@ -663,6 +829,12 @@ router.post(
       }
 
       if (outputBlocked) {
+        log.warn("guardrail", "Response blocked by output guardrail", {
+          phase: "output",
+          type: outputBlocked.guardrailType,
+          action: "block",
+          http: 403,
+        });
         res.status(403).json({
           error: {
             message: `Response blocked by organization guardrail: ${outputBlocked.guardrailType}`,
@@ -674,9 +846,16 @@ router.post(
         res.json(providerJson);
       }
 
+      log.info("request", "Request completed", {
+        status: "ok",
+        http: outputBlocked ? 403 : providerStatusCode,
+        stream: false,
+        totalMs: Date.now() - t0,
+      });
       logRequestInBackground({
         orgId,
         userId,
+        requestId,
         provider,
         model: providerModel,
         inputTokens: usage.inputTokens,
@@ -734,9 +913,17 @@ router.post(
       }
       // Response already sent; resolve the payload flag only now (for logging).
       const logPayloads = await logPayloadsPromise;
+      log.error("request", "Request failed", {
+        status: "error",
+        http: timedOut || perAttemptTimedOut ? 504 : aborted ? 499 : 502,
+        errorType: timedOut || perAttemptTimedOut ? "timeout" : aborted ? "client_disconnect" : "network_error",
+        totalMs: Date.now() - t0,
+        message,
+      });
       logRequestInBackground({
         orgId,
         userId,
+        requestId,
         provider,
         model: resolvedModel,
         inputTokens: 0,
@@ -786,6 +973,15 @@ async function proxyResponsesSubresource(
   const provider: ProviderId = "openai";
   const responseId = String(req.params.id ?? "");
 
+  const requestId = `req_${randomUUID()}`;
+  res.setHeader("x-gateway-request-id", requestId);
+  const log = createRequestLogger({ org: orgId, req: requestId, route: "responses-sub" });
+  log.info("request", "Sub-resource request received", {
+    op: opts.method,
+    subpath: opts.subpath || "/",
+    responseId,
+  });
+
   const logPayloadsPromise = getOrgLogPayloads(orgId);
 
   // Single AbortController governs the upstream fetch + (streaming) body read.
@@ -794,6 +990,9 @@ async function proxyResponsesSubresource(
   const totalTimeoutMs = resolveTotalTimeoutMs(undefined);
   const timeout = setTimeout(() => {
     timedOut = true;
+    log.warn("upstream", "Global timeout reached — aborting request", {
+      totalTimeoutMs,
+    });
     controller.abort();
   }, totalTimeoutMs);
   const onClientClose = () => controller.abort();
@@ -814,9 +1013,16 @@ async function proxyResponsesSubresource(
           code: "missing_provider_key",
         },
       });
+      log.error("request", "Sub-resource request failed", {
+        status: "error",
+        http: 400,
+        errorType: "missing_provider_key",
+        totalMs: Date.now() - t0,
+      });
       logRequestInBackground({
         orgId,
         userId,
+        requestId,
         provider,
         model: "unknown",
         inputTokens: 0,
@@ -858,9 +1064,27 @@ async function proxyResponsesSubresource(
       const errorText = await upstream.text();
       if (upstreamContentType) res.setHeader("Content-Type", upstreamContentType);
       res.send(errorText);
+      log.warn("upstream", "Sub-resource upstream returned error", {
+        status: upstream.status,
+        latencyMs: upstreamLatencyMs(),
+      });
+      if (upstream.status === 429 || rateLimit?.retryAfterSeconds !== undefined) {
+        log.warn("rate-limit", "Provider rate-limited", {
+          provider,
+          classification: classifyUpstreamError(upstream.status, errorText),
+          ...rateLimitLogFields(rateLimit),
+        });
+      }
+      log.error("request", "Sub-resource request failed", {
+        status: "error",
+        http: upstream.status,
+        errorType: "upstream_error",
+        totalMs: Date.now() - t0,
+      });
       logRequestInBackground({
         orgId,
         userId,
+        requestId,
         provider,
         model: "unknown",
         inputTokens: 0,
@@ -908,9 +1132,20 @@ async function proxyResponsesSubresource(
       } finally {
         if (!res.writableEnded) res.end();
       }
+      if (clientGone) {
+        log.warn("stream", "Client disconnected mid-stream", { reason: "client_disconnect" });
+        log.error("request", "Sub-resource request failed", {
+          status: "error", http: 499, errorType: "client_disconnect", totalMs: Date.now() - t0,
+        });
+      } else {
+        log.info("request", "Sub-resource request completed", {
+          status: "ok", http: providerStatusCode, stream: true, totalMs: Date.now() - t0,
+        });
+      }
       logRequestInBackground({
         orgId,
         userId,
+        requestId,
         provider,
         model: "unknown",
         inputTokens: 0,
@@ -941,9 +1176,16 @@ async function proxyResponsesSubresource(
     } catch {
       responseBody = { body: bodyText };
     }
+    log.info("request", "Sub-resource request completed", {
+      status: "ok",
+      http: providerStatusCode,
+      model,
+      totalMs: Date.now() - t0,
+    });
     logRequestInBackground({
       orgId,
       userId,
+      requestId,
       provider,
       model,
       inputTokens: 0,
@@ -982,9 +1224,17 @@ async function proxyResponsesSubresource(
       res.end();
     }
     const logPayloads = await logPayloadsPromise;
+    log.error("request", "Sub-resource request failed", {
+      status: "error",
+      http: timedOut ? 504 : aborted ? 499 : 502,
+      errorType: timedOut ? "timeout" : aborted ? "client_disconnect" : "network_error",
+      totalMs: Date.now() - t0,
+      message,
+    });
     logRequestInBackground({
       orgId,
       userId,
+      requestId,
       provider,
       model: "unknown",
       inputTokens: 0,

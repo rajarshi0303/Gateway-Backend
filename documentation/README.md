@@ -28,6 +28,7 @@ cost. Read these instead of the whole codebase to get productive fast.
 | 15 | [Guardrails](15-guardrails.md) | org safety/privacy/usage controls: PII, injection, keywords, token/cost limits |
 | 16 | [Cost Governance](16-cost-governance.md) | org monthly budgets: enforcement policies, spend tracking, threshold alerts |
 | 17 | [Cost Forecast](17-cost-forecast.md) | daily spend prediction: run-rate + trend, snapshots, projected-overage alerts |
+| 18 | [Structured Logging](18-logging.md) | the `logger`, step taxonomy, log levels, env-aware format, `x-gateway-request-id` |
 
 ## The one-paragraph mental model
 A client calls `POST /openai/v1/chat/completions` with an OpenAI body and an
