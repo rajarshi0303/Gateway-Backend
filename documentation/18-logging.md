@@ -189,8 +189,9 @@ optional `log` (defaulting to a context-free logger) so tests/other callers need
   — control-plane outcome logs (org-scoped, no req id). `/provider-keys`,
   `/api-keys`, and `/routing-rules` log **mutations only** (credential or rule
   create/save/delete/revoke); `/guardrails` and `/budgets` log **config updates
-  only** (PUT). List reads and expected 4xx responses are omitted to avoid
-  dashboard-poll noise.
+  only** (PUT). `/internal/sync-pricing` logs **auth rejections** in the route;
+  sync progress in `pricing-sync.service.ts`. List reads and expected 4xx
+  responses are omitted to avoid dashboard-poll noise.
 - `src/lib/fallback.ts` — `upstream` / `retry` / `fallback` / `circuit-breaker`
   steps (the orchestrator receives the route's scoped `log`).
 - `src/middleware/gateway-auth.ts` — `auth` rejections.

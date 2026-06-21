@@ -21,7 +21,6 @@ router.post("/sync-pricing", async (req: Request, res: Response) => {
     return res.status(401).json({ error: "Unauthorized." });
   }
 
-  log.info("pricing-sync", "Pricing sync requested");
   const result = await runPricingSync();
   const statusCode = result.status === "completed" ? 200 : 500;
   return res.status(statusCode).json(result);

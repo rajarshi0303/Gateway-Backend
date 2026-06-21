@@ -78,10 +78,18 @@ env var is not set (endpoint disabled).
 3. Compare incoming rates to current DB rows
    - All cost changes → recorded in `pricing_sync_logs.changes`
    - Changes above `PRICING_CHANGE_ALERT_THRESHOLD_PCT` (default 20%) → also in
-     `pricing_sync_logs.high_changes` + `console.error` in server logs
+     `pricing_sync_logs.high_changes` + `[pricing-sync] WARN` in server logs
 4. Bulk upsert all models (unconditionally — threshold never blocks updates)
 5. Refresh in-memory Map from updated DB
 6. Write audit row to `pricing_sync_logs`
+
+### Structured logging
+The route logs **auth rejections only** (`[pricing-sync] Sync rejected` on bad
+Bearer). Sync work logs in `pricing-sync.service.ts`: `Starting sync` → per-model
+`Input/Output cost changed` WARN when above `PRICING_CHANGE_ALERT_THRESHOLD_PCT`
+→ `[pricing] Pricing cache refreshed` → terminal `Completed` (counts + duration)
+or `Sync failed`. Intermediate fetch/upsert steps are omitted; counts appear on
+`Completed`. Full change detail is in `pricing_sync_logs` / the HTTP response body.
 
 **Environment variables:**
 | Variable | Type | Default | Purpose |

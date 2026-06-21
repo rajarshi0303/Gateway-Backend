@@ -47,7 +47,6 @@ export async function loadPricingCache(): Promise<void> {
 }
 
 export async function refreshPricingCache(): Promise<void> {
-  log.info("pricing", "Refreshing pricing cache");
   const map = await loadFromDb();
   pricingCache = map;
   log.info("pricing", "Pricing cache refreshed", { models: pricingCache.size });
