@@ -98,6 +98,13 @@ read is kicked off **without await** so it runs concurrently with the upstream
 call; it's only awaited at the terminal log site (always after the response is
 written). Fails closed → false.
 
+### Structured logging
+Per-request trace via `x-gateway-request-id` and `[request]` terminal lines (see
+[18-logging.md](18-logging.md)). Happy-path guardrails and under-budget checks are
+silent; log only on violations, blocks, masks, and over-budget enforcement.
+`model:"auto"` emits the full `[routing]` engine trace plus `[routing] Selected route`.
+Cost-aware routing logs only when a swap search runs (`cost-aware.ts`).
+
 ---
 
 ## Route 2 — `POST /v1/responses` (OpenAI-only)

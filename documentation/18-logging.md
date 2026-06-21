@@ -101,17 +101,19 @@ Levels: **INFO** = normal progress + decisions; **WARN** = recoverable/degraded
 A normal successful request emits, in order:
 ```
 [request] INFO Request received            (includes authType)
-[budget] INFO Budget evaluated            (only if budgets enabled)
 [routing] INFO Selected route             (only for model:"auto")
 [upstream] INFO Calling provider
 [upstream] INFO Provider responded
 [cost] INFO Calculated cost
 [request] INFO Request completed
 ```
+Guardrail/budget lines appear only on enforcement outcomes (block, mask, violations,
+over-budget block/fallback) — not on every pass-through when enabled. Under-budget
+spend is recorded on the `request_logs` row (`budget_*` columns).
 Auth failures emit `[auth] WARN` in `gateway-auth.ts` before any route handler runs.
-Failure/branch lines slot in where they occur: `[guardrail] WARN Blocked …`,
-`[budget] WARN Over budget …`, `[cost-routing] INFO Swapped model for cost`,
-`[retry] WARN Retrying after 429`, `[rate-limit] WARN Provider rate-limited`
+Failure/branch lines slot in where they occur: `[guardrail] WARN Violations detected …`
+or `Blocked …`, `[budget] WARN Over budget …`, `[cost-routing] INFO` (only when a
+search/swap runs), `[retry] WARN Retrying after 429`, `[rate-limit] WARN Provider rate-limited`
 (carrying `classification` + `retryAfterSeconds` + `requestsRemaining`/`tokensRemaining`),
 `[fallback] WARN Switching provider …`, `[upstream] WARN Global timeout reached`,
 `[stream] ERROR Upstream error mid-stream`, and a terminal `[request] ERROR
@@ -173,9 +175,10 @@ traces its own search when the picked model is over the org's
 [cost-routing] INFO In-budget candidates found — qualifying=4 limitUsd=0.0100
 [cost-routing] INFO Best-value candidate selected — provider=openai model=gpt-5-mini estUsd=0.0061 qualityScore=78
 ```
-The route then emits the final `[routing] Selected route` / `[cost-routing]
-Swapped model for cost` outcome line. The engine/selector take an optional
-`log` (defaulting to a context-free logger) so tests/other callers need none.
+The route then emits `[routing] Selected route` when `model:"auto"`. Cost-aware
+routing logs in `cost-aware.ts` only when the picked model is over the limit
+(search + swap); a model that already fits is silent. The engine/selector take an
+optional `log` (defaulting to a context-free logger) so tests/other callers need none.
 
 ## Where it lives in code
 - `src/lib/logger.ts` — the logger.

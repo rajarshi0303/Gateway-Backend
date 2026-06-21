@@ -217,11 +217,6 @@ router.post(
           body: cleanBody,
           content: cleanBody.messages,
         });
-        log.info("guardrail", "Safety guardrails evaluated", {
-          phase: "safety",
-          violations: safety.violations.length,
-          blocked: safety.blocked,
-        });
         if (safety.violations.length > 0) {
           logGuardrailViolationsInBackground({
             orgId,
@@ -230,6 +225,12 @@ router.post(
             provider: null,
             violations: safety.violations,
           });
+          if (!safety.blocked) {
+            log.warn("guardrail", "Guardrail violations detected", {
+              phase: "safety",
+              violations: safety.violations.length,
+            });
+          }
         }
         if (safety.blocked) {
           const v = blockingViolation(safety.violations)!;
@@ -293,14 +294,6 @@ router.post(
         // the live spend to the live limit self-heals the moment the limit moves.
         const overBudget =
           budgetConfig.monthlyLimitUsd > 0 && spendUsd >= budgetConfig.monthlyLimitUsd;
-
-        log.info("budget", "Budget evaluated", {
-          spend: spendUsd,
-          limit: budgetConfig.monthlyLimitUsd,
-          pct: budgetUsagePercent,
-          overBudget,
-          policy: budgetConfig.enforcementPolicy,
-        });
 
         if (overBudget) {
           switch (budgetConfig.enforcementPolicy) {
@@ -381,12 +374,6 @@ router.post(
             case "notify_only":
             default:
               // Allowed; threshold alerts are fired by the spend updater.
-              log.info("budget", "Over budget — allowed (notify_only)", {
-                action: "notify_only",
-                spend: spendUsd,
-                limit: budgetConfig.monthlyLimitUsd,
-                pct: budgetUsagePercent,
-              });
               break;
           }
         }
@@ -401,11 +388,6 @@ router.post(
         routingReason = `budget fallback → ${budgetFallback.provider}/${budgetFallback.model}`;
         ctx.resolvedProvider = budgetFallback.provider;
         ctx.resolvedModel = budgetFallback.model;
-        log.info("routing", "Routing skipped — budget fallback pinned model", {
-          skipped: "budget_fallback",
-          provider: budgetFallback.provider,
-          model: budgetFallback.model,
-        });
       }
 
       // Intelligent routing: resolve `model: "auto"` to a concrete provider +
@@ -455,24 +437,12 @@ router.post(
               log,
             });
             if (ca.changed) {
-              log.info("cost-routing", "Swapped model for cost", {
-                changed: true,
-                from: `${sel.adapter.id}/${canonicalModel}`,
-                to: `${ca.provider}/${ca.model}`,
-                limitUsd: costGuard.limit_usd,
-                reason: ca.reason,
-              });
               canonicalModel = ca.model;
               routingOverride = ca.provider;
               ctx.resolvedProvider = ca.provider;
               ctx.resolvedModel = ca.model;
               // Keep the original goal; record the swap in the reason.
               routingReason = `${routingReason} | ${ca.reason}`;
-            } else {
-              log.info("cost-routing", "Model fits cost limit — no swap", {
-                model: canonicalModel,
-                limitUsd: costGuard.limit_usd,
-              });
             }
           }
         }
@@ -574,11 +544,6 @@ router.post(
             model: selection.providerModel,
             provider: selection.adapter.id,
           });
-          log.info("guardrail", "Usage guardrails evaluated", {
-            phase: "usage",
-            violations: usageResult.violations.length,
-            blocked: usageResult.blocked,
-          });
           if (usageResult.violations.length > 0) {
             logGuardrailViolationsInBackground({
               orgId,
@@ -587,6 +552,12 @@ router.post(
               provider: selection.adapter.id,
               violations: usageResult.violations,
             });
+            if (!usageResult.blocked) {
+              log.warn("guardrail", "Guardrail violations detected", {
+                phase: "usage",
+                violations: usageResult.violations.length,
+              });
+            }
           }
           if (usageResult.blocked) {
             const v = blockingViolation(usageResult.violations)!;
@@ -784,7 +755,6 @@ router.post(
 
       // Streaming path.
       if (isStreaming && upstream.body) {
-        log.info("stream", "Stream started", { mode: adapter.streamHandling.mode });
         const reader = upstream.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
@@ -971,10 +941,6 @@ router.post(
               usage: lastUsage,
               streaming: true,
             });
-            log.info("guardrail", "Output guardrails evaluated (stream, detect-only)", {
-              phase: "output",
-              violations: out.violations.length,
-            });
             if (out.violations.length > 0) {
               logGuardrailViolationsInBackground({
                 orgId,
@@ -982,6 +948,11 @@ router.post(
                 model: providerModel,
                 provider: adapter.id,
                 violations: out.violations,
+              });
+              log.warn("guardrail", "Guardrail violations detected", {
+                phase: "output",
+                violations: out.violations.length,
+                streaming: true,
               });
             }
           }
@@ -1120,11 +1091,6 @@ router.post(
       let outputBlocked: Violation | null = null;
       if (guardrails) {
         const out = await applyChatOutputGuardrails(guardrails, openaiJson, usage);
-        log.info("guardrail", "Output guardrails evaluated", {
-          phase: "output",
-          violations: out.violations.length,
-          blocked: out.blocked,
-        });
         if (out.violations.length > 0) {
           logGuardrailViolationsInBackground({
             orgId,
@@ -1133,6 +1099,12 @@ router.post(
             provider: adapter.id,
             violations: out.violations,
           });
+          if (!out.blocked) {
+            log.warn("guardrail", "Guardrail violations detected", {
+              phase: "output",
+              violations: out.violations.length,
+            });
+          }
         }
         if (out.blocked) outputBlocked = blockingViolation(out.violations)!;
       }
