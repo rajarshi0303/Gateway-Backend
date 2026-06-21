@@ -51,14 +51,12 @@ router.use(requireOrg);
 
 // Full settings for the dashboard.
 router.get("/", async (req: Request, res: Response, next: NextFunction) => {
-  const log = createLogger({ org: req.gateway!.orgId });
   try {
     const settings = await getGuardrailSettings(
       req.gateway!.orgId,
       res.locals.abortSignal,
     );
     res.json({ data: settings });
-    log.info("guardrail", "Read guardrail config");
   } catch (err) {
     next(err);
   }
@@ -69,7 +67,6 @@ router.put("/", async (req: Request, res: Response, next: NextFunction) => {
   const log = createLogger({ org: req.gateway!.orgId });
   const parsed = putBodySchema.safeParse(req.body);
   if (!parsed.success) {
-    log.warn("guardrail", "Invalid request", { reason: "config body validation failed" });
     return res
       .status(400)
       .json({ error: "Invalid body", details: parsed.error.issues });
@@ -83,8 +80,11 @@ router.put("/", async (req: Request, res: Response, next: NextFunction) => {
       config: parsed.data.config,
       signal: res.locals.abortSignal,
     });
+    log.info("guardrail", "Updated guardrail config", {
+      userId: req.gateway!.userId!,
+      enabled: saved.enabled,
+    });
     res.json({ data: saved });
-    log.info("guardrail", "Updated guardrail config", { enabled: parsed.data.enabled });
   } catch (err) {
     next(err);
   }
@@ -92,10 +92,8 @@ router.put("/", async (req: Request, res: Response, next: NextFunction) => {
 
 // Recent guardrail violations for the org (audit / dashboard).
 router.get("/violations", async (req: Request, res: Response, next: NextFunction) => {
-  const log = createLogger({ org: req.gateway!.orgId });
   const parsed = violationsQuerySchema.safeParse(req.query);
   if (!parsed.success) {
-    log.warn("guardrail", "Invalid request", { reason: "violations query validation failed" });
     return res
       .status(400)
       .json({ error: "Invalid query", details: parsed.error.issues });
@@ -108,7 +106,6 @@ router.get("/violations", async (req: Request, res: Response, next: NextFunction
       res.locals.abortSignal,
     );
     res.json({ data: rows });
-    log.info("guardrail", "Listed guardrail violations", { count: rows.length });
   } catch (err) {
     next(err);
   }

@@ -136,3 +136,20 @@ generates a `requestId` (`crypto.randomUUID()`) per request to correlate violati
   `request_logs` rows (so request-count dashboards don't include pure blocks).
 - Subresource routes (retrieve/cancel/delete responses) carry no user input and are
   not guarded.
+
+## Logging (control-plane `/guardrails`)
+
+Dashboard route logs **config mutations only** (see [18-logging.md](18-logging.md)):
+
+| Event | Step | Level | Fields |
+|---|---|---|---|
+| Config updated | `[guardrail]` | INFO | `userId`, `enabled` |
+
+GET settings, GET violations, and expected 4xx responses are omitted. The full
+`config` jsonb is **never** logged (may contain keywords and limits).
+
+At inference time, the proxy routes emit `[guardrail]` safety/usage/output lines
+(documented in [18-logging.md](18-logging.md)). Hot-path read failures log
+`[guardrail] ERROR` in `guardrails.service.ts` (fails open). Violation rows are
+persisted to `guardrail_violations`; persistence failures log
+`[guardrail] Failed to log guardrail violations`.
