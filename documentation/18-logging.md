@@ -89,6 +89,7 @@ A fixed vocabulary so logs stay greppable.
 | `forecast` | daily cost-forecast sweep |
 | `email` | budget-alert email dispatch |
 | `org` | org-settings / admin lookups |
+| `api-key` / `provider-key` | BYOK / gateway-key **mutations** only (save, create, revoke, delete) |
 | `startup` / `shutdown` / `background` | process lifecycle + background-task infra |
 
 ## What's logged, when, at what level
@@ -131,8 +132,8 @@ request always has a clear end with its HTTP status and total gateway time.
 | 06 | Request logs | `[log]` persistence errors; `gateway_request_id` on every row |
 | 07 | Analytics | read-only SQL RPC — no backend write path to log |
 | 08 | Billing / pricing | `[pricing]` cache + `[pricing-sync]` (service + route) |
-| 09 | Gateway API keys | `[auth]` lookup failures (service) + `[api-key]` CRUD (route) |
-| 10 | Provider keys | `[provider-key]` CRUD (route) |
+| 09 | Gateway API keys | `[auth]` lookup failures (service) + `[api-key]` create/revoke (route) |
+| 10 | Provider keys | `[provider-key]` save/delete (route) |
 | 11 | Orgs / settings | `[org]` settings/admin lookups |
 | 13 | Rate limiting | dedicated `[rate-limit]` line on every 429 / retry-after (classification + limit/remaining/retryAfter), plus `[retry]` on 429 backoff and status on `[upstream]` |
 | 14 | Intelligent routing | full `[routing]` decision trace (candidate set → rule eval → goal scoring → pick) + `[cost-routing]` internals + `[routing]` CRUD |
@@ -182,7 +183,9 @@ Swapped model for cost` outcome line. The engine/selector take an optional
   `openai-models.route.ts` — the data-plane request journey: entry, all phases,
   response paths, catch, and the `x-gateway-request-id` header.
 - `src/routes/{provider-keys,api-keys,routing-rules,guardrails,budgets,pricing-sync}.route.ts`
-  — control-plane CRUD outcome logs (org-scoped, no req id).
+  — control-plane outcome logs (org-scoped, no req id). `/provider-keys` and
+  `/api-keys` log **mutations only** (credential store/revoke); list reads and
+  expected 4xx responses are omitted to avoid dashboard-poll noise.
 - `src/lib/fallback.ts` — `upstream` / `retry` / `fallback` / `circuit-breaker`
   steps (the orchestrator receives the route's scoped `log`).
 - `src/middleware/gateway-auth.ts` — `auth` rejections.
@@ -201,3 +204,6 @@ Swapped model for cost` outcome line. The engine/selector take an optional
   for caught errors and `{ error: error.message }` for Supabase error objects.
 - Don't log success of the audit write or per-token detail beyond the `cost`
   line — keep the trace one line per meaningful step.
+- Control-plane **list** endpoints and expected client **4xx** responses are
+  usually omitted (HTTP access logs suffice); always log credential **mutations**
+  (`[api-key]` / `[provider-key]`).

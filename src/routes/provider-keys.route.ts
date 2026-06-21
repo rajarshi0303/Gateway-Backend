@@ -23,10 +23,8 @@ router.use(requireOrg);
 
 router.get("/", async (req: Request, res: Response, next: NextFunction) => {
   const orgId = req.gateway!.orgId;
-  const log = createLogger({ org: orgId });
   try {
     const keys = await listProviderKeys(orgId, res.locals.abortSignal);
-    log.info("provider-key", "Listed provider keys", { count: keys.length });
     res.json({ data: keys });
   } catch (err) {
     next(err);
@@ -38,7 +36,6 @@ router.post("/", async (req: Request, res: Response, next: NextFunction) => {
   const log = createLogger({ org: orgId });
   const parsed = upsertBodySchema.safeParse(req.body);
   if (!parsed.success) {
-    log.warn("provider-key", "Invalid body", { reason: "validation" });
     return res.status(400).json({ error: "Invalid body", details: parsed.error.issues });
   }
 
@@ -62,7 +59,6 @@ router.delete("/:provider", async (req: Request, res: Response, next: NextFuncti
   const log = createLogger({ org: orgId });
   const parsed = providerParamSchema.safeParse(req.params);
   if (!parsed.success) {
-    log.warn("provider-key", "Invalid provider", { reason: "validation" });
     return res.status(400).json({ error: "Invalid provider" });
   }
 
@@ -73,7 +69,6 @@ router.delete("/:provider", async (req: Request, res: Response, next: NextFuncti
       signal: res.locals.abortSignal,
     });
     if (!deleted) {
-      log.warn("provider-key", "Provider key not found", { provider: parsed.data.provider });
       return res.status(404).json({ error: "Not found" });
     }
     log.info("provider-key", "Deleted provider key", { provider: parsed.data.provider });
