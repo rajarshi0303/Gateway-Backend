@@ -170,3 +170,20 @@ For `model: "auto"` the same decision is also returned to the caller in the resp
 
 `resolved_provider`/`resolved_model` reflect the **routing decision** (independent of any
 later fallback). The field is omitted entirely for non-`auto` requests.
+
+## Logging (control-plane `/routing-rules`)
+
+Dashboard CRUD logs **mutations only** (see [18-logging.md](18-logging.md)):
+
+| Event | Step | Level | Fields |
+|---|---|---|---|
+| Rule created | `[routing]` | INFO | `ruleId`, `userId`, `priority` |
+| Rule deleted | `[routing]` | INFO | `ruleId`, `userId` |
+
+List/catalog reads and expected 4xx responses are omitted. Rule conditions and
+actions are not logged (may contain org-specific task labels).
+
+At inference time (`model: "auto"`), the engine emits the full `[routing]` /
+`[cost-routing]` trace documented in [18-logging.md](18-logging.md). A DB read
+failure on the hot path logs `[routing] ERROR Failed to read active routing rules`
+(fails open to goal routing).

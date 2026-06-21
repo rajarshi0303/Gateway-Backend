@@ -136,7 +136,7 @@ request always has a clear end with its HTTP status and total gateway time.
 | 10 | Provider keys | `[provider-key]` save/delete (route) |
 | 11 | Orgs / settings | `[org]` settings/admin lookups |
 | 13 | Rate limiting | dedicated `[rate-limit]` line on every 429 / retry-after (classification + limit/remaining/retryAfter), plus `[retry]` on 429 backoff and status on `[upstream]` |
-| 14 | Intelligent routing | full `[routing]` decision trace (candidate set → rule eval → goal scoring → pick) + `[cost-routing]` internals + `[routing]` CRUD |
+| 14 | Intelligent routing | full `[routing]` decision trace on `model:"auto"` (engine + cost-aware) + `[routing]` rule save/delete (route) |
 | 15 | Guardrails | `[guardrail]` safety/usage/output (both gateway routes) + config CRUD |
 | 16 | Cost governance | `[budget]` evaluate/enforce + spend/alert services + config CRUD |
 | 17 | Cost forecast | `[forecast]` cron + sweep service |
@@ -183,9 +183,10 @@ Swapped model for cost` outcome line. The engine/selector take an optional
   `openai-models.route.ts` — the data-plane request journey: entry, all phases,
   response paths, catch, and the `x-gateway-request-id` header.
 - `src/routes/{provider-keys,api-keys,routing-rules,guardrails,budgets,pricing-sync}.route.ts`
-  — control-plane outcome logs (org-scoped, no req id). `/provider-keys` and
-  `/api-keys` log **mutations only** (credential store/revoke); list reads and
-  expected 4xx responses are omitted to avoid dashboard-poll noise.
+  — control-plane outcome logs (org-scoped, no req id). `/provider-keys`,
+  `/api-keys`, and `/routing-rules` log **mutations only** (credential or rule
+  create/save/delete/revoke); list reads and expected 4xx responses are omitted
+  to avoid dashboard-poll noise.
 - `src/lib/fallback.ts` — `upstream` / `retry` / `fallback` / `circuit-breaker`
   steps (the orchestrator receives the route's scoped `log`).
 - `src/middleware/gateway-auth.ts` — `auth` rejections.
@@ -205,5 +206,6 @@ Swapped model for cost` outcome line. The engine/selector take an optional
 - Don't log success of the audit write or per-token detail beyond the `cost`
   line — keep the trace one line per meaningful step.
 - Control-plane **list** endpoints and expected client **4xx** responses are
-  usually omitted (HTTP access logs suffice); always log credential **mutations**
-  (`[api-key]` / `[provider-key]`).
+  usually omitted (HTTP access logs suffice); always log credential and routing
+  rule **mutations** (`[api-key]` / `[provider-key]` / `[routing]` save/delete on
+  the dashboard routes).
