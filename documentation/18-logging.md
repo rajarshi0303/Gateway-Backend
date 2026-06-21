@@ -70,7 +70,7 @@ A fixed vocabulary so logs stay greppable.
 
 | Tag | Stage / feature |
 |-----|------|
-| `auth` | gateway-key / Clerk session resolution (middleware + route entry) |
+| `auth` | gateway-key / Clerk session **rejections** (`gateway-auth.ts`) |
 | `request` | request entry + the single terminal completion/failure line |
 | `guardrail` | safety / usage / output checks, masks, and blocks |
 | `budget` | budget evaluation + enforcement decision |
@@ -100,8 +100,7 @@ Levels: **INFO** = normal progress + decisions; **WARN** = recoverable/degraded
 
 A normal successful request emits, in order:
 ```
-[auth] INFO Authenticated
-[request] INFO Request received
+[request] INFO Request received            (includes authType)
 [budget] INFO Budget evaluated            (only if budgets enabled)
 [routing] INFO Selected route             (only for model:"auto")
 [upstream] INFO Calling provider
@@ -109,6 +108,7 @@ A normal successful request emits, in order:
 [cost] INFO Calculated cost
 [request] INFO Request completed
 ```
+Auth failures emit `[auth] WARN` in `gateway-auth.ts` before any route handler runs.
 Failure/branch lines slot in where they occur: `[guardrail] WARN Blocked …`,
 `[budget] WARN Over budget …`, `[cost-routing] INFO Swapped model for cost`,
 `[retry] WARN Retrying after 429`, `[rate-limit] WARN Provider rate-limited`
@@ -125,7 +125,7 @@ request always has a clear end with its HTTP status and total gateway time.
 | Doc | Domain | Where it's logged |
 |-----|--------|-------------------|
 | 01 | Architecture / request lifecycle | the ordered `[request]` … `[request]` trace below |
-| 02 | Auth | `gateway-auth.ts` (rejections) + `[auth]` at each route entry |
+| 02 | Auth | `gateway-auth.ts` rejections; successful `authType` on `[request] Request received` |
 | 03 | Gateway routes | **all three** data-plane routes: `/chat/completions`, `/responses` (+ retrieve/cancel/delete sub-resources), `/models` |
 | 04 | Providers / adapters | `[provider]` preflight + `[upstream]` start/result in the proxy + `fallback.ts` |
 | 05 | Reliability | `[retry]` / `[fallback]` / `[circuit-breaker]` / `[rate-limit]` (fallback.ts) + `[upstream] Global timeout reached` (route) + terminal `[request] errorType=timeout`, `background` (background-tasks.ts), `shutdown` (index.ts) |

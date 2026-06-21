@@ -99,7 +99,6 @@ router.post(
     res.setHeader("x-gateway-request-id", requestId);
     // Scoped logger; gains provider/model via .child() once routing resolves them.
     let log = createRequestLogger({ org: orgId, req: requestId });
-    log.info("auth", "Authenticated", { authType: req.gateway!.authType });
 
     const body = (req.body ?? {}) as OpenAIShapedRequest;
     // Strip the gateway-only envelopes off the body before forwarding upstream:
@@ -131,6 +130,7 @@ router.post(
     const metadata = pickMetadata(cleanBody);
 
     log.info("request", "Request received", {
+      authType: req.gateway!.authType,
       requestedModel,
       stream: isStreaming,
       hasTools: Array.isArray((cleanBody as { tools?: unknown[] }).tools)

@@ -115,7 +115,6 @@ router.post(
     const requestId = `req_${randomUUID()}`;
     res.setHeader("x-gateway-request-id", requestId);
     const log = createRequestLogger({ org: orgId, req: requestId, route: "responses" });
-    log.info("auth", "Authenticated", { authType: req.gateway!.authType });
 
     const body = (req.body ?? {}) as OpenAIShapedRequest;
     // Strip gateway-only reliability fields (fallback/retry/timeout) off the
@@ -146,6 +145,7 @@ router.post(
     const metadata = pickMetadata(cleanBody);
 
     log.info("request", "Request received", {
+      authType: req.gateway!.authType,
       requestedModel: canonicalModel,
       stream: isStreaming,
     });
@@ -977,6 +977,7 @@ async function proxyResponsesSubresource(
   res.setHeader("x-gateway-request-id", requestId);
   const log = createRequestLogger({ org: orgId, req: requestId, route: "responses-sub" });
   log.info("request", "Sub-resource request received", {
+    authType: req.gateway!.authType,
     op: opts.method,
     subpath: opts.subpath || "/",
     responseId,
