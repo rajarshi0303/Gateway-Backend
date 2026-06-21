@@ -45,7 +45,11 @@ router.post("/", async (req: Request, res: Response, next: NextFunction) => {
       name: parsed.data.name,
       signal: res.locals.abortSignal,
     });
-    log.info("api-key", "Created gateway key", { keyId: created.id, name: created.name });
+    log.info("api-key", "Created gateway key", {
+      keyId: created.id,
+      name: created.name,
+      userId: req.gateway!.userId!,
+    });
     res.status(201).json({ data: created });
   } catch (err) {
     next(err);
@@ -69,7 +73,10 @@ router.delete("/:id", async (req: Request, res: Response, next: NextFunction) =>
     if (!ok) {
       return res.status(404).json({ error: "Not found" });
     }
-    log.info("api-key", "Revoked gateway key", { keyId: parsed.data.id });
+    log.info("api-key", "Revoked gateway key", {
+      keyId: parsed.data.id,
+      userId: req.gateway!.userId!,
+    });
     res.status(204).send();
   } catch (err) {
     next(err);
