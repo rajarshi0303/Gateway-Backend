@@ -66,7 +66,6 @@ router.get(
 
       const { url, headers } = buildModelsUpstream(apiKey, pickForwardedHeaders(req));
 
-      log.info("upstream", "Calling provider", { provider: "openai", endpoint: "models" });
       const upstream = await fetchWithRetry(url, {
         method: "GET",
         headers,
@@ -86,7 +85,6 @@ router.get(
           status: "ok", http: upstream.status, totalMs: Date.now() - t0,
         });
       } else {
-        log.warn("upstream", "Upstream returned error", { status: upstream.status });
         log.error("request", "Request failed", {
           status: "error", http: upstream.status, errorType: "upstream_error", totalMs: Date.now() - t0,
         });

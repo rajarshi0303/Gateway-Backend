@@ -164,6 +164,12 @@ the body verbatim (also validates the stored key — a bad key surfaces as
 OpenAI's 401). **No request_logs write** — it's a control-plane read with no
 tokens/model/cost. Fixed timeout (`UPSTREAM_TIMEOUT_MS`), no body.
 
+### Structured logging
+Minimal trace only ([18-logging.md](18-logging.md)): `[request] Request received`
+(includes `authType`) → terminal `[request] completed` or `failed`. Missing keys
+log `[provider] Preflight failed` plus a terminal failure line. No `[upstream]`
+start/result lines — `totalMs` on the terminal line covers end-to-end latency.
+
 ---
 
 ## Shared helpers ([proxy-shared.ts](../src/routes/proxy-shared.ts))
