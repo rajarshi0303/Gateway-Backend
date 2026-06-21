@@ -128,6 +128,12 @@ Key differences from chat:
   phases as the chat route; the sub-resource proxies below are not guarded (no user
   input).
 
+### Structured logging
+Same conventions as the chat route ([18-logging.md](18-logging.md)): `authType` on
+`[request] Request received`, terminal `[request] completed`/`failed`, and
+guardrail lines only on violations/blocks/masks. Sub-resources use
+`Sub-resource request received` / `completed` / `failed` (no guardrails).
+
 ### Stateful sub-resources (retrieve / cancel / delete)
 The Responses API is stateful, so three companion endpoints proxy OpenAI's
 sub-resources (without them `background: true` is unusable — the client can
