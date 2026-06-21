@@ -138,7 +138,7 @@ request always has a clear end with its HTTP status and total gateway time.
 | 13 | Rate limiting | dedicated `[rate-limit]` line on every 429 / retry-after (classification + limit/remaining/retryAfter), plus `[retry]` on 429 backoff and status on `[upstream]` |
 | 14 | Intelligent routing | full `[routing]` decision trace on `model:"auto"` (engine + cost-aware) + `[routing]` rule save/delete (route) |
 | 15 | Guardrails | `[guardrail]` safety/usage/output on gateway routes + config update (dashboard route); violation DB write errors |
-| 16 | Cost governance | `[budget]` evaluate/enforce + spend/alert services + config CRUD |
+| 16 | Cost governance | `[budget]` evaluate/enforce + spend/alert services on gateway path + config update (dashboard route) |
 | 17 | Cost forecast | `[forecast]` cron + sweep service |
 
 The `/models` route and the `/responses` sub-resources (retrieve/cancel/delete)
@@ -185,8 +185,9 @@ Swapped model for cost` outcome line. The engine/selector take an optional
 - `src/routes/{provider-keys,api-keys,routing-rules,guardrails,budgets,pricing-sync}.route.ts`
   — control-plane outcome logs (org-scoped, no req id). `/provider-keys`,
   `/api-keys`, and `/routing-rules` log **mutations only** (credential or rule
-  create/save/delete/revoke); `/guardrails` logs **config updates only** (PUT).
-  List reads and expected 4xx responses are omitted to avoid dashboard-poll noise.
+  create/save/delete/revoke); `/guardrails` and `/budgets` log **config updates
+  only** (PUT). List reads and expected 4xx responses are omitted to avoid
+  dashboard-poll noise.
 - `src/lib/fallback.ts` — `upstream` / `retry` / `fallback` / `circuit-breaker`
   steps (the orchestrator receives the route's scoped `log`).
 - `src/middleware/gateway-auth.ts` — `auth` rejections.
@@ -208,4 +209,5 @@ Swapped model for cost` outcome line. The engine/selector take an optional
 - Control-plane **list** endpoints and expected client **4xx** responses are
   usually omitted (HTTP access logs suffice); always log credential, routing rule,
   and guardrail config **mutations** (`[api-key]` / `[provider-key]` / `[routing]`
-  save/delete on the dashboard routes; `[guardrail]` PUT on `/guardrails`).
+  save/delete on the dashboard routes; `[guardrail]` / `[budget]` PUT on
+  `/guardrails` and `/budgets`).

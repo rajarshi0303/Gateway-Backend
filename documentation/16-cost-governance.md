@@ -92,3 +92,18 @@ Auth → Safety guardrails → BUDGET CHECK → Routing → Provider call →
 - **Dropped background spend write** (extreme DB backpressure) → `request_logs`
   remains the reconciliation source of truth.
 - **Budgets disabled** → zero added latency on the request path.
+
+## Logging (control-plane `/budgets`)
+
+Dashboard route logs **config mutations only** (see [18-logging.md](18-logging.md)):
+
+| Event | Step | Level | Fields |
+|---|---|---|---|
+| Config updated | `[budget]` | INFO | `userId`, `enabled`, `limitUsd`, `policy` |
+
+GET status/settings and expected 4xx responses are omitted.
+
+At inference time, the proxy emits `[budget]` evaluate/enforce lines; spend
+threshold crossings and alert emails log in `budget.service.ts`. Hot-path read
+failures log `[budget] ERROR` (fails open). `budget_actions` rows provide the
+dashboard audit trail for blocks, fallbacks, and alerts.
