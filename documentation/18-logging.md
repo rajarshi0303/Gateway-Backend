@@ -83,7 +83,7 @@ A fixed vocabulary so logs stay greppable.
 | `rate-limit` | provider throttling (429 / retry-after + limit/remaining snapshot) |
 | `stream` | streaming lifecycle (start, truncation, mid-stream error, disconnect) |
 | `cost` | computed cost + token breakdown |
-| `log` | request_logs / payload persistence **errors** only |
+| `log` | persistence-write **errors** only (request_logs, payloads, gateway-key `last_used_at`) |
 | `circuit-breaker` | breaker open/probe/recover |
 | `pricing` / `pricing-sync` | pricing cache load + LiteLLM sync |
 | `forecast` | daily cost-forecast sweep |

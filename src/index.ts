@@ -117,7 +117,7 @@ app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
   // and then the aborted Supabase call rejected), let Express's default handler
   // close the socket — a second write would only throw ERR_HTTP_HEADERS_SENT.
   if (res.headersSent) return next(err);
-  log.error("startup", "Unhandled error", { error: err instanceof Error ? err.message : String(err) });
+  log.error("request", "Unhandled error", { error: err instanceof Error ? err.message : String(err) });
   res.status(500).json({ error: "Internal server error" });
 });
 

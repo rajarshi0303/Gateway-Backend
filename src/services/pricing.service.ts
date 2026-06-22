@@ -36,7 +36,6 @@ async function loadFromDb(): Promise<Map<string, ModelPricingRow>> {
 }
 
 export async function loadPricingCache(): Promise<void> {
-  log.info("pricing", "Loading pricing cache");
   try {
     pricingCache = await loadFromDb();
     log.info("pricing", "Pricing cache loaded", { models: pricingCache.size });
@@ -66,7 +65,6 @@ export async function getModelPricing(modelName: string): Promise<ModelPricingRo
   if (cached) return cached;
 
   // 2. Cache miss — query DB and warm the cache for next time.
-  log.info("pricing", "Cache miss", { model: modelName });
   try {
     const { data, error } = await supabase
       .from("model_pricing")
@@ -80,7 +78,6 @@ export async function getModelPricing(modelName: string): Promise<ModelPricingRo
     }
 
     const row = data as ModelPricingRow;
-    log.info("pricing", "DB fallback hit", { model: modelName });
     pricingCache.set(modelName, row);
     return row;
   } catch {

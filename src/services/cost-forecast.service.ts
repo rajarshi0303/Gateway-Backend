@@ -263,11 +263,6 @@ async function processOrg(orgId: string, periodStart: string): Promise<{ snapsho
       crossDate: crossDates[String(highest)] ?? null,
     });
     await sendBudgetAlertEmail({ to: recipients, subject, html });
-    log.info("forecast", "Forecast alert email sent", {
-      org: orgId,
-      threshold: highest,
-      recipients: recipients.length,
-    });
   }
 
   return { snapshot: true, alerts: newlyFired.length };

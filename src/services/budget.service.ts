@@ -246,11 +246,6 @@ export async function recordSpendAndAlerts(params: {
   const html = budgetAlertHtml({ newSpend, limit, threshold: highest, policy: config.enforcementPolicy, exceeded });
 
   await sendBudgetAlertEmail({ to: recipients, subject, html });
-  log.info("budget", "Budget alert email sent", {
-    org: orgId,
-    threshold: highest,
-    recipients: recipients.length,
-  });
 }
 
 function budgetAlertHtml(p: {

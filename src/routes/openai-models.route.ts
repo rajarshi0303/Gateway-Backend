@@ -32,7 +32,6 @@ router.get(
     const log = createRequestLogger({ org: orgId, req: requestId, route: "models" });
     log.info("request", "Request received", {
       authType: req.gateway!.authType,
-      endpoint: "GET /v1/models",
     });
 
     // Single AbortController governs the upstream fetch. Trips on either timeout

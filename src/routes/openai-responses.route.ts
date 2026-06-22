@@ -714,7 +714,7 @@ router.post(
         }
 
         if (responseTruncated) {
-          log.warn("stream", "Response payload truncated at capture cap", { truncated: true });
+          log.warn("stream", "Response payload truncated at capture cap");
         }
         if (clientGone) {
           log.warn("stream", "Client disconnected mid-stream", { reason: "client_disconnect" });
