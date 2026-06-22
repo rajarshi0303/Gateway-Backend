@@ -115,7 +115,6 @@ router.post(
     const requestId = `req_${randomUUID()}`;
     res.setHeader("x-gateway-request-id", requestId);
     const log = createRequestLogger({ org: orgId, req: requestId, route: "responses" });
-    log.info("auth", "Authenticated", { authType: req.gateway!.authType });
 
     const body = (req.body ?? {}) as OpenAIShapedRequest;
     // Strip gateway-only reliability fields (fallback/retry/timeout) off the
@@ -146,6 +145,7 @@ router.post(
     const metadata = pickMetadata(cleanBody);
 
     log.info("request", "Request received", {
+      authType: req.gateway!.authType,
       requestedModel: canonicalModel,
       stream: isStreaming,
     });
@@ -213,11 +213,6 @@ router.post(
           body: cleanBody,
           content: cleanBody.input,
         });
-        log.info("guardrail", "Safety guardrails evaluated", {
-          phase: "safety",
-          violations: safety.violations.length,
-          blocked: safety.blocked,
-        });
         if (safety.violations.length > 0) {
           logGuardrailViolationsInBackground({
             orgId,
@@ -226,6 +221,12 @@ router.post(
             provider,
             violations: safety.violations,
           });
+          if (!safety.blocked) {
+            log.warn("guardrail", "Guardrail violations detected", {
+              phase: "safety",
+              violations: safety.violations.length,
+            });
+          }
         }
         if (safety.blocked) {
           const v = blockingViolation(safety.violations)!;
@@ -403,11 +404,6 @@ router.post(
           model: providerModel,
           provider,
         });
-        log.info("guardrail", "Usage guardrails evaluated", {
-          phase: "usage",
-          violations: usageResult.violations.length,
-          blocked: usageResult.blocked,
-        });
         if (usageResult.violations.length > 0) {
           logGuardrailViolationsInBackground({
             orgId,
@@ -416,6 +412,12 @@ router.post(
             provider,
             violations: usageResult.violations,
           });
+          if (!usageResult.blocked) {
+            log.warn("guardrail", "Guardrail violations detected", {
+              phase: "usage",
+              violations: usageResult.violations.length,
+            });
+          }
         }
         if (usageResult.blocked) {
           const v = blockingViolation(usageResult.violations)!;
@@ -552,7 +554,6 @@ router.post(
       // Streaming path. Write raw upstream bytes immediately to preserve
       // latency, and observe SSE events only to extract usage / detect errors.
       if (isStreaming && upstream.body) {
-        log.info("stream", "Stream started", { mode: "passthrough" });
         const reader = upstream.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
@@ -695,10 +696,6 @@ router.post(
               usage: lastUsage,
               streaming: true,
             });
-            log.info("guardrail", "Output guardrails evaluated (stream, detect-only)", {
-              phase: "output",
-              violations: out.violations.length,
-            });
             if (out.violations.length > 0) {
               logGuardrailViolationsInBackground({
                 orgId,
@@ -707,12 +704,17 @@ router.post(
                 provider,
                 violations: out.violations,
               });
+              log.warn("guardrail", "Guardrail violations detected", {
+                phase: "output",
+                violations: out.violations.length,
+                streaming: true,
+              });
             }
           }
         }
 
         if (responseTruncated) {
-          log.warn("stream", "Response payload truncated at capture cap", { truncated: true });
+          log.warn("stream", "Response payload truncated at capture cap");
         }
         if (clientGone) {
           log.warn("stream", "Client disconnected mid-stream", { reason: "client_disconnect" });
@@ -811,11 +813,6 @@ router.post(
           providerJson as Record<string, unknown>,
           usage,
         );
-        log.info("guardrail", "Output guardrails evaluated", {
-          phase: "output",
-          violations: out.violations.length,
-          blocked: out.blocked,
-        });
         if (out.violations.length > 0) {
           logGuardrailViolationsInBackground({
             orgId,
@@ -824,6 +821,12 @@ router.post(
             provider,
             violations: out.violations,
           });
+          if (!out.blocked) {
+            log.warn("guardrail", "Guardrail violations detected", {
+              phase: "output",
+              violations: out.violations.length,
+            });
+          }
         }
         if (out.blocked) outputBlocked = blockingViolation(out.violations)!;
       }
@@ -977,6 +980,7 @@ async function proxyResponsesSubresource(
   res.setHeader("x-gateway-request-id", requestId);
   const log = createRequestLogger({ org: orgId, req: requestId, route: "responses-sub" });
   log.info("request", "Sub-resource request received", {
+    authType: req.gateway!.authType,
     op: opts.method,
     subpath: opts.subpath || "/",
     responseId,

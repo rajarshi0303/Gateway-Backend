@@ -70,7 +70,7 @@ A fixed vocabulary so logs stay greppable.
 
 | Tag | Stage / feature |
 |-----|------|
-| `auth` | gateway-key / Clerk session resolution (middleware + route entry) |
+| `auth` | gateway-key / Clerk session **rejections** (`gateway-auth.ts`) |
 | `request` | request entry + the single terminal completion/failure line |
 | `guardrail` | safety / usage / output checks, masks, and blocks |
 | `budget` | budget evaluation + enforcement decision |
@@ -83,12 +83,13 @@ A fixed vocabulary so logs stay greppable.
 | `rate-limit` | provider throttling (429 / retry-after + limit/remaining snapshot) |
 | `stream` | streaming lifecycle (start, truncation, mid-stream error, disconnect) |
 | `cost` | computed cost + token breakdown |
-| `log` | request_logs / payload persistence **errors** only |
+| `log` | persistence-write **errors** only (request_logs, payloads, gateway-key `last_used_at`) |
 | `circuit-breaker` | breaker open/probe/recover |
 | `pricing` / `pricing-sync` | pricing cache load + LiteLLM sync |
 | `forecast` | daily cost-forecast sweep |
 | `email` | budget-alert email dispatch |
 | `org` | org-settings / admin lookups |
+| `api-key` / `provider-key` | BYOK / gateway-key **mutations** only (save, create, revoke, delete) |
 | `startup` / `shutdown` / `background` | process lifecycle + background-task infra |
 
 ## What's logged, when, at what level
@@ -99,18 +100,20 @@ Levels: **INFO** = normal progress + decisions; **WARN** = recoverable/degraded
 
 A normal successful request emits, in order:
 ```
-[auth] INFO Authenticated
-[request] INFO Request received
-[budget] INFO Budget evaluated            (only if budgets enabled)
+[request] INFO Request received            (includes authType)
 [routing] INFO Selected route             (only for model:"auto")
 [upstream] INFO Calling provider
 [upstream] INFO Provider responded
 [cost] INFO Calculated cost
 [request] INFO Request completed
 ```
-Failure/branch lines slot in where they occur: `[guardrail] WARN Blocked …`,
-`[budget] WARN Over budget …`, `[cost-routing] INFO Swapped model for cost`,
-`[retry] WARN Retrying after 429`, `[rate-limit] WARN Provider rate-limited`
+Guardrail/budget lines appear only on enforcement outcomes (block, mask, violations,
+over-budget block/fallback) — not on every pass-through when enabled. Under-budget
+spend is recorded on the `request_logs` row (`budget_*` columns).
+Auth failures emit `[auth] WARN` in `gateway-auth.ts` before any route handler runs.
+Failure/branch lines slot in where they occur: `[guardrail] WARN Violations detected …`
+or `Blocked …`, `[budget] WARN Over budget …`, `[cost-routing] INFO` (only when a
+search/swap runs), `[retry] WARN Retrying after 429`, `[rate-limit] WARN Provider rate-limited`
 (carrying `classification` + `retryAfterSeconds` + `requestsRemaining`/`tokensRemaining`),
 `[fallback] WARN Switching provider …`, `[upstream] WARN Global timeout reached`,
 `[stream] ERROR Upstream error mid-stream`, and a terminal `[request] ERROR
@@ -124,20 +127,20 @@ request always has a clear end with its HTTP status and total gateway time.
 | Doc | Domain | Where it's logged |
 |-----|--------|-------------------|
 | 01 | Architecture / request lifecycle | the ordered `[request]` … `[request]` trace below |
-| 02 | Auth | `gateway-auth.ts` (rejections) + `[auth]` at each route entry |
+| 02 | Auth | `gateway-auth.ts` rejections; successful `authType` on `[request] Request received` |
 | 03 | Gateway routes | **all three** data-plane routes: `/chat/completions`, `/responses` (+ retrieve/cancel/delete sub-resources), `/models` |
 | 04 | Providers / adapters | `[provider]` preflight + `[upstream]` start/result in the proxy + `fallback.ts` |
 | 05 | Reliability | `[retry]` / `[fallback]` / `[circuit-breaker]` / `[rate-limit]` (fallback.ts) + `[upstream] Global timeout reached` (route) + terminal `[request] errorType=timeout`, `background` (background-tasks.ts), `shutdown` (index.ts) |
 | 06 | Request logs | `[log]` persistence errors; `gateway_request_id` on every row |
 | 07 | Analytics | read-only SQL RPC — no backend write path to log |
 | 08 | Billing / pricing | `[pricing]` cache + `[pricing-sync]` (service + route) |
-| 09 | Gateway API keys | `[auth]` lookup failures (service) + `[api-key]` CRUD (route) |
-| 10 | Provider keys | `[provider-key]` CRUD (route) |
+| 09 | Gateway API keys | `[auth]` lookup failures (service) + `[api-key]` create/revoke (route) |
+| 10 | Provider keys | `[provider-key]` save/delete (route) |
 | 11 | Orgs / settings | `[org]` settings/admin lookups |
 | 13 | Rate limiting | dedicated `[rate-limit]` line on every 429 / retry-after (classification + limit/remaining/retryAfter), plus `[retry]` on 429 backoff and status on `[upstream]` |
-| 14 | Intelligent routing | full `[routing]` decision trace (candidate set → rule eval → goal scoring → pick) + `[cost-routing]` internals + `[routing]` CRUD |
-| 15 | Guardrails | `[guardrail]` safety/usage/output (both gateway routes) + config CRUD |
-| 16 | Cost governance | `[budget]` evaluate/enforce + spend/alert services + config CRUD |
+| 14 | Intelligent routing | full `[routing]` decision trace on `model:"auto"` (engine + cost-aware) + `[routing]` rule save/delete (route) |
+| 15 | Guardrails | `[guardrail]` safety/usage/output on gateway routes + config update (dashboard route); violation DB write errors |
+| 16 | Cost governance | `[budget]` evaluate/enforce + spend/alert services on gateway path + config update (dashboard route) |
 | 17 | Cost forecast | `[forecast]` cron + sweep service |
 
 The `/models` route and the `/responses` sub-resources (retrieve/cancel/delete)
@@ -172,9 +175,10 @@ traces its own search when the picked model is over the org's
 [cost-routing] INFO In-budget candidates found — qualifying=4 limitUsd=0.0100
 [cost-routing] INFO Best-value candidate selected — provider=openai model=gpt-5-mini estUsd=0.0061 qualityScore=78
 ```
-The route then emits the final `[routing] Selected route` / `[cost-routing]
-Swapped model for cost` outcome line. The engine/selector take an optional
-`log` (defaulting to a context-free logger) so tests/other callers need none.
+The route then emits `[routing] Selected route` when `model:"auto"`. Cost-aware
+routing logs in `cost-aware.ts` only when the picked model is over the limit
+(search + swap); a model that already fits is silent. The engine/selector take an
+optional `log` (defaulting to a context-free logger) so tests/other callers need none.
 
 ## Where it lives in code
 - `src/lib/logger.ts` — the logger.
@@ -182,7 +186,12 @@ Swapped model for cost` outcome line. The engine/selector take an optional
   `openai-models.route.ts` — the data-plane request journey: entry, all phases,
   response paths, catch, and the `x-gateway-request-id` header.
 - `src/routes/{provider-keys,api-keys,routing-rules,guardrails,budgets,pricing-sync}.route.ts`
-  — control-plane CRUD outcome logs (org-scoped, no req id).
+  — control-plane outcome logs (org-scoped, no req id). `/provider-keys`,
+  `/api-keys`, and `/routing-rules` log **mutations only** (credential or rule
+  create/save/delete/revoke); `/guardrails` and `/budgets` log **config updates
+  only** (PUT). `/internal/sync-pricing` logs **auth rejections** in the route;
+  sync progress in `pricing-sync.service.ts`. List reads and expected 4xx
+  responses are omitted to avoid dashboard-poll noise.
 - `src/lib/fallback.ts` — `upstream` / `retry` / `fallback` / `circuit-breaker`
   steps (the orchestrator receives the route's scoped `log`).
 - `src/middleware/gateway-auth.ts` — `auth` rejections.
@@ -201,3 +210,8 @@ Swapped model for cost` outcome line. The engine/selector take an optional
   for caught errors and `{ error: error.message }` for Supabase error objects.
 - Don't log success of the audit write or per-token detail beyond the `cost`
   line — keep the trace one line per meaningful step.
+- Control-plane **list** endpoints and expected client **4xx** responses are
+  usually omitted (HTTP access logs suffice); always log credential, routing rule,
+  and guardrail config **mutations** (`[api-key]` / `[provider-key]` / `[routing]`
+  save/delete on the dashboard routes; `[guardrail]` / `[budget]` PUT on
+  `/guardrails` and `/budgets`).

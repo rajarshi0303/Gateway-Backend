@@ -116,11 +116,6 @@ export async function selectCostAwareModel(
     return unchanged;
   }
   if (selectedCost <= limitUsd) {
-    log.info("cost-routing", "Selected model within cost limit", {
-      model: selected.model,
-      estUsd: selectedCost,
-      limitUsd,
-    });
     return unchanged;
   }
   log.info("cost-routing", "Selected model over cost limit — searching cheaper candidates", {

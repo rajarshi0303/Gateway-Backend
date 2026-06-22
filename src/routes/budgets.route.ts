@@ -33,7 +33,6 @@ router.use(requireOrg);
 
 // Settings + current-period status + recent actions for the dashboard.
 router.get("/", async (req: Request, res: Response, next: NextFunction) => {
-  const log = createLogger({ org: req.gateway!.orgId });
   try {
     const orgId = req.gateway!.orgId;
     const signal = res.locals.abortSignal;
@@ -66,7 +65,6 @@ router.get("/", async (req: Request, res: Response, next: NextFunction) => {
         recentActions,
       },
     });
-    log.info("budget", "Read budget config", { recentActions: recentActions.length });
   } catch (err) {
     next(err);
   }
@@ -77,7 +75,6 @@ router.put("/", async (req: Request, res: Response, next: NextFunction) => {
   const log = createLogger({ org: req.gateway!.orgId });
   const parsed = putBodySchema.safeParse(req.body);
   if (!parsed.success) {
-    log.warn("budget", "Invalid request", { reason: "config body validation failed" });
     return res
       .status(400)
       .json({ error: "Invalid body", details: parsed.error.issues });
@@ -90,11 +87,13 @@ router.put("/", async (req: Request, res: Response, next: NextFunction) => {
       config: parsed.data,
       signal: res.locals.abortSignal,
     });
-    res.json({ data: saved });
     log.info("budget", "Updated budget config", {
-      enabled: parsed.data.enabled,
-      limitUsd: parsed.data.monthly_limit_usd,
+      userId: req.gateway!.userId!,
+      enabled: saved.enabled,
+      limitUsd: saved.monthly_limit_usd,
+      policy: saved.enforcement_policy,
     });
+    res.json({ data: saved });
   } catch (err) {
     next(err);
   }

@@ -22,10 +22,8 @@ router.use(requireOrg);
 
 router.get("/", async (req: Request, res: Response, next: NextFunction) => {
   const orgId = req.gateway!.orgId;
-  const log = createLogger({ org: orgId });
   try {
     const keys = await listGatewayKeys(orgId, res.locals.abortSignal);
-    log.info("api-key", "Listed gateway keys", { count: keys.length });
     res.json({ data: keys });
   } catch (err) {
     next(err);
@@ -37,7 +35,6 @@ router.post("/", async (req: Request, res: Response, next: NextFunction) => {
   const log = createLogger({ org: orgId });
   const parsed = createBodySchema.safeParse(req.body);
   if (!parsed.success) {
-    log.warn("api-key", "Invalid body", { reason: "validation" });
     return res.status(400).json({ error: "Invalid body", details: parsed.error.issues });
   }
 
@@ -48,7 +45,11 @@ router.post("/", async (req: Request, res: Response, next: NextFunction) => {
       name: parsed.data.name,
       signal: res.locals.abortSignal,
     });
-    log.info("api-key", "Created gateway key", { keyId: created.id, name: created.name });
+    log.info("api-key", "Created gateway key", {
+      keyId: created.id,
+      name: created.name,
+      userId: req.gateway!.userId!,
+    });
     res.status(201).json({ data: created });
   } catch (err) {
     next(err);
@@ -60,7 +61,6 @@ router.delete("/:id", async (req: Request, res: Response, next: NextFunction) =>
   const log = createLogger({ org: orgId });
   const parsed = idParamSchema.safeParse(req.params);
   if (!parsed.success) {
-    log.warn("api-key", "Invalid id", { reason: "validation" });
     return res.status(400).json({ error: "Invalid id" });
   }
 
@@ -71,10 +71,12 @@ router.delete("/:id", async (req: Request, res: Response, next: NextFunction) =>
       signal: res.locals.abortSignal,
     });
     if (!ok) {
-      log.warn("api-key", "Gateway key not found", { keyId: parsed.data.id });
       return res.status(404).json({ error: "Not found" });
     }
-    log.info("api-key", "Revoked gateway key", { keyId: parsed.data.id });
+    log.info("api-key", "Revoked gateway key", {
+      keyId: parsed.data.id,
+      userId: req.gateway!.userId!,
+    });
     res.status(204).send();
   } catch (err) {
     next(err);

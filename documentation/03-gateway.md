@@ -98,6 +98,13 @@ read is kicked off **without await** so it runs concurrently with the upstream
 call; it's only awaited at the terminal log site (always after the response is
 written). Fails closed → false.
 
+### Structured logging
+Per-request trace via `x-gateway-request-id` and `[request]` terminal lines (see
+[18-logging.md](18-logging.md)). Happy-path guardrails and under-budget checks are
+silent; log only on violations, blocks, masks, and over-budget enforcement.
+`model:"auto"` emits the full `[routing]` engine trace plus `[routing] Selected route`.
+Cost-aware routing logs only when a swap search runs (`cost-aware.ts`).
+
 ---
 
 ## Route 2 — `POST /v1/responses` (OpenAI-only)
@@ -120,6 +127,12 @@ Key differences from chat:
   Responses `input` field (and `output[].content[]` for output PII). Same three
   phases as the chat route; the sub-resource proxies below are not guarded (no user
   input).
+
+### Structured logging
+Same conventions as the chat route ([18-logging.md](18-logging.md)): `authType` on
+`[request] Request received`, terminal `[request] completed`/`failed`, and
+guardrail lines only on violations/blocks/masks. Sub-resources use
+`Sub-resource request received` / `completed` / `failed` (no guardrails).
 
 ### Stateful sub-resources (retrieve / cancel / delete)
 The Responses API is stateful, so three companion endpoints proxy OpenAI's
@@ -150,6 +163,12 @@ Pure passthrough: forwards the org's OpenAI key to OpenAI's `/v1/models`, return
 the body verbatim (also validates the stored key — a bad key surfaces as
 OpenAI's 401). **No request_logs write** — it's a control-plane read with no
 tokens/model/cost. Fixed timeout (`UPSTREAM_TIMEOUT_MS`), no body.
+
+### Structured logging
+Minimal trace only ([18-logging.md](18-logging.md)): `[request] Request received`
+(includes `authType`) → terminal `[request] completed` or `failed`. Missing keys
+log `[provider] Preflight failed` plus a terminal failure line. No `[upstream]`
+start/result lines — `totalMs` on the terminal line covers end-to-end latency.
 
 ---
 

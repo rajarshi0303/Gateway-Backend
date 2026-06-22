@@ -66,6 +66,21 @@ gateway-key lookup 1–3× per request. One mount = exactly one key lookup;
 - Raw gateway keys are **never stored** — only their SHA-256 hash (see
   [09-api-keys.md](09-api-keys.md)).
 
+## Logging
+
+`requireGatewayAuth` logs **rejections only** (see [18-logging.md](18-logging.md)):
+
+| Event | Step | Level | Fields |
+|---|---|---|---|
+| Invalid/revoked `ag_live_` key | `[auth]` | WARN | `reason: invalid_or_revoked` |
+| No Clerk session | `[auth]` | WARN | `reason: unauthenticated` |
+| Session without active org | `[auth]` | WARN | `reason: no_active_org` |
+
+Successful auth is not logged in the middleware (one DB lookup per request would
+add noise). Each `/openai` route records `authType` on its `[request] Request
+received` line instead. `last_used_at` update failures log `[auth] ERROR` in
+`gateway-keys.service.ts`.
+
 ## Dependencies
 Clerk (`@clerk/express`) must be initialized (`clerkMiddleware()` in `index.ts`)
 before either middleware runs. Gateway-key auth depends on the

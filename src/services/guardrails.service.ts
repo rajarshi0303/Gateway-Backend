@@ -52,7 +52,7 @@ export async function getActiveGuardrails(
     if (!parsed.success) {
       // A malformed stored row must never crash the hot path — log and treat as
       // off until it's fixed via the dashboard.
-      log.error("guardrail", "Invalid org_guardrails.config, ignoring", { issues: parsed.error.issues.length });
+      log.warn("guardrail", "Invalid org_guardrails.config, ignoring", { issues: parsed.error.issues.length });
     } else if (hasAnyActiveGuardrail(parsed.data)) {
       value = parsed.data;
     }

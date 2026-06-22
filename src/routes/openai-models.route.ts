@@ -30,8 +30,9 @@ router.get(
     const requestId = `req_${randomUUID()}`;
     res.setHeader("x-gateway-request-id", requestId);
     const log = createRequestLogger({ org: orgId, req: requestId, route: "models" });
-    log.info("auth", "Authenticated", { authType: req.gateway!.authType });
-    log.info("request", "Request received", { endpoint: "GET /v1/models" });
+    log.info("request", "Request received", {
+      authType: req.gateway!.authType,
+    });
 
     // Single AbortController governs the upstream fetch. Trips on either timeout
     // or client disconnect. `timedOut` is set by the timer so the catch block
@@ -64,7 +65,6 @@ router.get(
 
       const { url, headers } = buildModelsUpstream(apiKey, pickForwardedHeaders(req));
 
-      log.info("upstream", "Calling provider", { provider: "openai", endpoint: "models" });
       const upstream = await fetchWithRetry(url, {
         method: "GET",
         headers,
@@ -84,7 +84,6 @@ router.get(
           status: "ok", http: upstream.status, totalMs: Date.now() - t0,
         });
       } else {
-        log.warn("upstream", "Upstream returned error", { status: upstream.status });
         log.error("request", "Request failed", {
           status: "error", http: upstream.status, errorType: "upstream_error", totalMs: Date.now() - t0,
         });

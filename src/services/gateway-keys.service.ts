@@ -107,7 +107,7 @@ export async function lookupGatewayKey(
       .eq("id", data.id)
       .then(({ error: updateErr }) => {
         if (updateErr) {
-          log.error("auth", "Failed to update gateway_api_keys.last_used_at", { org: data.clerk_org_id, error: updateErr.message });
+          log.error("log", "Failed to update gateway_api_keys.last_used_at", { org: data.clerk_org_id, error: updateErr.message });
         }
       });
   }

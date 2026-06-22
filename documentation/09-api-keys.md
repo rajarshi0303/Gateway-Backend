@@ -50,3 +50,17 @@ raw → sha256 → gateway_api_keys WHERE key_hash = … AND revoked_at IS NULL
 ## Dependencies
 Supabase service-role client; `crypto` (SHA-256). Consumed by
 [02-auth.md](02-auth.md).
+
+## Logging
+Control-plane `/api-keys` logs **mutations only** (see [18-logging.md](18-logging.md)):
+
+| Event | Step | Level | Fields |
+|---|---|---|---|
+| Key created | `[api-key]` | INFO | `keyId`, `name`, `userId` |
+| Key revoked | `[api-key]` | INFO | `keyId`, `userId` |
+
+List reads and expected 4xx responses are omitted (dashboard poll noise; HTTP
+access logs cover availability). The raw `ag_live_` key is **never** logged.
+
+At auth time (`/openai`), invalid/revoked keys log `[auth] Gateway key rejected`;
+`last_used_at` update failures log `[auth] ERROR`.

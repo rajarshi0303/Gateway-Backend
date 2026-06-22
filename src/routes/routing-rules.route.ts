@@ -66,22 +66,18 @@ router.use(requireOrg);
 // score from pricing.ts (null when the model isn't priced). No org scoping: the
 // catalog is global, but requireOrg still gates access to authenticated users.
 router.get("/catalog", (req: Request, res: Response) => {
-  const log = createLogger({ org: req.gateway!.orgId });
   res.json({
     data: MODEL_CATALOG.map((entry) => ({
       ...entry,
       costScorePer1K: costScorePer1K(entry),
     })),
   });
-  log.info("routing", "Read routing catalog", { count: MODEL_CATALOG.length });
 });
 
 router.get("/", async (req: Request, res: Response, next: NextFunction) => {
-  const log = createLogger({ org: req.gateway!.orgId });
   try {
     const rules = await listRoutingRules(req.gateway!.orgId, res.locals.abortSignal);
     res.json({ data: rules });
-    log.info("routing", "Listed routing rules", { count: rules.length });
   } catch (err) {
     next(err);
   }
@@ -91,7 +87,6 @@ router.post("/", async (req: Request, res: Response, next: NextFunction) => {
   const log = createLogger({ org: req.gateway!.orgId });
   const parsed = createBodySchema.safeParse(req.body);
   if (!parsed.success) {
-    log.warn("routing", "Invalid request", { reason: "create body validation failed" });
     return res.status(400).json({ error: "Invalid body", details: parsed.error.issues });
   }
 
@@ -105,8 +100,12 @@ router.post("/", async (req: Request, res: Response, next: NextFunction) => {
       action: parsed.data.action,
       signal: res.locals.abortSignal,
     });
+    log.info("routing", "Saved routing rule", {
+      ruleId: created.id,
+      userId: req.gateway!.userId!,
+      priority: created.priority,
+    });
     res.status(201).json({ data: created });
-    log.info("routing", "Saved routing rule", { ruleId: created.id });
   } catch (err) {
     next(err);
   }
@@ -116,7 +115,6 @@ router.delete("/:id", async (req: Request, res: Response, next: NextFunction) =>
   const log = createLogger({ org: req.gateway!.orgId });
   const parsed = idParamSchema.safeParse(req.params);
   if (!parsed.success) {
-    log.warn("routing", "Invalid request", { reason: "invalid rule id" });
     return res.status(400).json({ error: "Invalid id" });
   }
 
@@ -127,11 +125,13 @@ router.delete("/:id", async (req: Request, res: Response, next: NextFunction) =>
       signal: res.locals.abortSignal,
     });
     if (!ok) {
-      log.warn("routing", "Routing rule not found", { ruleId: parsed.data.id });
       return res.status(404).json({ error: "Not found" });
     }
+    log.info("routing", "Deleted routing rule", {
+      ruleId: parsed.data.id,
+      userId: req.gateway!.userId!,
+    });
     res.status(204).send();
-    log.info("routing", "Deleted routing rule", { ruleId: parsed.data.id });
   } catch (err) {
     next(err);
   }

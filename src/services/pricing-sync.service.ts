@@ -86,7 +86,13 @@ export async function runPricingSync(): Promise<SyncResult> {
         .eq("id", syncLogId);
     }
     if (result.status === "completed") {
-      log.info("pricing-sync", "Completed", { durationMs: duration_ms });
+      log.info("pricing-sync", "Completed", {
+        durationMs: duration_ms,
+        modelsFetched: result.models_fetched,
+        modelsUpserted: result.models_upserted,
+        modelsChanged: result.models_changed,
+        highChanges: result.high_changes.length,
+      });
     }
     return { ...result, duration_ms };
   }
@@ -107,8 +113,6 @@ export async function runPricingSync(): Promise<SyncResult> {
         PROVIDERS_TO_SYNC.includes(entry.litellm_provider) &&
         (entry.mode === "chat" || entry.mode === undefined),
     );
-
-    log.info("pricing-sync", "Fetched models from LiteLLM", { count: filtered.length });
 
     // Load current DB rows for change detection (one query, all providers).
     const { data: existingRows } = await supabase
@@ -213,8 +217,6 @@ export async function runPricingSync(): Promise<SyncResult> {
 
       if (upsertError) throw upsertError;
     }
-
-    log.info("pricing-sync", "Upserted models", { count: upsertRows.length });
 
     // Refresh in-memory cache from the updated DB.
     await refreshPricingCache();
