@@ -1,10 +1,15 @@
 # 19 — Automated Testing
 
-The test suite is built **incrementally**. This first increment establishes the
-harness and unit-tests the **pure, deterministic core logic** (crypto, key
-generation, pricing math, adapter selection/translation, rate-limit
-classification, the circuit breaker). Integration tests (routes, middleware) and
-CI are intentionally deferred to later increments — see *Out of scope* below.
+The test suite is built **incrementally**.
+
+- **Increment 1** — harness + **pure, deterministic core logic** (crypto, key
+  generation, pricing math, adapter selection/translation, rate-limit
+  classification, the circuit breaker).
+- **Increment 2** — **HTTP-boundary integration tests** for auth and the
+  session-protected routes (`requireGatewayAuth`, `/provider-keys`, `/api-keys`)
+  using `supertest`, with Clerk + the service layer mocked.
+
+CI and the remaining surfaces are still deferred — see *Out of scope* below.
 
 ## Framework
 
@@ -49,11 +54,30 @@ SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, CLERK_PUBLISHABLE_KEY, CLERK_SECRET_KEY
 
 ## Mocking
 
-Most targets are pure and need no mocking. The one exception so far:
+Most pure targets need no mocking. Where a module touches Supabase/Clerk we mock
+at the module boundary with `vi.mock` (replacing the module means its
+Supabase/env imports never run):
 
-- **`pricing.test.ts`** mocks the whole `services/pricing.service` module
-  (`vi.mock`) so its Supabase import never runs; `getModelPricing` is stubbed
-  per-test to drive `calculateCostUsd`.
+- **`pricing.test.ts`** mocks `services/pricing.service`; `getModelPricing` is
+  stubbed per-test to drive `calculateCostUsd`.
+- **Integration tests** mock `@clerk/express` (`getAuth`) and the relevant
+  `services/*.service` module, then drive the real router/middleware through
+  `supertest`. The route logic and Zod validation run for real.
+
+## Integration tests (routes & middleware)
+
+`src/index.ts` starts a server, cron, and Supabase at import time, so tests never
+import it. Instead, `src/test-helpers/express-app.ts` (`makeTestApp`) builds a
+minimal app that mirrors the parts that matter — `express.json()` and the same
+global 500 error handler — and mounts the real router/middleware under test.
+`res.locals.abortSignal` is undefined in tests (services receive
+`signal: undefined`, exactly as on a request that finishes before the timer).
+
+`test-helpers/` is excluded from both the `tsc` build and coverage.
+
+Key invariant under test: **`orgId` always comes from auth, never the request
+body** — `provider-keys.route.test.ts` sends a spoofed `orgId` in the body and
+asserts the service is still called with the authenticated org.
 
 ## What's covered in this increment
 
@@ -67,6 +91,9 @@ Most targets are pure and need no mocking. The one exception so far:
 | `lib/circuit-breaker.ts` | open/close/expiry window (fake timers) | 100% |
 | `providers/openai.adapter.ts` | `resolveModel`, `buildUpstream`, usage parsing | ~72% |
 | `providers/anthropic.adapter.ts` | request/response translation, usage, one streaming happy-path | ~67% |
+| `middleware/gateway-auth.ts` | `ag_live_` key + Clerk session fallback, 401/400/500 paths | 100% |
+| `routes/provider-keys.route.ts` | CRUD, Zod validation, org-from-auth invariant, 401/404/500 | ~94% |
+| `routes/api-keys.route.ts` | create/list/revoke, Zod validation, 400/401/404 | ~91% |
 
 > **Coverage display quirk:** the `text` reporter cosmetically omits some
 > 100%-covered TS files from its table (same on the v8 and istanbul providers).
@@ -76,8 +103,9 @@ Most targets are pure and need no mocking. The one exception so far:
 
 ## Out of scope (future increments)
 
-- Route/middleware integration tests (`openai-proxy`, `requireGatewayAuth`,
-  provider-keys / api-keys routes) with Supabase / Clerk / `fetch` mocked.
+- The `/openai` proxy routes (`openai-proxy`, `openai-responses`,
+  `openai-models`) end-to-end with `getDecryptedProviderKey` + `fetchWithRetry`
+  mocked — adapter selection, cost injection, and 400/502/504 mapping.
 - `lib/fetch-retry.ts` (timers + abort), full `lib/fallback.ts` orchestration,
   cost-aware routing, guardrails engine, and the deep Anthropic streaming cases.
 - CI (GitHub Actions) and coverage thresholds.

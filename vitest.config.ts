@@ -24,7 +24,7 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       include: ["src/**/*.ts"],
-      exclude: ["src/**/*.test.ts"],
+      exclude: ["src/**/*.test.ts", "src/test-helpers/**"],
       // The "text" table cosmetically omits some 100%-covered TS files (a known
       // vitest reporter quirk, same on v8 and istanbul). "json-summary" writes
       // coverage/coverage-summary.json with accurate per-file numbers — treat it
