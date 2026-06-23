@@ -35,6 +35,16 @@ The test suite is built **incrementally**.
   budget policy switch (`hard_stop`→403 + recorded action, under-budget spend
   recording, `fallback_model` rerouting, `notify_only` pass-through). The guardrail
   engine is the mock seam; the route's enforcement wiring runs for real.
+- **Increment 8** — **intelligent routing** (`model: "auto"`): the routing engine
+  (`routing/engine.test.ts` — goal ranking, candidate scoping to configured
+  providers, org-rule precedence/skip-on-stale, `prompt_tokens` rules) and
+  cost-aware re-pinning (`routing/cost-aware.test.ts` — fit/unpriced no-ops,
+  best-value swap, capability + context-window + configured-candidate filtering),
+  plus the route's routing wiring (`openai-proxy.routing.test.ts`) through the
+  handler harness — resolved model on the attempt list, the `routing` block
+  surfaced (top-level non-streaming / inside `gateway_metadata` streaming), and the
+  routing log fields. The engine runs for real; only its DB seams + the pricing
+  cache are mocked.
 
 CI and the remaining surfaces are still deferred — see *Out of scope* below.
 
@@ -166,6 +176,27 @@ keeping `createAttemptDeadline` and the rate-limit helpers real. A tiny
 `selectAdapter` from a provider+model map. The pure helpers (`pickProviderOverride`,
 `extractReliabilityConfig`, `buildAttemptList`) need no mocking.
 
+### Intelligent routing (`routing/engine.test.ts`, `routing/cost-aware.test.ts`)
+
+Both run the real ranking logic and the real `MODEL_CATALOG` + token estimator;
+only the I/O seams are mocked. `engine.test.ts` mocks `getConfiguredProviders`,
+`getActiveRoutingRules`, and `getModelPricingSync` (a fixed per-model cost map so
+the cheapest/balanced winners are deterministic), and asserts the **extreme-goal**
+winners by re-deriving them independently from the catalog (min latency / max
+quality / min cost score) rather than hardcoding model names — so the tests
+validate the selection logic, not a particular catalog snapshot. `cost-aware.test.ts`
+mocks `estimateRequestCostUsd` (the estimate shared with the guardrail) keyed by
+model, with unlisted models defaulting over-limit so only explicitly-cheap models
+qualify; capability (vision), context-window, and configured-candidate filters are
+each proven by making the *excluded* model the otherwise-best pick.
+
+`openai-proxy.routing.test.ts` drives the **route's** routing wiring through the
+handler harness with the engine running for real (its DB seams + pricing cache
+mocked, `selectAdapter` real): it asserts `model: "auto"` resolves onto the attempt
+list, the `routing` block is surfaced (top-level for non-streaming, inside the
+`gateway_metadata` SSE event for streaming), an org rule wins over the goal, and a
+concrete model leaves the response and log fields untouched.
+
 ## What's covered in this increment
 
 | Module | Focus | Lines |
@@ -181,7 +212,10 @@ keeping `createAttemptDeadline` and the rate-limit helpers real. A tiny
 | `middleware/gateway-auth.ts` | `ag_live_` key + Clerk session fallback, 401/400/500 paths | 100% |
 | `routes/provider-keys.route.ts` | CRUD, Zod validation, org-from-auth invariant, 401/404/500 | ~94% |
 | `routes/api-keys.route.ts` | create/list/revoke, Zod validation, 400/401/404 | ~91% |
-| `routes/openai-proxy.route.ts` | non-streaming (supertest); streaming loop + abort mappings (handler harness); guardrail safety/usage/output + budget hard_stop/fallback/notify enforcement | medium-high |
+| `routes/openai-proxy.route.ts` | non-streaming (supertest); streaming loop + abort mappings (handler harness); guardrail safety/usage/output + budget hard_stop/fallback/notify enforcement; `auto` routing block + routing log fields (handler harness) | medium-high |
+| `routing/engine.ts` | goal ranking, candidate scoping, org-rule precedence + stale/unconfigured skip, `prompt_tokens` rules | high |
+| `routing/cost-aware.ts` | fit/unpriced no-ops, best-value swap, capability + context-window + configured-candidate filtering | high |
+| `routing/extract-routing.ts` | `routing` envelope strip + default | 100% |
 | `lib/fetch-retry.ts` | retryable-status/network classification, backoff schedule, `Retry-After` (numeric + HTTP-date), abort, body cancel | 100% |
 | `lib/fallback.ts` | pure helpers; orchestration: preflight, success, terminal 401/500 (breaker), failover, circuit-open skip, chain-exhausted re-surface, validation handling | high |
 | `routes/proxy-shared.ts` | `extractStreamedAssistantText`, total/per-attempt timeout resolution, `createAttemptDeadline` (timer/parent-abort/dispose), `PerAttemptTimeoutError` | high |
@@ -194,13 +228,13 @@ keeping `createAttemptDeadline` and the rate-limit helpers real. A tiny
 
 ## Out of scope (future increments)
 
-- The **`auto` intelligent-routing** path (`resolveRoute` / `selectCostAwareModel`
-  → the `routing` block + routing log fields) and the `openai-responses` /
-  `openai-models` routes. (The handler harness drives these too — supply a
-  routing-shaped body and mock the routing engine.)
+- The `openai-responses` / `openai-models` routes (separate routers, their own
+  usage normalizers). The handler harness pattern drives these too.
+- The **route's cost-aware glue** (the `costGuard?.cost_aware_routing` block that
+  calls `selectCostAwareModel` and re-pins the model): the function itself is
+  covered (`cost-aware.test.ts`), but the 4-line route wiring around it is not yet
+  asserted through the harness.
 - Mid-stream **`clientGone` handling** (client disconnects partway through the
   stream) and the streaming **output-guardrail** detect pass — both reachable via
   the handler harness but not yet asserted.
-- Cost-aware / `auto` routing, the guardrails engine, and the deep Anthropic
-  streaming cases.
 - CI (GitHub Actions) and coverage thresholds.
