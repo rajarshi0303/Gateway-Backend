@@ -53,6 +53,14 @@ The test suite is built **incrementally**.
   (assistant text reconstructed from the assembled SSE and run through output
   guardrails in observe-only `streaming: true` mode; violations logged; bytes
   unchanged; skipped entirely when no output guardrail is active).
+- **Increment 10** — the **route's cost-aware glue** (`openai-proxy.cost-aware.test.ts`):
+  the `costGuard?.cost_aware_routing` block. `resolveRoute` + `selectCostAwareModel`
+  are mocked (each unit-tested separately) so the glue is isolated, while
+  `selectAdapter` + `buildAttemptList` stay real so a swap genuinely reshapes the
+  attempt list. Covers: swap applied (cheaper model re-pinned onto the attempt list,
+  surfaced in the routing block + reason), no-change pass-through, opt-in off, no
+  `max_cost_per_request` guardrail, and a concrete model (neither routing nor
+  cost-aware runs).
 
 CI and the remaining surfaces are still deferred — see *Out of scope* below.
 
@@ -160,7 +168,7 @@ drive passthrough vs translate streaming. Mock seams match `openai-proxy.route.t
 (orchestrator + config getters + logging). The global-timeout test uses fake timers;
 everything else uses real ones.
 
-Four files build on this harness:
+Five files build on this harness:
 - `openai-proxy.handler.test.ts` — streaming loop + abort error mappings.
 - `openai-proxy.enforcement.test.ts` — guardrail + budget enforcement, additionally
   mocking the guardrail engine (`runSafetyGuardrails`/`runUsageGuardrails`/
@@ -175,6 +183,9 @@ Four files build on this harness:
   `false`, which the route reads as a dead socket (`clientGone`) — the in-test
   equivalent of the supertest request-stream close, but fired exactly when the
   test wants it (here, on the first streamed chunk).
+- `openai-proxy.cost-aware.test.ts` — the route's cost-aware glue, with
+  `resolveRoute` + `selectCostAwareModel` mocked but `selectAdapter` /
+  `buildAttemptList` real (see *Intelligent routing* above).
 
 ### The reliability layer (`fetch-retry.test.ts`, `fallback.test.ts`)
 
@@ -228,7 +239,7 @@ concrete model leaves the response and log fields untouched.
 | `middleware/gateway-auth.ts` | `ag_live_` key + Clerk session fallback, 401/400/500 paths | 100% |
 | `routes/provider-keys.route.ts` | CRUD, Zod validation, org-from-auth invariant, 401/404/500 | ~94% |
 | `routes/api-keys.route.ts` | create/list/revoke, Zod validation, 400/401/404 | ~91% |
-| `routes/openai-proxy.route.ts` | non-streaming (supertest); streaming loop + abort mappings + mid-stream disconnect + streaming output-guardrail detect (handler harness); guardrail safety/usage/output + budget hard_stop/fallback/notify enforcement; `auto` routing block + routing log fields | high |
+| `routes/openai-proxy.route.ts` | non-streaming (supertest); streaming loop + abort mappings + mid-stream disconnect + streaming output-guardrail detect (handler harness); guardrail safety/usage/output + budget hard_stop/fallback/notify enforcement; `auto` routing block + routing log fields + cost-aware re-pin glue | high |
 | `routing/engine.ts` | goal ranking, candidate scoping, org-rule precedence + stale/unconfigured skip, `prompt_tokens` rules | high |
 | `routing/cost-aware.ts` | fit/unpriced no-ops, best-value swap, capability + context-window + configured-candidate filtering | high |
 | `routing/extract-routing.ts` | `routing` envelope strip + default | 100% |
@@ -246,8 +257,4 @@ concrete model leaves the response and log fields untouched.
 
 - The `openai-responses` / `openai-models` routes (separate routers, their own
   usage normalizers). The handler harness pattern drives these too.
-- The **route's cost-aware glue** (the `costGuard?.cost_aware_routing` block that
-  calls `selectCostAwareModel` and re-pins the model): the function itself is
-  covered (`cost-aware.test.ts`), but the 4-line route wiring around it is not yet
-  asserted through the harness.
 - CI (GitHub Actions) and coverage thresholds.
