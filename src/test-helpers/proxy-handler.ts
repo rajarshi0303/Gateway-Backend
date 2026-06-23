@@ -14,16 +14,41 @@ export function getChatHandler(): (req: Request, res: Response, next: () => void
   return layer.route.stack[layer.route.stack.length - 1].handle;
 }
 
+// Generic handler extractor for any router: locate the route layer by HTTP
+// method + path and return its bare async handler. Used by the
+// openai-responses / openai-models route tests, which (unlike the chat route)
+// have multiple routes per router. Returns the LAST handler in the route's
+// stack so route-level middleware ahead of it (if any) is skipped.
+export function getRouteHandler(
+  router: unknown,
+  method: string,
+  path: string,
+): (req: Request, res: Response, next: () => void) => Promise<void> {
+  const stack = (router as { stack: any[] }).stack;
+  const m = method.toLowerCase();
+  const layer = stack.find((l) => l.route && l.route.path === path && l.route.methods[m]);
+  if (!layer) throw new Error(`route ${method} ${path} not found in router stack`);
+  return layer.route.stack[layer.route.stack.length - 1].handle;
+}
+
 export interface TestReq extends Request {
   emit: (event: string) => void;
 }
 
-export function makeReq(body: unknown, gateway?: Partial<NonNullable<Request["gateway"]>>): TestReq {
+// `extras` merges extra Request fields (e.g. params, originalUrl, query) needed
+// by routes beyond chat — the sub-resource responses proxies read req.params.id
+// and req.originalUrl. headers can also be supplied via extras.
+export function makeReq(
+  body: unknown,
+  gateway?: Partial<NonNullable<Request["gateway"]>>,
+  extras?: Partial<Request>,
+): TestReq {
   const listeners: Record<string, Array<() => void>> = {};
   return {
     body,
     gateway: { userId: "user_1", orgId: "org_1", orgRole: null, authType: "api_key", ...gateway },
     headers: {} as Record<string, string>,
+    ...extras,
     on(event: string, cb: () => void) {
       (listeners[event] ??= []).push(cb);
       return this;
@@ -66,6 +91,18 @@ export function makeRes(opts: { failWriteAfter?: number } = {}) {
       this.headersSent = true;
       this.writableEnded = true;
       this.jsonBody = obj;
+      return this;
+    },
+    // Terminal body write used by the passthrough routes (models / responses
+    // sub-resources). Records the body as a chunk so `res.body` reflects it.
+    send(payload: unknown) {
+      this.headersSent = true;
+      this.writableEnded = true;
+      if (payload !== undefined) {
+        this.chunks.push(
+          typeof payload === "string" ? payload : Buffer.from(payload as Uint8Array).toString("utf8"),
+        );
+      }
       return this;
     },
     write(chunk: unknown) {

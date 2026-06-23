@@ -62,6 +62,22 @@ The test suite is built **incrementally**.
   `max_cost_per_request` guardrail, and a concrete model (neither routing nor
   cost-aware runs).
 
+- **Increment 11** — the **`openai-responses` + `openai-models` routes**
+  (`openai-responses.route.test.ts`, `openai-models.route.test.ts`): the two
+  OpenAI-only passthrough routers. Unlike chat, they call `fetchWithRetry`
+  directly (no fallback chain), so that is the upstream mock seam; `selectAdapter`,
+  the Responses/Models upstream builders, and `normalizeResponsesUsage` stay real.
+  Covers `/v1/responses` non-streaming (cost injected into `usage`, unknown-model
+  400, non-OpenAI→`unsupported_provider` 400 logged against the routed provider,
+  missing-key 400, classified upstream-error forwarding), streaming
+  (`gateway_metadata` appended after `[DONE]`, mid-stream disconnect → no cost,
+  upstream error wrapped as a synthetic SSE event), guardrails (safety block→403
+  with **no** request_logs row, non-streaming output block→403 on a billed `ok`
+  row), the sub-resource proxies (GET retrieve / DELETE / cancel observability-only
+  rows with zero tokens, missing-key 400, upstream-error forwarding), and
+  `/v1/models` (verbatim list, missing-key 400, bad-key 401 passthrough,
+  network→502). No request_logs row is written for `/v1/models`.
+
 CI and the remaining surfaces are still deferred — see *Out of scope* below.
 
 ## Framework
@@ -187,6 +203,26 @@ Five files build on this harness:
   `resolveRoute` + `selectCostAwareModel` mocked but `selectAdapter` /
   `buildAttemptList` real (see *Intelligent routing* above).
 
+The harness also exposes `getRouteHandler(router, method, path)` — a generic
+variant of `getChatHandler` that locates a route layer by HTTP method + path, for
+routers with more than one route (the responses router has POST `/v1/responses`
+plus the GET/POST/DELETE sub-resource routes). `makeReq` takes an optional third
+`extras` arg to merge extra `Request` fields (`params`, `originalUrl`) the
+sub-resource proxies read, and `makeRes` implements `res.send()` (the passthrough
+routes forward bodies with `send`, not `json`).
+
+### The passthrough routes (`openai-responses.route.test.ts`, `openai-models.route.test.ts`)
+
+These OpenAI-only routers don't go through `executeWithFallback`; they call
+`fetchWithRetry` directly, so **that** is the upstream mock seam (a queued
+`vi.fn` returning real `Response`s). `getDecryptedProviderKey` is mocked;
+`selectAdapter`, `buildResponsesUpstream`/`buildResponsesSubresourceUpstream`/
+`buildModelsUpstream`, and `normalizeResponsesUsage` stay real so model
+resolution and usage shaping run for real. The responses test additionally mocks
+the guardrail config getter + engine (as the chat enforcement test does) to drive
+the safety/usage/output branches. The mid-stream disconnect reuses
+`makeRes({ failWriteAfter: 0 })`.
+
 ### The reliability layer (`fetch-retry.test.ts`, `fallback.test.ts`)
 
 `fetch-retry.ts` is fully self-contained, so its test mocks the four ambient
@@ -240,6 +276,8 @@ concrete model leaves the response and log fields untouched.
 | `routes/provider-keys.route.ts` | CRUD, Zod validation, org-from-auth invariant, 401/404/500 | ~94% |
 | `routes/api-keys.route.ts` | create/list/revoke, Zod validation, 400/401/404 | ~91% |
 | `routes/openai-proxy.route.ts` | non-streaming (supertest); streaming loop + abort mappings + mid-stream disconnect + streaming output-guardrail detect (handler harness); guardrail safety/usage/output + budget hard_stop/fallback/notify enforcement; `auto` routing block + routing log fields + cost-aware re-pin glue | high |
+| `routes/openai-responses.route.ts` | non-streaming cost injection + preflight 400s (unknown/unsupported/missing-key) + classified upstream errors; streaming metadata/disconnect/synthetic-error; safety + output guardrails; retrieve/cancel/delete sub-resources | high |
+| `routes/openai-models.route.ts` | verbatim list passthrough, missing-key 400, bad-key 401 passthrough, network→502 | high |
 | `routing/engine.ts` | goal ranking, candidate scoping, org-rule precedence + stale/unconfigured skip, `prompt_tokens` rules | high |
 | `routing/cost-aware.ts` | fit/unpriced no-ops, best-value swap, capability + context-window + configured-candidate filtering | high |
 | `routing/extract-routing.ts` | `routing` envelope strip + default | 100% |
@@ -255,6 +293,4 @@ concrete model leaves the response and log fields untouched.
 
 ## Out of scope (future increments)
 
-- The `openai-responses` / `openai-models` routes (separate routers, their own
-  usage normalizers). The handler harness pattern drives these too.
 - CI (GitHub Actions) and coverage thresholds.
