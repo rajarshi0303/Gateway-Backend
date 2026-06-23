@@ -235,3 +235,169 @@ describe("anthropicAdapter streaming translator (happy path)", () => {
     });
   });
 });
+
+describe("anthropicAdapter streaming translator (deep cases)", () => {
+  function makeTranslator() {
+    const handling = anthropicAdapter.streamHandling;
+    if (handling.mode !== "translate") throw new Error("expected translate mode");
+    return handling.createTranslator();
+  }
+  // Parse the JSON payload of `data:` chunks, skipping [DONE] and `event:` lines.
+  function dataPayloads(chunks: string[]): any[] {
+    return chunks
+      .filter((c) => c.startsWith("data: ") && !c.includes("[DONE]"))
+      .map((c) => JSON.parse(c.slice("data: ".length).trim()));
+  }
+
+  it("streams a tool_use block: start emits the tool_call shell, input_json_delta appends arguments", () => {
+    const t = makeTranslator();
+    t.translate(JSON.stringify({ type: "message_start", message: { id: "msg_1", model: "claude-3-5-sonnet" } }));
+
+    const start = t.translate(
+      JSON.stringify({
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "tool_use", id: "tu_1", name: "get_weather" },
+      }),
+    );
+    expect(dataPayloads(start.chunks)[0].choices[0].delta.tool_calls).toEqual([
+      { index: 0, id: "tu_1", type: "function", function: { name: "get_weather", arguments: "" } },
+    ]);
+
+    const argDelta = t.translate(
+      JSON.stringify({
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "input_json_delta", partial_json: '{"city":' },
+      }),
+    );
+    expect(dataPayloads(argDelta.chunks)[0].choices[0].delta.tool_calls).toEqual([
+      { index: 0, function: { arguments: '{"city":' } },
+    ]);
+  });
+
+  it("assigns incrementing OpenAI tool indexes across multiple tool_use blocks", () => {
+    const t = makeTranslator();
+    t.translate(JSON.stringify({ type: "message_start", message: { id: "m", model: "claude-3-5-sonnet" } }));
+    const first = t.translate(
+      JSON.stringify({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "a", name: "f" } }),
+    );
+    const second = t.translate(
+      JSON.stringify({ type: "content_block_start", index: 1, content_block: { type: "tool_use", id: "b", name: "g" } }),
+    );
+    expect(dataPayloads(first.chunks)[0].choices[0].delta.tool_calls[0].index).toBe(0);
+    expect(dataPayloads(second.chunks)[0].choices[0].delta.tool_calls[0].index).toBe(1);
+  });
+
+  it("drops a malformed tool_use block (missing id/name) and ignores its input_json_delta", () => {
+    const t = makeTranslator();
+    t.translate(JSON.stringify({ type: "message_start", message: { id: "m", model: "claude-3-5-sonnet" } }));
+    const start = t.translate(
+      JSON.stringify({ type: "content_block_start", index: 0, content_block: { type: "tool_use", name: "no_id" } }),
+    );
+    expect(start.chunks).toEqual([]); // no tool_call shell emitted
+
+    const argDelta = t.translate(
+      JSON.stringify({
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "input_json_delta", partial_json: "{}" },
+      }),
+    );
+    expect(argDelta.chunks).toEqual([]); // delta for an untracked tool index is dropped
+  });
+
+  it("drops thinking blocks and thinking deltas (not surfaced to OpenAI clients)", () => {
+    const t = makeTranslator();
+    t.translate(JSON.stringify({ type: "message_start", message: { id: "m", model: "claude-3-5-sonnet" } }));
+    const start = t.translate(
+      JSON.stringify({ type: "content_block_start", index: 0, content_block: { type: "thinking" } }),
+    );
+    const delta = t.translate(
+      JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "hmm" } }),
+    );
+    expect(start.chunks).toEqual([]);
+    expect(delta.chunks).toEqual([]);
+  });
+
+  it("folds cache_read into prompt_tokens and carries the cache_creation split through message_stop", () => {
+    const t = makeTranslator();
+    t.translate(
+      JSON.stringify({
+        type: "message_start",
+        message: {
+          id: "m",
+          model: "claude-3-5-sonnet",
+          usage: {
+            input_tokens: 100,
+            output_tokens: 1,
+            cache_read_input_tokens: 40,
+            cache_creation: { ephemeral_5m_input_tokens: 10, ephemeral_1h_input_tokens: 5 },
+          },
+        },
+      }),
+    );
+    t.translate(JSON.stringify({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 7 } }));
+    const stop = t.translate(JSON.stringify({ type: "message_stop" }));
+
+    // The usage-only chunk reports prompt_tokens INCLUDING the cached subset.
+    const usageChunk = dataPayloads(stop.chunks).find((c) => c.usage);
+    expect(usageChunk.usage).toMatchObject({
+      prompt_tokens: 140, // 100 fresh + 40 cache read
+      completion_tokens: 7,
+      total_tokens: 147,
+      prompt_tokens_details: { cached_tokens: 40 },
+    });
+    expect(stop.usage).toMatchObject({
+      inputTokens: 140,
+      cachedInputTokens: 40,
+      cacheCreation5mInputTokens: 10,
+      cacheCreation1hInputTokens: 5,
+    });
+  });
+
+  it("emits a finish_reason only on the message_delta that carries a non-null stop_reason", () => {
+    const t = makeTranslator();
+    t.translate(JSON.stringify({ type: "message_start", message: { id: "m", model: "claude-3-5-sonnet" } }));
+    // Usage-only message_delta (no stop_reason) → no finish chunk.
+    const usageOnly = t.translate(JSON.stringify({ type: "message_delta", delta: {}, usage: { output_tokens: 3 } }));
+    expect(usageOnly.chunks).toEqual([]);
+    // The terminating message_delta → exactly one finish_reason chunk.
+    const terminating = t.translate(
+      JSON.stringify({ type: "message_delta", delta: { stop_reason: "max_tokens" }, usage: { output_tokens: 9 } }),
+    );
+    expect(dataPayloads(terminating.chunks)).toHaveLength(1);
+    expect(dataPayloads(terminating.chunks)[0].choices[0].finish_reason).toBe("length");
+  });
+
+  it("surfaces an upstream error event as a synthetic SSE error + [DONE] and returns the error", () => {
+    const t = makeTranslator();
+    const res = t.translate(
+      JSON.stringify({ type: "error", error: { type: "overloaded_error", message: "Overloaded" } }),
+    );
+    expect(res.error).toEqual({ message: "Overloaded", type: "overloaded_error" });
+    expect(res.chunks[0]).toBe(
+      `event: error\ndata: ${JSON.stringify({ error: { message: "Overloaded", type: "overloaded_error" } })}\n\n`,
+    );
+    expect(res.chunks[res.chunks.length - 1]).toBe("data: [DONE]\n\n");
+  });
+
+  it("emits the role delta only once even if message_start repeats", () => {
+    const t = makeTranslator();
+    const first = t.translate(JSON.stringify({ type: "message_start", message: { id: "m", model: "x" } }));
+    const second = t.translate(JSON.stringify({ type: "message_start", message: { id: "m", model: "x" } }));
+    expect(dataPayloads(first.chunks)).toHaveLength(1);
+    expect(second.chunks).toEqual([]);
+  });
+
+  it.each([
+    ["[DONE]", "[DONE]"],
+    ["not json {", "invalid JSON"],
+    [JSON.stringify({ type: "ping" }), "ping"],
+    [JSON.stringify({ type: "content_block_stop", index: 0 }), "content_block_stop"],
+    [JSON.stringify({ type: "future_event_type" }), "unknown type"],
+  ])("returns no chunks for control/ignored event (%s)", (input) => {
+    const t = makeTranslator();
+    expect(t.translate(input).chunks).toEqual([]);
+  });
+});

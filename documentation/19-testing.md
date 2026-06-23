@@ -17,6 +17,12 @@ The test suite is built **incrementally**.
   `Retry-After`, and abort handling; plus provider-fallback orchestration
   (preflight, success, terminal upstream errors, failover, circuit-breaker skips,
   chain-exhausted re-surfacing, and `ProviderValidationError` handling).
+- **Increment 5** — the **streaming translation logic**: the Anthropic SSE→OpenAI
+  stream translator's deep cases (tool-call streaming, malformed/thinking blocks,
+  cache usage through `message_stop`, multi-`message_delta`, error events, control
+  events) and `proxy-shared` pure surface (`extractStreamedAssistantText`, timeout
+  resolution, the per-attempt `createAttemptDeadline`). The route's streaming *loop*
+  itself stays out of scope — see the harness-limit note.
 
 CI and the remaining surfaces are still deferred — see *Out of scope* below.
 
@@ -136,13 +142,14 @@ keeping `createAttemptDeadline` and the rate-limit helpers real. A tiny
 | `lib/rate-limit.ts` | error classification + header → snapshot normalization | ~95% |
 | `lib/circuit-breaker.ts` | open/close/expiry window (fake timers) | 100% |
 | `providers/openai.adapter.ts` | `resolveModel`, `buildUpstream`, usage parsing | ~72% |
-| `providers/anthropic.adapter.ts` | request/response translation, usage, one streaming happy-path | ~67% |
+| `providers/anthropic.adapter.ts` | request/response translation, usage, full streaming translator (tool calls, cache, multi-delta, error, control events) | high |
 | `middleware/gateway-auth.ts` | `ag_live_` key + Clerk session fallback, 401/400/500 paths | 100% |
 | `routes/provider-keys.route.ts` | CRUD, Zod validation, org-from-auth invariant, 401/404/500 | ~94% |
 | `routes/api-keys.route.ts` | create/list/revoke, Zod validation, 400/401/404 | ~91% |
 | `routes/openai-proxy.route.ts` | non-streaming: cost injection, preflight 400s, upstream-error forward, validation→400 | partial |
 | `lib/fetch-retry.ts` | retryable-status/network classification, backoff schedule, `Retry-After` (numeric + HTTP-date), abort, body cancel | 100% |
 | `lib/fallback.ts` | pure helpers; orchestration: preflight, success, terminal 401/500 (breaker), failover, circuit-open skip, chain-exhausted re-surface, validation handling | high |
+| `routes/proxy-shared.ts` | `extractStreamedAssistantText`, total/per-attempt timeout resolution, `createAttemptDeadline` (timer/parent-abort/dispose), `PerAttemptTimeoutError` | high |
 
 > **Coverage display quirk:** the `text` reporter cosmetically omits some
 > 100%-covered TS files from its table (same on the v8 and istanbul providers).
@@ -152,9 +159,14 @@ keeping `createAttemptDeadline` and the rate-limit helpers real. A tiny
 
 ## Out of scope (future increments)
 
-- Proxy route **streaming** path (SSE writing, `gateway_metadata` event,
-  translate-mode), the **`auto` routing** path, **guardrail/budget enforcement**
-  branches, and the `openai-responses` / `openai-models` routes.
+- The proxy route's streaming **loop wiring** itself (the `res.write`/`reader`
+  drive loop, `gateway_metadata` injection into the live response, mid-stream
+  `clientGone` handling). The stream *translation* logic it depends on is now
+  covered as pure units (Increment 5); the loop is gated on `controller.signal`,
+  which the supertest harness trips — same limitation as the abort mappings below,
+  so it needs a handler-level unit test with a synthetic `req`/`res`.
+- The **`auto` routing** path, **guardrail/budget enforcement** branches, and the
+  `openai-responses` / `openai-models` routes.
 - The proxy route's **abort-dependent error mappings** (network→502, timeout→504,
   client-disconnect→499) — need a handler-level unit test (see the harness-limit
   note above).
