@@ -1,5 +1,5 @@
-import type { Request, Response } from "express";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getChatHandler, makeReq, makeRes, invokeChat } from "../test-helpers/proxy-handler";
 
 // Handler-level harness: invoke the route's POST handler directly with synthetic
 // req/res objects (NO supertest). Because we own `req`, we control the "close"
@@ -38,92 +38,13 @@ import { logRequestInBackground } from "../logging/request-log";
 import { anthropicAdapter } from "../providers/anthropic.adapter";
 import { openaiAdapter } from "../providers/openai.adapter";
 import { PerAttemptTimeoutError } from "./proxy-shared";
-import proxyRouter from "./openai-proxy.route";
 
 const mockedExec = vi.mocked(executeWithFallback);
 const mockedCost = vi.mocked(calculateCostUsd);
 const mockedLog = vi.mocked(logRequestInBackground);
 
-// Pull the bare async handler out of the router's layer stack so we can call it
-// with our own req/res (auth is mounted separately on /openai in index.ts).
-function getHandler(): (req: Request, res: Response, next: () => void) => Promise<void> {
-  const layer = (proxyRouter as unknown as { stack: any[] }).stack.find((l) => l.route);
-  if (!layer) throw new Error("chat/completions route not found in router stack");
-  return layer.route.stack[layer.route.stack.length - 1].handle;
-}
-const handler = getHandler();
-
-// --- synthetic req/res ----------------------------------------------------
-
-function makeReq(body: unknown) {
-  const listeners: Record<string, Array<() => void>> = {};
-  return {
-    body,
-    gateway: { userId: "user_1", orgId: "org_1", orgRole: null, authType: "api_key" },
-    headers: {} as Record<string, string>,
-    on(event: string, cb: () => void) {
-      (listeners[event] ??= []).push(cb);
-      return this;
-    },
-    off(event: string, cb: () => void) {
-      listeners[event] = (listeners[event] ?? []).filter((f) => f !== cb);
-      return this;
-    },
-    emit(event: string) {
-      (listeners[event] ?? []).forEach((f) => f());
-    },
-  } as unknown as Request & { emit: (e: string) => void };
-}
-
-function makeRes() {
-  const res = {
-    statusCode: 200,
-    headers: {} as Record<string, string>,
-    jsonBody: undefined as unknown,
-    chunks: [] as string[],
-    headersSent: false,
-    writableEnded: false,
-    setHeader(k: string, v: string) {
-      this.headers[k.toLowerCase()] = v;
-    },
-    getHeader(k: string) {
-      return this.headers[k.toLowerCase()];
-    },
-    status(c: number) {
-      this.statusCode = c;
-      return this;
-    },
-    json(obj: unknown) {
-      this.headersSent = true;
-      this.writableEnded = true;
-      this.jsonBody = obj;
-      return this;
-    },
-    write(chunk: unknown) {
-      this.headersSent = true;
-      this.chunks.push(typeof chunk === "string" ? chunk : Buffer.from(chunk as Uint8Array).toString("utf8"));
-      return true;
-    },
-    end() {
-      this.writableEnded = true;
-      return this;
-    },
-    get body() {
-      return this.chunks.join("");
-    },
-  };
-  return res;
-}
-
-type MockRes = ReturnType<typeof makeRes>;
-
-async function invoke(body: unknown, opts: { onBeforeSettle?: (req: ReturnType<typeof makeReq>) => void } = {}) {
-  const req = makeReq(body);
-  const res = makeRes();
-  opts.onBeforeSettle?.(req);
-  await handler(req as never, res as never, () => {});
-  return { req, res: res as MockRes };
-}
+// Alias the shared harness's invoke for this file's existing call sites.
+const invoke = invokeChat;
 
 function streamResponse(sse: string, status = 200): Response {
   // A real undici Response — .body is a web ReadableStream the route can read.
@@ -288,7 +209,7 @@ describe("handler — error mappings", () => {
 
     const req = makeReq({ model: "gpt-4o", stream: false, messages: [{ role: "user", content: "hi" }], timeout: { totalMs: 1000 } });
     const res = makeRes();
-    const done = handler(req as never, res as never, () => {});
+    const done = getChatHandler()(req as never, res as never, () => {});
     await vi.advanceTimersByTimeAsync(1000); // trip the global deadline
     await done;
 

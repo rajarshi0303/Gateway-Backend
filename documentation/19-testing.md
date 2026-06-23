@@ -29,6 +29,12 @@ The test suite is built **incrementally**.
   append; translate-mode OpenAI-shaped SSE + `gateway_metadata` before `[DONE]`)
   and the **abort-dependent error mappings** (network→502, per-attempt-timeout→504,
   client-disconnect→499, global-timeout→504).
+- **Increment 7** — **guardrail + budget enforcement** through the same harness
+  (`openai-proxy.enforcement.test.ts`): safety block→403 / PII-mask adoption,
+  usage block→400, output block→403-with-billed-`ok`-row / output mask, and the
+  budget policy switch (`hard_stop`→403 + recorded action, under-budget spend
+  recording, `fallback_model` rerouting, `notify_only` pass-through). The guardrail
+  engine is the mock seam; the route's enforcement wiring runs for real.
 
 CI and the remaining surfaces are still deferred — see *Out of scope* below.
 
@@ -124,15 +130,25 @@ background logging are stubbed, and the **real `openaiAdapter`** is returned so
 
 ### The handler-level harness (`openai-proxy.handler.test.ts`)
 
-Extracts the route's bare async handler from the router's layer stack and calls it
-with hand-built `req`/`res` mocks (no supertest, no `express.json()`). Because the
-test owns `req`, the AbortController only trips when the test fires `req.emit("close")`
-or a faked global-timeout timer — letting the abort-dependent error mappings and the
-streaming loop be asserted faithfully. The upstream is a real `Response` whose
-`.body` is a web `ReadableStream` (the route reads it via `getReader()`), and the
-real `openai`/`anthropic` adapters drive passthrough vs translate streaming. Mock
-seams are identical to `openai-proxy.route.test.ts` (orchestrator + config getters +
-logging). The global-timeout test uses fake timers; everything else uses real ones.
+The shared harness lives in `test-helpers/proxy-handler.ts` (`getChatHandler`,
+`makeReq`, `makeRes`, `invokeChat`): it extracts the route's bare async handler
+from the router's layer stack and calls it with hand-built `req`/`res` mocks (no
+supertest, no `express.json()`). Because the test owns `req`, the AbortController
+only trips when the test fires `req.emit("close")` or a faked global-timeout timer
+— letting the abort-dependent error mappings and the streaming loop be asserted
+faithfully. The upstream is a real `Response` whose `.body` is a web `ReadableStream`
+(the route reads it via `getReader()`), and the real `openai`/`anthropic` adapters
+drive passthrough vs translate streaming. Mock seams match `openai-proxy.route.test.ts`
+(orchestrator + config getters + logging). The global-timeout test uses fake timers;
+everything else uses real ones.
+
+Two files build on this harness:
+- `openai-proxy.handler.test.ts` — streaming loop + abort error mappings.
+- `openai-proxy.enforcement.test.ts` — guardrail + budget enforcement, additionally
+  mocking the guardrail engine (`runSafetyGuardrails`/`runUsageGuardrails`/
+  `runOutputGuardrails`) and the budget service so each policy branch is driven
+  deterministically. `selectAdapter` stays real (usage-phase + budget-fallback model
+  resolution run for real).
 
 ### The reliability layer (`fetch-retry.test.ts`, `fallback.test.ts`)
 
@@ -165,7 +181,7 @@ keeping `createAttemptDeadline` and the rate-limit helpers real. A tiny
 | `middleware/gateway-auth.ts` | `ag_live_` key + Clerk session fallback, 401/400/500 paths | 100% |
 | `routes/provider-keys.route.ts` | CRUD, Zod validation, org-from-auth invariant, 401/404/500 | ~94% |
 | `routes/api-keys.route.ts` | create/list/revoke, Zod validation, 400/401/404 | ~91% |
-| `routes/openai-proxy.route.ts` | non-streaming (supertest): cost injection, preflight 400s, upstream-error forward, validation→400; streaming loop + abort mappings (handler harness) | medium |
+| `routes/openai-proxy.route.ts` | non-streaming (supertest); streaming loop + abort mappings (handler harness); guardrail safety/usage/output + budget hard_stop/fallback/notify enforcement | medium-high |
 | `lib/fetch-retry.ts` | retryable-status/network classification, backoff schedule, `Retry-After` (numeric + HTTP-date), abort, body cancel | 100% |
 | `lib/fallback.ts` | pure helpers; orchestration: preflight, success, terminal 401/500 (breaker), failover, circuit-open skip, chain-exhausted re-surface, validation handling | high |
 | `routes/proxy-shared.ts` | `extractStreamedAssistantText`, total/per-attempt timeout resolution, `createAttemptDeadline` (timer/parent-abort/dispose), `PerAttemptTimeoutError` | high |
@@ -178,10 +194,10 @@ keeping `createAttemptDeadline` and the rate-limit helpers real. A tiny
 
 ## Out of scope (future increments)
 
-- The **`auto` routing** path, **guardrail/budget enforcement** branches, and the
-  `openai-responses` / `openai-models` routes. (The handler-level harness from
-  Increment 6 is the natural vehicle for these — drive the handler with guardrail/
-  budget config present and a routing-shaped body.)
+- The **`auto` intelligent-routing** path (`resolveRoute` / `selectCostAwareModel`
+  → the `routing` block + routing log fields) and the `openai-responses` /
+  `openai-models` routes. (The handler harness drives these too — supply a
+  routing-shaped body and mock the routing engine.)
 - Mid-stream **`clientGone` handling** (client disconnects partway through the
   stream) and the streaming **output-guardrail** detect pass — both reachable via
   the handler harness but not yet asserted.
