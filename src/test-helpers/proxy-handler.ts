@@ -38,7 +38,13 @@ export function makeReq(body: unknown, gateway?: Partial<NonNullable<Request["ga
   } as unknown as TestReq;
 }
 
-export function makeRes() {
+// opts.failWriteAfter: after this many successful writes, every subsequent
+// res.write() returns false — the route reads that as the client going away
+// mid-stream (backpressure on a dead socket) and trips clientGone. The chunk is
+// still recorded (a false return means "buffered", not "dropped"), so the body
+// reflects what was emitted up to the disconnect. Default: writes always succeed.
+export function makeRes(opts: { failWriteAfter?: number } = {}) {
+  let writeCount = 0;
   const res = {
     statusCode: 200,
     headers: {} as Record<string, string>,
@@ -67,6 +73,8 @@ export function makeRes() {
       this.chunks.push(
         typeof chunk === "string" ? chunk : Buffer.from(chunk as Uint8Array).toString("utf8"),
       );
+      writeCount++;
+      if (opts.failWriteAfter !== undefined && writeCount > opts.failWriteAfter) return false;
       return true;
     },
     end() {

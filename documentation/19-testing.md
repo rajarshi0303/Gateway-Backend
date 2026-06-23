@@ -45,6 +45,14 @@ The test suite is built **incrementally**.
   surfaced (top-level non-streaming / inside `gateway_metadata` streaming), and the
   routing log fields. The engine runs for real; only its DB seams + the pricing
   cache are mocked.
+- **Increment 9** — the **streaming edge paths** (`openai-proxy.streaming.test.ts`):
+  mid-stream **client disconnect** (a failing `res.write` trips `clientGone` →
+  reader cancelled, `gateway_metadata` suppressed, terminal row
+  `error`/`client_disconnect`, no spend recorded) for both passthrough and
+  translate adapters, and the streaming **output-guardrail detect pass**
+  (assistant text reconstructed from the assembled SSE and run through output
+  guardrails in observe-only `streaming: true` mode; violations logged; bytes
+  unchanged; skipped entirely when no output guardrail is active).
 
 CI and the remaining surfaces are still deferred — see *Out of scope* below.
 
@@ -152,13 +160,21 @@ drive passthrough vs translate streaming. Mock seams match `openai-proxy.route.t
 (orchestrator + config getters + logging). The global-timeout test uses fake timers;
 everything else uses real ones.
 
-Two files build on this harness:
+Four files build on this harness:
 - `openai-proxy.handler.test.ts` — streaming loop + abort error mappings.
 - `openai-proxy.enforcement.test.ts` — guardrail + budget enforcement, additionally
   mocking the guardrail engine (`runSafetyGuardrails`/`runUsageGuardrails`/
   `runOutputGuardrails`) and the budget service so each policy branch is driven
   deterministically. `selectAdapter` stays real (usage-phase + budget-fallback model
   resolution run for real).
+- `openai-proxy.routing.test.ts` — intelligent-routing wiring with the routing
+  engine running for real (see *Intelligent routing* above).
+- `openai-proxy.streaming.test.ts` — mid-stream disconnect + the streaming
+  output-guardrail detect pass. The disconnect is simulated with
+  `makeRes({ failWriteAfter: 0 })`: after N writes every `res.write()` returns
+  `false`, which the route reads as a dead socket (`clientGone`) — the in-test
+  equivalent of the supertest request-stream close, but fired exactly when the
+  test wants it (here, on the first streamed chunk).
 
 ### The reliability layer (`fetch-retry.test.ts`, `fallback.test.ts`)
 
@@ -212,7 +228,7 @@ concrete model leaves the response and log fields untouched.
 | `middleware/gateway-auth.ts` | `ag_live_` key + Clerk session fallback, 401/400/500 paths | 100% |
 | `routes/provider-keys.route.ts` | CRUD, Zod validation, org-from-auth invariant, 401/404/500 | ~94% |
 | `routes/api-keys.route.ts` | create/list/revoke, Zod validation, 400/401/404 | ~91% |
-| `routes/openai-proxy.route.ts` | non-streaming (supertest); streaming loop + abort mappings (handler harness); guardrail safety/usage/output + budget hard_stop/fallback/notify enforcement; `auto` routing block + routing log fields (handler harness) | medium-high |
+| `routes/openai-proxy.route.ts` | non-streaming (supertest); streaming loop + abort mappings + mid-stream disconnect + streaming output-guardrail detect (handler harness); guardrail safety/usage/output + budget hard_stop/fallback/notify enforcement; `auto` routing block + routing log fields | high |
 | `routing/engine.ts` | goal ranking, candidate scoping, org-rule precedence + stale/unconfigured skip, `prompt_tokens` rules | high |
 | `routing/cost-aware.ts` | fit/unpriced no-ops, best-value swap, capability + context-window + configured-candidate filtering | high |
 | `routing/extract-routing.ts` | `routing` envelope strip + default | 100% |
@@ -234,7 +250,4 @@ concrete model leaves the response and log fields untouched.
   calls `selectCostAwareModel` and re-pins the model): the function itself is
   covered (`cost-aware.test.ts`), but the 4-line route wiring around it is not yet
   asserted through the harness.
-- Mid-stream **`clientGone` handling** (client disconnects partway through the
-  stream) and the streaming **output-guardrail** detect pass — both reachable via
-  the handler harness but not yet asserted.
 - CI (GitHub Actions) and coverage thresholds.
