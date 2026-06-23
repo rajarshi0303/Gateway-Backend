@@ -8,6 +8,10 @@ The test suite is built **incrementally**.
 - **Increment 2** — **HTTP-boundary integration tests** for auth and the
   session-protected routes (`requireGatewayAuth`, `/provider-keys`, `/api-keys`)
   using `supertest`, with Clerk + the service layer mocked.
+- **Increment 3** — the **`/openai/v1/chat/completions` proxy route**
+  (non-streaming): cost injection, preflight 400s, upstream-error forwarding, and
+  validation mapping. The orchestrator (`executeWithFallback`) is the mock seam;
+  the route's own post-fetch logic runs for real.
 
 CI and the remaining surfaces are still deferred — see *Out of scope* below.
 
@@ -79,6 +83,27 @@ Key invariant under test: **`orgId` always comes from auth, never the request
 body** — `provider-keys.route.test.ts` sends a spoofed `orgId` in the body and
 asserts the service is still called with the authenticated org.
 
+### The proxy route (`openai-proxy.route.test.ts`)
+
+The chat-completions route is large and dependency-heavy. The test mocks one
+seam — `executeWithFallback` (it owns provider-key fetch + the upstream HTTP
+call) — via `vi.mock(..., importActual)` so the sibling helpers
+(`buildAttemptList`, `extractReliabilityConfig`, `pickProviderOverride`) stay
+real. Guardrails/budget are disabled (config getters return `null`), cost +
+background logging are stubbed, and the **real `openaiAdapter`** is returned so
+`parseResponse` runs for real. `req.gateway` is injected by a tiny middleware
+(auth is mounted separately in `index.ts`, not by the router).
+
+> **Known harness limit — thrown-exception mappings deferred.** `req` is a
+> Readable stream; once `express.json()` consumes the body it emits `end`→`close`
+> *before* the handler's async work finishes, which trips the route's
+> client-disconnect `controller.abort()`. So in the `catch` block
+> `controller.signal.aborted` is unavoidably `true` under supertest. Mappings
+> that depend on it — **network→502, timeout→504, client-disconnect→499** — can't
+> be faithfully asserted here and are deferred to a handler-level unit test with a
+> synthetic `req`/`res`. The deterministic paths (success, preflight 400s,
+> upstream-error forwarding, `ProviderValidationError`→400) are covered.
+
 ## What's covered in this increment
 
 | Module | Focus | Lines |
@@ -94,6 +119,7 @@ asserts the service is still called with the authenticated org.
 | `middleware/gateway-auth.ts` | `ag_live_` key + Clerk session fallback, 401/400/500 paths | 100% |
 | `routes/provider-keys.route.ts` | CRUD, Zod validation, org-from-auth invariant, 401/404/500 | ~94% |
 | `routes/api-keys.route.ts` | create/list/revoke, Zod validation, 400/401/404 | ~91% |
+| `routes/openai-proxy.route.ts` | non-streaming: cost injection, preflight 400s, upstream-error forward, validation→400 | partial |
 
 > **Coverage display quirk:** the `text` reporter cosmetically omits some
 > 100%-covered TS files from its table (same on the v8 and istanbul providers).
@@ -103,9 +129,12 @@ asserts the service is still called with the authenticated org.
 
 ## Out of scope (future increments)
 
-- The `/openai` proxy routes (`openai-proxy`, `openai-responses`,
-  `openai-models`) end-to-end with `getDecryptedProviderKey` + `fetchWithRetry`
-  mocked — adapter selection, cost injection, and 400/502/504 mapping.
+- Proxy route **streaming** path (SSE writing, `gateway_metadata` event,
+  translate-mode), the **`auto` routing** path, **guardrail/budget enforcement**
+  branches, and the `openai-responses` / `openai-models` routes.
+- The proxy route's **abort-dependent error mappings** (network→502, timeout→504,
+  client-disconnect→499) — need a handler-level unit test (see the harness-limit
+  note above).
 - `lib/fetch-retry.ts` (timers + abort), full `lib/fallback.ts` orchestration,
   cost-aware routing, guardrails engine, and the deep Anthropic streaming cases.
 - CI (GitHub Actions) and coverage thresholds.
