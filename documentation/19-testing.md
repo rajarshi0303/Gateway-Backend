@@ -21,8 +21,14 @@ The test suite is built **incrementally**.
   stream translator's deep cases (tool-call streaming, malformed/thinking blocks,
   cache usage through `message_stop`, multi-`message_delta`, error events, control
   events) and `proxy-shared` pure surface (`extractStreamedAssistantText`, timeout
-  resolution, the per-attempt `createAttemptDeadline`). The route's streaming *loop*
-  itself stays out of scope — see the harness-limit note.
+  resolution, the per-attempt `createAttemptDeadline`).
+- **Increment 6** — the **handler-level harness** (`openai-proxy.handler.test.ts`):
+  invokes the route's POST handler directly with synthetic `req`/`res`, so the
+  AbortController is under test control. Covers the surfaces supertest can't reach
+  — the **streaming loop wiring** (passthrough byte-forwarding + `gateway_metadata`
+  append; translate-mode OpenAI-shaped SSE + `gateway_metadata` before `[DONE]`)
+  and the **abort-dependent error mappings** (network→502, per-attempt-timeout→504,
+  client-disconnect→499, global-timeout→504).
 
 CI and the remaining surfaces are still deferred — see *Out of scope* below.
 
@@ -105,15 +111,28 @@ background logging are stubbed, and the **real `openaiAdapter`** is returned so
 `parseResponse` runs for real. `req.gateway` is injected by a tiny middleware
 (auth is mounted separately in `index.ts`, not by the router).
 
-> **Known harness limit — thrown-exception mappings deferred.** `req` is a
-> Readable stream; once `express.json()` consumes the body it emits `end`→`close`
-> *before* the handler's async work finishes, which trips the route's
+> **Known harness limit — why some paths use a handler-level harness instead.**
+> `req` is a Readable stream; once `express.json()` consumes the body it emits
+> `end`→`close` *before* the handler's async work finishes, which trips the route's
 > client-disconnect `controller.abort()`. So in the `catch` block
-> `controller.signal.aborted` is unavoidably `true` under supertest. Mappings
-> that depend on it — **network→502, timeout→504, client-disconnect→499** — can't
-> be faithfully asserted here and are deferred to a handler-level unit test with a
-> synthetic `req`/`res`. The deterministic paths (success, preflight 400s,
-> upstream-error forwarding, `ProviderValidationError`→400) are covered.
+> `controller.signal.aborted` is unavoidably `true` under supertest, and the
+> streaming loop (gated on `controller.signal`) aborts on its first iteration.
+> The deterministic paths (success, preflight 400s, upstream-error forwarding,
+> `ProviderValidationError`→400) are covered here; the abort-dependent mappings and
+> the streaming loop are covered by the **handler-level harness** below, which owns
+> `req`/`res` and therefore the abort signal.
+
+### The handler-level harness (`openai-proxy.handler.test.ts`)
+
+Extracts the route's bare async handler from the router's layer stack and calls it
+with hand-built `req`/`res` mocks (no supertest, no `express.json()`). Because the
+test owns `req`, the AbortController only trips when the test fires `req.emit("close")`
+or a faked global-timeout timer — letting the abort-dependent error mappings and the
+streaming loop be asserted faithfully. The upstream is a real `Response` whose
+`.body` is a web `ReadableStream` (the route reads it via `getReader()`), and the
+real `openai`/`anthropic` adapters drive passthrough vs translate streaming. Mock
+seams are identical to `openai-proxy.route.test.ts` (orchestrator + config getters +
+logging). The global-timeout test uses fake timers; everything else uses real ones.
 
 ### The reliability layer (`fetch-retry.test.ts`, `fallback.test.ts`)
 
@@ -146,7 +165,7 @@ keeping `createAttemptDeadline` and the rate-limit helpers real. A tiny
 | `middleware/gateway-auth.ts` | `ag_live_` key + Clerk session fallback, 401/400/500 paths | 100% |
 | `routes/provider-keys.route.ts` | CRUD, Zod validation, org-from-auth invariant, 401/404/500 | ~94% |
 | `routes/api-keys.route.ts` | create/list/revoke, Zod validation, 400/401/404 | ~91% |
-| `routes/openai-proxy.route.ts` | non-streaming: cost injection, preflight 400s, upstream-error forward, validation→400 | partial |
+| `routes/openai-proxy.route.ts` | non-streaming (supertest): cost injection, preflight 400s, upstream-error forward, validation→400; streaming loop + abort mappings (handler harness) | medium |
 | `lib/fetch-retry.ts` | retryable-status/network classification, backoff schedule, `Retry-After` (numeric + HTTP-date), abort, body cancel | 100% |
 | `lib/fallback.ts` | pure helpers; orchestration: preflight, success, terminal 401/500 (breaker), failover, circuit-open skip, chain-exhausted re-surface, validation handling | high |
 | `routes/proxy-shared.ts` | `extractStreamedAssistantText`, total/per-attempt timeout resolution, `createAttemptDeadline` (timer/parent-abort/dispose), `PerAttemptTimeoutError` | high |
@@ -159,17 +178,13 @@ keeping `createAttemptDeadline` and the rate-limit helpers real. A tiny
 
 ## Out of scope (future increments)
 
-- The proxy route's streaming **loop wiring** itself (the `res.write`/`reader`
-  drive loop, `gateway_metadata` injection into the live response, mid-stream
-  `clientGone` handling). The stream *translation* logic it depends on is now
-  covered as pure units (Increment 5); the loop is gated on `controller.signal`,
-  which the supertest harness trips — same limitation as the abort mappings below,
-  so it needs a handler-level unit test with a synthetic `req`/`res`.
 - The **`auto` routing** path, **guardrail/budget enforcement** branches, and the
-  `openai-responses` / `openai-models` routes.
-- The proxy route's **abort-dependent error mappings** (network→502, timeout→504,
-  client-disconnect→499) — need a handler-level unit test (see the harness-limit
-  note above).
+  `openai-responses` / `openai-models` routes. (The handler-level harness from
+  Increment 6 is the natural vehicle for these — drive the handler with guardrail/
+  budget config present and a routing-shaped body.)
+- Mid-stream **`clientGone` handling** (client disconnects partway through the
+  stream) and the streaming **output-guardrail** detect pass — both reachable via
+  the handler harness but not yet asserted.
 - Cost-aware / `auto` routing, the guardrails engine, and the deep Anthropic
   streaming cases.
 - CI (GitHub Actions) and coverage thresholds.
