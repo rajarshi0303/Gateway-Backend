@@ -12,6 +12,11 @@ The test suite is built **incrementally**.
   (non-streaming): cost injection, preflight 400s, upstream-error forwarding, and
   validation mapping. The orchestrator (`executeWithFallback`) is the mock seam;
   the route's own post-fetch logic runs for real.
+- **Increment 4** — the **reliability layer** (`lib/fetch-retry.ts` +
+  `lib/fallback.ts`): HTTP/network retry classification, backoff schedule,
+  `Retry-After`, and abort handling; plus provider-fallback orchestration
+  (preflight, success, terminal upstream errors, failover, circuit-breaker skips,
+  chain-exhausted re-surfacing, and `ProviderValidationError` handling).
 
 CI and the remaining surfaces are still deferred — see *Out of scope* below.
 
@@ -104,6 +109,22 @@ background logging are stubbed, and the **real `openaiAdapter`** is returned so
 > synthetic `req`/`res`. The deterministic paths (success, preflight 400s,
 > upstream-error forwarding, `ProviderValidationError`→400) are covered.
 
+### The reliability layer (`fetch-retry.test.ts`, `fallback.test.ts`)
+
+`fetch-retry.ts` is fully self-contained, so its test mocks the four ambient
+dependencies directly: the global `fetch` is a queued `vi.fn`, **fake timers**
+(`vi.useFakeTimers`) drive the backoff sleeps to completion via a `settle()`
+helper (`runAllTimersAsync`), `Math.random` is stubbed to `0` so jitter drops out
+and delays equal the documented base schedule (500ms → 1500ms), and the system
+clock is fixed so HTTP-date `Retry-After` parsing is deterministic.
+
+`fallback.test.ts` mocks the orchestrator's external seams — `selectAdapter`,
+`getDecryptedProviderKey`, `fetchWithRetry`, and the circuit breaker — while
+keeping `createAttemptDeadline` and the rate-limit helpers real. A tiny
+`makeAdapter` stub provides just `id` + `buildUpstream`; `registerAdapters` drives
+`selectAdapter` from a provider+model map. The pure helpers (`pickProviderOverride`,
+`extractReliabilityConfig`, `buildAttemptList`) need no mocking.
+
 ## What's covered in this increment
 
 | Module | Focus | Lines |
@@ -120,6 +141,8 @@ background logging are stubbed, and the **real `openaiAdapter`** is returned so
 | `routes/provider-keys.route.ts` | CRUD, Zod validation, org-from-auth invariant, 401/404/500 | ~94% |
 | `routes/api-keys.route.ts` | create/list/revoke, Zod validation, 400/401/404 | ~91% |
 | `routes/openai-proxy.route.ts` | non-streaming: cost injection, preflight 400s, upstream-error forward, validation→400 | partial |
+| `lib/fetch-retry.ts` | retryable-status/network classification, backoff schedule, `Retry-After` (numeric + HTTP-date), abort, body cancel | 100% |
+| `lib/fallback.ts` | pure helpers; orchestration: preflight, success, terminal 401/500 (breaker), failover, circuit-open skip, chain-exhausted re-surface, validation handling | high |
 
 > **Coverage display quirk:** the `text` reporter cosmetically omits some
 > 100%-covered TS files from its table (same on the v8 and istanbul providers).
@@ -135,6 +158,6 @@ background logging are stubbed, and the **real `openaiAdapter`** is returned so
 - The proxy route's **abort-dependent error mappings** (network→502, timeout→504,
   client-disconnect→499) — need a handler-level unit test (see the harness-limit
   note above).
-- `lib/fetch-retry.ts` (timers + abort), full `lib/fallback.ts` orchestration,
-  cost-aware routing, guardrails engine, and the deep Anthropic streaming cases.
+- Cost-aware / `auto` routing, the guardrails engine, and the deep Anthropic
+  streaming cases.
 - CI (GitHub Actions) and coverage thresholds.
