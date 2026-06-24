@@ -167,6 +167,27 @@ fix the doc.
 regressions. **Tests are part of the implementation: a change isn't complete
 until its tests are updated and passing in the same change** — don't defer them.
 
+**Write behavior-driven tests whenever possible.** Assert what a feature *does* —
+its observable inputs → outputs and contract — not how it's implemented. Drive the
+unit through its public surface and check the result a caller would see (returned
+value, HTTP status/body, the guardrail verdict, the cost number, the args a
+collaborator was called with), never its private internals. Concretely:
+
+- Name tests by behavior ("blocks a request over the token limit", "fails open
+  when the model isn't priced"), not by method name.
+- Prefer real inputs and real arithmetic over asserting that a specific internal
+  function ran. Keep the logic under test *real*; mock only the external seam
+  (global `fetch`, the Supabase client, Clerk) — see the invariants below.
+- Cover the contract's branches, including the unhappy and fail-open/fail-closed
+  paths (e.g. unknown pricing → allow; over budget → 403; invalid key → 401).
+- Don't couple tests to implementation details (call order, private field shapes,
+  log strings) unless that detail *is* the contract — those tests break on
+  harmless refactors without catching real regressions.
+
+If a feature can only be tested by reaching into its internals, that's usually a
+signal to test it one layer up (at the route/handler or engine boundary) where the
+behavior is observable.
+
 Match the change to its test layer:
 
 - New/changed **pure logic** (adapters, pricing/cost, routing, guardrail engine,
@@ -182,6 +203,9 @@ Match the change to its test layer:
 
 Rules:
 
+- Assert behavior, not implementation (see above): a passing test should mean the
+  feature *works as a caller expects*, and a refactor that preserves behavior
+  should keep it green.
 - Never delete or weaken an assertion to make a test pass — fix the code. Only
   change a test when the expected behavior **intentionally** changed (then update
   implementation + test together).
