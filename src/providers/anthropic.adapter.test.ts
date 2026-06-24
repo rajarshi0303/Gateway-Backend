@@ -80,6 +80,40 @@ describe("anthropicAdapter.buildUpstream — message translation", () => {
     });
   });
 
+  it("translates ARRAY-form tool-result content into Anthropic blocks (text + image)", () => {
+    // OpenAI permits a tool message with array content (a multimodal tool
+    // result). The image_url part MUST be converted to an Anthropic image block;
+    // forwarding the raw OpenAI image_url shape inside tool_result.content 400s.
+    const body = buildBody({
+      model: "claude-3-5-sonnet",
+      messages: [
+        { role: "user", content: "look" },
+        {
+          role: "tool",
+          tool_call_id: "call_1",
+          content: [
+            { type: "text", text: "here it is" },
+            { type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } },
+          ],
+        } as never,
+      ],
+    });
+    const messages = body.messages as Array<Record<string, unknown>>;
+    expect(messages[1]).toEqual({
+      role: "user",
+      content: [
+        {
+          type: "tool_result",
+          tool_use_id: "call_1",
+          content: [
+            { type: "text", text: "here it is" },
+            { type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } },
+          ],
+        },
+      ],
+    });
+  });
+
   it("clamps OpenAI temperature [0,2] into Anthropic's [0,1]", () => {
     const body = buildBody({
       model: "claude-3-5-sonnet",

@@ -70,8 +70,11 @@ Auth via `x-api-key` + required `anthropic-version: 2023-06-01`.
 - **Tools**: OpenAI `tools[].function` → Anthropic `tools[]` with `input_schema`;
   `tool_choice` mapped (`auto`/`required`→`any`/`none`/named-tool).
 - **Assistant tool_calls** → `tool_use` blocks; **tool messages** → user-role
-  `tool_result` blocks. Malformed entries (empty id/name) are dropped to avoid
-  opaque upstream 400s.
+  `tool_result` blocks. A tool message's content may be a string or an **array**
+  of content parts; array parts are translated to Anthropic shapes (text →
+  `{type:"text"}`, `image_url` → `{type:"image", source}`) — a multimodal tool
+  result is not forwarded raw. Malformed entries (empty id/name) are dropped to
+  avoid opaque upstream 400s.
 - `max_tokens` **defaulted to 4096** (Anthropic requires it; OpenAI doesn't).
 - `temperature` clamped to `[0,1]` (OpenAI allows `[0,2]`).
 - `response_format: json_object/json_schema` has no native equivalent →

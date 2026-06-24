@@ -105,11 +105,24 @@ export async function lookupGatewayKey(
       .from("gateway_api_keys")
       .update({ last_used_at: new Date().toISOString() })
       .eq("id", data.id)
-      .then(({ error: updateErr }) => {
-        if (updateErr) {
-          log.error("log", "Failed to update gateway_api_keys.last_used_at", { org: data.clerk_org_id, error: updateErr.message });
-        }
-      });
+      // Two-arg then: the second handler catches a transport-level rejection of
+      // this detached promise. supabase-js normally surfaces failures via the
+      // resolved {error}, but a thrown rejection would otherwise become an
+      // unhandledRejection (process crash on Node >=15). This update is
+      // fire-and-forget and must never crash the request path — match the
+      // best-effort posture used for logRequestInBackground/recordSpend. (The
+      // query builder is a PromiseLike, so `.catch` isn't available — hence the
+      // onRejected argument here.)
+      .then(
+        ({ error: updateErr }) => {
+          if (updateErr) {
+            log.error("log", "Failed to update gateway_api_keys.last_used_at", { org: data.clerk_org_id, error: updateErr.message });
+          }
+        },
+        (err) => {
+          log.error("log", "Unexpected error updating gateway_api_keys.last_used_at", { org: data.clerk_org_id, error: err instanceof Error ? err.message : String(err) });
+        },
+      );
   }
 
   return { orgId: data.clerk_org_id, keyId: data.id };

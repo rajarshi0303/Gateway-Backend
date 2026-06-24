@@ -176,7 +176,10 @@ function translateAssistantMessage(msg: OpenAIMessage): unknown {
 
 function translateToolResultMessage(msg: OpenAIMessage): unknown | null {
   // OpenAI `tool` messages map to Anthropic user-role messages carrying a
-  // tool_result block. Content can be string or array; pass through both.
+  // tool_result block. Content can be a string or an array of content parts.
+  // Array parts MUST be translated to Anthropic shapes (text → {type:"text"},
+  // image_url → {type:"image", source}) — forwarding raw OpenAI `image_url`
+  // parts inside tool_result.content makes Anthropic 400. Strings pass through.
   // Anthropic requires a non-empty tool_use_id; skip the message if absent
   // rather than forwarding "" and getting an opaque upstream 400.
   if (!msg.tool_call_id) return null;
@@ -184,7 +187,7 @@ function translateToolResultMessage(msg: OpenAIMessage): unknown | null {
     typeof msg.content === "string"
       ? msg.content
       : Array.isArray(msg.content)
-      ? (msg.content as unknown[])
+      ? translateContent(msg.content)
       : "";
   return {
     role: "user",
