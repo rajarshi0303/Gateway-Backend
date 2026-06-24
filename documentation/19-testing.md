@@ -78,6 +78,31 @@ The test suite is built **incrementally**.
   `/v1/models` (verbatim list, missing-key 400, bad-key 401 passthrough,
   network→502). No request_logs row is written for `/v1/models`.
 
+- **Increment 12** — **mock HTTP end-to-end smoke tests** (`e2e-smoke.test.ts`):
+  a real HTTP request driven through the whole stack via `supertest` +
+  `makeTestApp`, mounted as production does (`requireGatewayAuth` then the chat
+  router). The **only** mocked boundary is the global `fetch` (the real
+  external-provider seam) plus the DB/Clerk-backed service functions and
+  background loggers — so auth, `selectAdapter`, `buildAttemptList` +
+  `executeWithFallback` + `fetchWithRetry` + circuit-breaker, both adapters, and
+  `calculateCostUsd` all run for real. **Zero cost, zero real provider calls.**
+  Covers: OpenAI + Anthropic non-streaming success (cross-provider translation +
+  cost injection + correct upstream host/auth header), invalid-key 401,
+  missing-key + unknown-model preflight 400s, verbatim upstream-error forwarding,
+  a 429→fallback failover, a real-engine keyword safety block (403, no upstream
+  call, no request_logs row), a budget hard-stop 403, and end-to-end cost-math
+  correctness. (Streaming success uses the handler harness — see its note.)
+  **Extended** with: Clerk **session** auth (success + unauthenticated 401),
+  `model: "auto"` **intelligent routing** (routing block surfaced), budget
+  **`fallback_model`** rerouting, **PII safety mask** + non-streaming **output
+  block**, **rate-limit header** forwarding, opt-in **payload logging**, and the
+  **`/v1/responses` + `/v1/models`** routers through the full app. The PII-mask
+  E2E test surfaced a real bug — `scanPiiInContent` (`detectors/pii.ts`) returned
+  `total: 0` for chat/Responses content because the result object read `total`
+  before the masking pass mutated it, so the **input** PII guardrail never
+  masked/blocked. Fixed (bind `masked` before returning) and locked with a new
+  `detectors/pii.test.ts`.
+
 CI and the remaining surfaces are still deferred — see *Out of scope* below.
 
 ## Framework
@@ -223,6 +248,29 @@ the guardrail config getter + engine (as the chat enforcement test does) to driv
 the safety/usage/output branches. The mid-stream disconnect reuses
 `makeRes({ failWriteAfter: 0 })`.
 
+### The E2E smoke suite (`e2e-smoke.test.ts`)
+
+The most "real" tests in the suite: a `supertest` request enters the same Express
+pipeline production uses (`makeTestApp` mounting `requireGatewayAuth` then the chat
+router), and the **only** external seam is the global `fetch`, stubbed with
+`vi.stubGlobal` so each upstream is a hand-built `Response` — no socket ever opens
+to a provider. Everything between auth and the wire runs for real:
+`executeWithFallback`/`fetchWithRetry`/circuit-breaker, both adapters,
+`calculateCostUsd` (only its DB lookup `getModelPricing` is mocked, against fixed
+rates so cost is asserted exactly). The DB/Clerk-backed services (`lookupGatewayKey`,
+`getDecryptedProviderKey`, guardrail/budget config getters) and the background
+loggers are mocked. Two harness notes:
+
+- **Streaming uses the handler harness, not supertest** — supertest's request-stream
+  auto-close trips the route's mid-stream client-disconnect abort (see the proxy
+  route note above), which would suppress the `gateway_metadata` injection. The
+  happy-path stream is asserted through `getChatHandler` instead, which owns the
+  AbortController. `fetch` (and thus the real passthrough streaming) stays real.
+- **Mock state reset** — `vi.clearAllMocks()` clears call history but **not**
+  implementations, so `beforeEach` re-asserts the "feature off" defaults
+  (guardrails/budget `null`) and resets the per-provider circuit breaker
+  (`recordSuccess`) so test order can't leak open state or an over-budget config.
+
 ### The reliability layer (`fetch-retry.test.ts`, `fallback.test.ts`)
 
 `fetch-retry.ts` is fully self-contained, so its test mocks the four ambient
@@ -278,6 +326,8 @@ concrete model leaves the response and log fields untouched.
 | `routes/openai-proxy.route.ts` | non-streaming (supertest); streaming loop + abort mappings + mid-stream disconnect + streaming output-guardrail detect (handler harness); guardrail safety/usage/output + budget hard_stop/fallback/notify enforcement; `auto` routing block + routing log fields + cost-aware re-pin glue | high |
 | `routes/openai-responses.route.ts` | non-streaming cost injection + preflight 400s (unknown/unsupported/missing-key) + classified upstream errors; streaming metadata/disconnect/synthetic-error; safety + output guardrails; retrieve/cancel/delete sub-resources | high |
 | `routes/openai-models.route.ts` | verbatim list passthrough, missing-key 400, bad-key 401 passthrough, network→502 | high |
+| `e2e-smoke.test.ts` (full stack) | real HTTP through auth + route + routing + fallback + adapters + cost, mocking only global `fetch`: OpenAI/Anthropic success, gateway-key + Clerk-session auth, 401/preflight/upstream-error, 429 failover, `auto` routing, budget hard-stop + `fallback_model`, PII mask + output block, rate-limit headers, payload logging, `/v1/responses` + `/v1/models` | end-to-end |
+| `guardrails/detectors/pii.ts` | `scanPii` (string) + `scanPiiInContent` (messages / Responses input): redaction, counts/total accuracy (regression guard), non-text parts untouched | high |
 | `routing/engine.ts` | goal ranking, candidate scoping, org-rule precedence + stale/unconfigured skip, `prompt_tokens` rules | high |
 | `routing/cost-aware.ts` | fit/unpriced no-ops, best-value swap, capability + context-window + configured-candidate filtering | high |
 | `routing/extract-routing.ts` | `routing` envelope strip + default | 100% |
