@@ -51,8 +51,12 @@ dist/                   # tsc output (gitignored)
 - `npm run dev` — start the server with nodemon + ts-node (watches `src/`, entry `src/index.ts`)
 - `npm run build` — compile TypeScript to `dist/`
 - `npm start` — run the compiled server from `dist/`
+- `npm test` — run the Vitest suite once (`vitest run`)
+- `npm run test:watch` — Vitest in watch mode
+- `npm run test:coverage` — Vitest with coverage (`coverage/coverage-summary.json` is the source of truth)
 
-No test runner or linter is configured.
+Tests are Vitest, co-located as `src/**/*.test.ts`, excluded from the `dist/`
+build via `tsconfig`. No linter is configured.
 
 ## Required environment
 
@@ -125,8 +129,8 @@ maintainability, and minimal blast radius.
   Reuse existing patterns, utilities, and conventions before adding abstractions or
   dependencies (DRY). No unrelated refactors or speculative improvements.
 - **Verify contracts.** Confirm types, Zod shapes, DB columns/migrations, and
-  provider/adapter contracts before changing behavior. There is no test or lint
-  runner — `npm run build` (tsc) is your main automated check.
+  provider/adapter contracts before changing behavior. Your automated checks are
+  `npm test` (Vitest) and `npm run build` (tsc); there is no linter.
 - **Handle errors explicitly.** Never silently swallow failures; fix root causes,
   not symptoms. Exception: payload/request logging is intentionally best-effort and
   must never fail the user's request.
@@ -157,8 +161,43 @@ New domain or file? Add the doc **and** its one-line entry in `documentation/REA
 Docs are not enforced — if a doc contradicts the code, the code wins;
 fix the doc.
 
+### Keep tests in sync
+
+`src/**/*.test.ts` (Vitest, co-located) protects business logic and prevents
+regressions. **Tests are part of the implementation: a change isn't complete
+until its tests are updated and passing in the same change** — don't defer them.
+
+Match the change to its test layer:
+
+- New/changed **pure logic** (adapters, pricing/cost, routing, guardrail engine,
+  crypto, rate-limit, fallback) → add/update the co-located unit test
+  (`<module>.test.ts`).
+- New/changed **route or middleware** behavior → integration test via `supertest`
+  + `makeTestApp` (`src/test-helpers/express-app.ts`), services mocked.
+- Changes to the **request lifecycle** (`/openai`, routing, retry, fallback,
+  streaming, guardrails, budget, cost) → update the HTTP smoke/E2E tests
+  (`src/routes/e2e-smoke.test.ts`); for abort/streaming paths use the handler
+  harness (`src/test-helpers/proxy-handler.ts`), which owns the AbortController.
+- **Bug fix** → add a regression test that fails before the fix and passes after.
+
+Rules:
+
+- Never delete or weaken an assertion to make a test pass — fix the code. Only
+  change a test when the expected behavior **intentionally** changed (then update
+  implementation + test together).
+- Reuse existing harnesses, fixtures, and mocks before adding new ones; prefer
+  extending an existing test file over duplicating a pattern.
+- Verify before done: `npm test` (all green) **and** `npm run build` (tsc).
+- Keep `documentation/19-testing.md` current — it's the index of what each
+  increment covers (and the coverage table). If a feature genuinely can't be
+  reasonably tested, say why there or in the code.
+
 ### Repo invariants — do not violate
 
 - `orgId` always comes from the auth layer, never from client input.
 - Never log, return, or expose decrypted provider keys or raw gateway keys.
 - New migrations are append-only: next `migrations/NNN_*.sql` in numeric order.
+- Tests never touch real OpenAI / Anthropic / Supabase / Clerk: **$0 provider
+  cost, zero external network**. Mock the global `fetch` and the service layer.
+  Enforced: a Vitest setup file (`src/test-helpers/setup-network-guard.ts`)
+  makes the default `fetch` reject, so an un-stubbed call fails the test.

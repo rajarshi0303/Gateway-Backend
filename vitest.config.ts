@@ -12,6 +12,10 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["src/**/*.test.ts"],
+    // Enforces the no-real-network invariant: makes the default global `fetch`
+    // throw, so any test that forgets to stub it fails loudly instead of opening
+    // a real socket. See src/test-helpers/setup-network-guard.ts.
+    setupFiles: ["./src/test-helpers/setup-network-guard.ts"],
     env: {
       NODE_ENV: "test",
       // 32 bytes as 64 hex chars (all-zero is valid hex for AES-256-GCM tests).

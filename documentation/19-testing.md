@@ -127,8 +127,17 @@ separate setup file. The production build (`npm run build` → `tsc`) is unchang
   explicitly, so `tsconfig` `types` stays untouched.
 - **Test the public surface:** assert exported behavior and the documented
   contracts (see the per-domain docs), not private helpers.
-- **Excluded from the build:** `tsconfig.json` excludes `**/*.test.ts` and
-  `vitest.config.ts`, so `npm run build` never emits tests into `dist/`.
+- **Excluded from the build:** `tsconfig.json` excludes `**/*.test.ts`,
+  `vitest.config.ts`, and `src/test-helpers`, so `npm run build` never emits
+  tests or harnesses into `dist/`.
+- **No real network (enforced):** a Vitest `setupFiles` entry
+  (`src/test-helpers/setup-network-guard.ts`) installs a guard as the default
+  global `fetch` that **rejects** every call, re-applied before each test. A test
+  that forgets to stub `fetch` (or mock `fetchWithRetry` / the service layer)
+  fails loudly instead of opening a socket — guaranteeing **$0 provider cost and
+  zero external network**. Tests that need an upstream call stub `fetch`
+  themselves; `vi.unstubAllGlobals()` restores the guard. Self-tested in
+  `setup-network-guard.test.ts`.
 
 ## Test environment (important)
 
