@@ -1,0 +1,355 @@
+# 19 — Automated Testing
+
+The test suite is built **incrementally**.
+
+- **Increment 1** — harness + **pure, deterministic core logic** (crypto, key
+  generation, pricing math, adapter selection/translation, rate-limit
+  classification, the circuit breaker).
+- **Increment 2** — **HTTP-boundary integration tests** for auth and the
+  session-protected routes (`requireGatewayAuth`, `/provider-keys`, `/api-keys`)
+  using `supertest`, with Clerk + the service layer mocked.
+- **Increment 3** — the **`/openai/v1/chat/completions` proxy route**
+  (non-streaming): cost injection, preflight 400s, upstream-error forwarding, and
+  validation mapping. The orchestrator (`executeWithFallback`) is the mock seam;
+  the route's own post-fetch logic runs for real.
+- **Increment 4** — the **reliability layer** (`lib/fetch-retry.ts` +
+  `lib/fallback.ts`): HTTP/network retry classification, backoff schedule,
+  `Retry-After`, and abort handling; plus provider-fallback orchestration
+  (preflight, success, terminal upstream errors, failover, circuit-breaker skips,
+  chain-exhausted re-surfacing, and `ProviderValidationError` handling).
+- **Increment 5** — the **streaming translation logic**: the Anthropic SSE→OpenAI
+  stream translator's deep cases (tool-call streaming, malformed/thinking blocks,
+  cache usage through `message_stop`, multi-`message_delta`, error events, control
+  events) and `proxy-shared` pure surface (`extractStreamedAssistantText`, timeout
+  resolution, the per-attempt `createAttemptDeadline`).
+- **Increment 6** — the **handler-level harness** (`openai-proxy.handler.test.ts`):
+  invokes the route's POST handler directly with synthetic `req`/`res`, so the
+  AbortController is under test control. Covers the surfaces supertest can't reach
+  — the **streaming loop wiring** (passthrough byte-forwarding + `gateway_metadata`
+  append; translate-mode OpenAI-shaped SSE + `gateway_metadata` before `[DONE]`)
+  and the **abort-dependent error mappings** (network→502, per-attempt-timeout→504,
+  client-disconnect→499, global-timeout→504).
+- **Increment 7** — **guardrail + budget enforcement** through the same harness
+  (`openai-proxy.enforcement.test.ts`): safety block→403 / PII-mask adoption,
+  usage block→400, output block→403-with-billed-`ok`-row / output mask, and the
+  budget policy switch (`hard_stop`→403 + recorded action, under-budget spend
+  recording, `fallback_model` rerouting, `notify_only` pass-through). The guardrail
+  engine is the mock seam; the route's enforcement wiring runs for real.
+- **Increment 8** — **intelligent routing** (`model: "auto"`): the routing engine
+  (`routing/engine.test.ts` — goal ranking, candidate scoping to configured
+  providers, org-rule precedence/skip-on-stale, `prompt_tokens` rules) and
+  cost-aware re-pinning (`routing/cost-aware.test.ts` — fit/unpriced no-ops,
+  best-value swap, capability + context-window + configured-candidate filtering),
+  plus the route's routing wiring (`openai-proxy.routing.test.ts`) through the
+  handler harness — resolved model on the attempt list, the `routing` block
+  surfaced (top-level non-streaming / inside `gateway_metadata` streaming), and the
+  routing log fields. The engine runs for real; only its DB seams + the pricing
+  cache are mocked.
+- **Increment 9** — the **streaming edge paths** (`openai-proxy.streaming.test.ts`):
+  mid-stream **client disconnect** (a failing `res.write` trips `clientGone` →
+  reader cancelled, `gateway_metadata` suppressed, terminal row
+  `error`/`client_disconnect`, no spend recorded) for both passthrough and
+  translate adapters, and the streaming **output-guardrail detect pass**
+  (assistant text reconstructed from the assembled SSE and run through output
+  guardrails in observe-only `streaming: true` mode; violations logged; bytes
+  unchanged; skipped entirely when no output guardrail is active).
+- **Increment 10** — the **route's cost-aware glue** (`openai-proxy.cost-aware.test.ts`):
+  the `costGuard?.cost_aware_routing` block. `resolveRoute` + `selectCostAwareModel`
+  are mocked (each unit-tested separately) so the glue is isolated, while
+  `selectAdapter` + `buildAttemptList` stay real so a swap genuinely reshapes the
+  attempt list. Covers: swap applied (cheaper model re-pinned onto the attempt list,
+  surfaced in the routing block + reason), no-change pass-through, opt-in off, no
+  `max_cost_per_request` guardrail, and a concrete model (neither routing nor
+  cost-aware runs).
+
+- **Increment 11** — the **`openai-responses` + `openai-models` routes**
+  (`openai-responses.route.test.ts`, `openai-models.route.test.ts`): the two
+  OpenAI-only passthrough routers. Unlike chat, they call `fetchWithRetry`
+  directly (no fallback chain), so that is the upstream mock seam; `selectAdapter`,
+  the Responses/Models upstream builders, and `normalizeResponsesUsage` stay real.
+  Covers `/v1/responses` non-streaming (cost injected into `usage`, unknown-model
+  400, non-OpenAI→`unsupported_provider` 400 logged against the routed provider,
+  missing-key 400, classified upstream-error forwarding), streaming
+  (`gateway_metadata` appended after `[DONE]`, mid-stream disconnect → no cost,
+  upstream error wrapped as a synthetic SSE event), guardrails (safety block→403
+  with **no** request_logs row, non-streaming output block→403 on a billed `ok`
+  row), the sub-resource proxies (GET retrieve / DELETE / cancel observability-only
+  rows with zero tokens, missing-key 400, upstream-error forwarding), and
+  `/v1/models` (verbatim list, missing-key 400, bad-key 401 passthrough,
+  network→502). No request_logs row is written for `/v1/models`.
+
+- **Increment 12** — **mock HTTP end-to-end smoke tests** (`e2e-smoke.test.ts`):
+  a real HTTP request driven through the whole stack via `supertest` +
+  `makeTestApp`, mounted as production does (`requireGatewayAuth` then the chat
+  router). The **only** mocked boundary is the global `fetch` (the real
+  external-provider seam) plus the DB/Clerk-backed service functions and
+  background loggers — so auth, `selectAdapter`, `buildAttemptList` +
+  `executeWithFallback` + `fetchWithRetry` + circuit-breaker, both adapters, and
+  `calculateCostUsd` all run for real. **Zero cost, zero real provider calls.**
+  Covers: OpenAI + Anthropic non-streaming success (cross-provider translation +
+  cost injection + correct upstream host/auth header), invalid-key 401,
+  missing-key + unknown-model preflight 400s, verbatim upstream-error forwarding,
+  a 429→fallback failover, a real-engine keyword safety block (403, no upstream
+  call, no request_logs row), a budget hard-stop 403, and end-to-end cost-math
+  correctness. (Streaming success uses the handler harness — see its note.)
+  **Extended** with: Clerk **session** auth (success + unauthenticated 401),
+  `model: "auto"` **intelligent routing** (routing block surfaced), budget
+  **`fallback_model`** rerouting, **PII safety mask** + non-streaming **output
+  block**, **rate-limit header** forwarding, opt-in **payload logging**, and the
+  **`/v1/responses` + `/v1/models`** routers through the full app. The PII-mask
+  E2E test surfaced a real bug — `scanPiiInContent` (`detectors/pii.ts`) returned
+  `total: 0` for chat/Responses content because the result object read `total`
+  before the masking pass mutated it, so the **input** PII guardrail never
+  masked/blocked. Fixed (bind `masked` before returning) and locked with a new
+  `detectors/pii.test.ts`.
+
+CI and the remaining surfaces are still deferred — see *Out of scope* below.
+
+## Framework
+
+[Vitest](https://vitest.dev). It runs the TypeScript source directly via esbuild
+(no `ts-node` / `ts-jest`), supports `vi.mock`, and injects a test env without a
+separate setup file. The production build (`npm run build` → `tsc`) is unchanged.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `npm test` | Run all tests once (`vitest run`). |
+| `npm run test:watch` | Watch mode for local development. |
+| `npm run test:coverage` | Run with coverage (text table + `coverage/coverage-summary.json`). |
+
+## Conventions
+
+- **Co-located:** each test sits next to its module as `<module>.test.ts`
+  (e.g. `src/lib/crypto.test.ts`). Glob: `src/**/*.test.ts`.
+- **No globals:** every test imports `{ describe, it, expect, vi }` from `vitest`
+  explicitly, so `tsconfig` `types` stays untouched.
+- **Test the public surface:** assert exported behavior and the documented
+  contracts (see the per-domain docs), not private helpers.
+- **Excluded from the build:** `tsconfig.json` excludes `**/*.test.ts`,
+  `vitest.config.ts`, and `src/test-helpers`, so `npm run build` never emits
+  tests or harnesses into `dist/`.
+- **No real network (enforced):** a Vitest `setupFiles` entry
+  (`src/test-helpers/setup-network-guard.ts`) installs a guard as the default
+  global `fetch` that **rejects** every call, re-applied before each test. A test
+  that forgets to stub `fetch` (or mock `fetchWithRetry` / the service layer)
+  fails loudly instead of opening a socket — guaranteeing **$0 provider cost and
+  zero external network**. Tests that need an upstream call stub `fetch`
+  themselves; `vi.unstubAllGlobals()` restores the guard. Self-tested in
+  `setup-network-guard.test.ts`.
+
+## Test environment (important)
+
+`src/config/env.ts` Zod-validates `process.env` at import time and calls
+`process.exit(1)` if anything is missing. `src/lib/crypto.ts` reads
+`ENCRYPTION_KEY` into a module-level key on load. So any module that imports them
+transitively needs a valid env **before** import.
+
+`vitest.config.ts` provides this via `test.env` — dummy, non-secret values that
+only satisfy the schema (no test makes a real network/DB call):
+
+```
+NODE_ENV=test
+ENCRYPTION_KEY=<64 hex chars>   # all-zero is a valid AES-256-GCM key for tests
+SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, CLERK_PUBLISHABLE_KEY, CLERK_SECRET_KEY
+```
+
+## Mocking
+
+Most pure targets need no mocking. Where a module touches Supabase/Clerk we mock
+at the module boundary with `vi.mock` (replacing the module means its
+Supabase/env imports never run):
+
+- **`pricing.test.ts`** mocks `services/pricing.service`; `getModelPricing` is
+  stubbed per-test to drive `calculateCostUsd`.
+- **Integration tests** mock `@clerk/express` (`getAuth`) and the relevant
+  `services/*.service` module, then drive the real router/middleware through
+  `supertest`. The route logic and Zod validation run for real.
+
+## Integration tests (routes & middleware)
+
+`src/index.ts` starts a server, cron, and Supabase at import time, so tests never
+import it. Instead, `src/test-helpers/express-app.ts` (`makeTestApp`) builds a
+minimal app that mirrors the parts that matter — `express.json()` and the same
+global 500 error handler — and mounts the real router/middleware under test.
+`res.locals.abortSignal` is undefined in tests (services receive
+`signal: undefined`, exactly as on a request that finishes before the timer).
+
+`test-helpers/` is excluded from both the `tsc` build and coverage.
+
+Key invariant under test: **`orgId` always comes from auth, never the request
+body** — `provider-keys.route.test.ts` sends a spoofed `orgId` in the body and
+asserts the service is still called with the authenticated org.
+
+### The proxy route (`openai-proxy.route.test.ts`)
+
+The chat-completions route is large and dependency-heavy. The test mocks one
+seam — `executeWithFallback` (it owns provider-key fetch + the upstream HTTP
+call) — via `vi.mock(..., importActual)` so the sibling helpers
+(`buildAttemptList`, `extractReliabilityConfig`, `pickProviderOverride`) stay
+real. Guardrails/budget are disabled (config getters return `null`), cost +
+background logging are stubbed, and the **real `openaiAdapter`** is returned so
+`parseResponse` runs for real. `req.gateway` is injected by a tiny middleware
+(auth is mounted separately in `index.ts`, not by the router).
+
+> **Known harness limit — why some paths use a handler-level harness instead.**
+> `req` is a Readable stream; once `express.json()` consumes the body it emits
+> `end`→`close` *before* the handler's async work finishes, which trips the route's
+> client-disconnect `controller.abort()`. So in the `catch` block
+> `controller.signal.aborted` is unavoidably `true` under supertest, and the
+> streaming loop (gated on `controller.signal`) aborts on its first iteration.
+> The deterministic paths (success, preflight 400s, upstream-error forwarding,
+> `ProviderValidationError`→400) are covered here; the abort-dependent mappings and
+> the streaming loop are covered by the **handler-level harness** below, which owns
+> `req`/`res` and therefore the abort signal.
+
+### The handler-level harness (`openai-proxy.handler.test.ts`)
+
+The shared harness lives in `test-helpers/proxy-handler.ts` (`getChatHandler`,
+`makeReq`, `makeRes`, `invokeChat`): it extracts the route's bare async handler
+from the router's layer stack and calls it with hand-built `req`/`res` mocks (no
+supertest, no `express.json()`). Because the test owns `req`, the AbortController
+only trips when the test fires `req.emit("close")` or a faked global-timeout timer
+— letting the abort-dependent error mappings and the streaming loop be asserted
+faithfully. The upstream is a real `Response` whose `.body` is a web `ReadableStream`
+(the route reads it via `getReader()`), and the real `openai`/`anthropic` adapters
+drive passthrough vs translate streaming. Mock seams match `openai-proxy.route.test.ts`
+(orchestrator + config getters + logging). The global-timeout test uses fake timers;
+everything else uses real ones.
+
+Five files build on this harness:
+- `openai-proxy.handler.test.ts` — streaming loop + abort error mappings.
+- `openai-proxy.enforcement.test.ts` — guardrail + budget enforcement, additionally
+  mocking the guardrail engine (`runSafetyGuardrails`/`runUsageGuardrails`/
+  `runOutputGuardrails`) and the budget service so each policy branch is driven
+  deterministically. `selectAdapter` stays real (usage-phase + budget-fallback model
+  resolution run for real).
+- `openai-proxy.routing.test.ts` — intelligent-routing wiring with the routing
+  engine running for real (see *Intelligent routing* above).
+- `openai-proxy.streaming.test.ts` — mid-stream disconnect + the streaming
+  output-guardrail detect pass. The disconnect is simulated with
+  `makeRes({ failWriteAfter: 0 })`: after N writes every `res.write()` returns
+  `false`, which the route reads as a dead socket (`clientGone`) — the in-test
+  equivalent of the supertest request-stream close, but fired exactly when the
+  test wants it (here, on the first streamed chunk).
+- `openai-proxy.cost-aware.test.ts` — the route's cost-aware glue, with
+  `resolveRoute` + `selectCostAwareModel` mocked but `selectAdapter` /
+  `buildAttemptList` real (see *Intelligent routing* above).
+
+The harness also exposes `getRouteHandler(router, method, path)` — a generic
+variant of `getChatHandler` that locates a route layer by HTTP method + path, for
+routers with more than one route (the responses router has POST `/v1/responses`
+plus the GET/POST/DELETE sub-resource routes). `makeReq` takes an optional third
+`extras` arg to merge extra `Request` fields (`params`, `originalUrl`) the
+sub-resource proxies read, and `makeRes` implements `res.send()` (the passthrough
+routes forward bodies with `send`, not `json`).
+
+### The passthrough routes (`openai-responses.route.test.ts`, `openai-models.route.test.ts`)
+
+These OpenAI-only routers don't go through `executeWithFallback`; they call
+`fetchWithRetry` directly, so **that** is the upstream mock seam (a queued
+`vi.fn` returning real `Response`s). `getDecryptedProviderKey` is mocked;
+`selectAdapter`, `buildResponsesUpstream`/`buildResponsesSubresourceUpstream`/
+`buildModelsUpstream`, and `normalizeResponsesUsage` stay real so model
+resolution and usage shaping run for real. The responses test additionally mocks
+the guardrail config getter + engine (as the chat enforcement test does) to drive
+the safety/usage/output branches. The mid-stream disconnect reuses
+`makeRes({ failWriteAfter: 0 })`.
+
+### The E2E smoke suite (`e2e-smoke.test.ts`)
+
+The most "real" tests in the suite: a `supertest` request enters the same Express
+pipeline production uses (`makeTestApp` mounting `requireGatewayAuth` then the chat
+router), and the **only** external seam is the global `fetch`, stubbed with
+`vi.stubGlobal` so each upstream is a hand-built `Response` — no socket ever opens
+to a provider. Everything between auth and the wire runs for real:
+`executeWithFallback`/`fetchWithRetry`/circuit-breaker, both adapters,
+`calculateCostUsd` (only its DB lookup `getModelPricing` is mocked, against fixed
+rates so cost is asserted exactly). The DB/Clerk-backed services (`lookupGatewayKey`,
+`getDecryptedProviderKey`, guardrail/budget config getters) and the background
+loggers are mocked. Two harness notes:
+
+- **Streaming uses the handler harness, not supertest** — supertest's request-stream
+  auto-close trips the route's mid-stream client-disconnect abort (see the proxy
+  route note above), which would suppress the `gateway_metadata` injection. The
+  happy-path stream is asserted through `getChatHandler` instead, which owns the
+  AbortController. `fetch` (and thus the real passthrough streaming) stays real.
+- **Mock state reset** — `vi.clearAllMocks()` clears call history but **not**
+  implementations, so `beforeEach` re-asserts the "feature off" defaults
+  (guardrails/budget `null`) and resets the per-provider circuit breaker
+  (`recordSuccess`) so test order can't leak open state or an over-budget config.
+
+### The reliability layer (`fetch-retry.test.ts`, `fallback.test.ts`)
+
+`fetch-retry.ts` is fully self-contained, so its test mocks the four ambient
+dependencies directly: the global `fetch` is a queued `vi.fn`, **fake timers**
+(`vi.useFakeTimers`) drive the backoff sleeps to completion via a `settle()`
+helper (`runAllTimersAsync`), `Math.random` is stubbed to `0` so jitter drops out
+and delays equal the documented base schedule (500ms → 1500ms), and the system
+clock is fixed so HTTP-date `Retry-After` parsing is deterministic.
+
+`fallback.test.ts` mocks the orchestrator's external seams — `selectAdapter`,
+`getDecryptedProviderKey`, `fetchWithRetry`, and the circuit breaker — while
+keeping `createAttemptDeadline` and the rate-limit helpers real. A tiny
+`makeAdapter` stub provides just `id` + `buildUpstream`; `registerAdapters` drives
+`selectAdapter` from a provider+model map. The pure helpers (`pickProviderOverride`,
+`extractReliabilityConfig`, `buildAttemptList`) need no mocking.
+
+### Intelligent routing (`routing/engine.test.ts`, `routing/cost-aware.test.ts`)
+
+Both run the real ranking logic and the real `MODEL_CATALOG` + token estimator;
+only the I/O seams are mocked. `engine.test.ts` mocks `getConfiguredProviders`,
+`getActiveRoutingRules`, and `getModelPricingSync` (a fixed per-model cost map so
+the cheapest/balanced winners are deterministic), and asserts the **extreme-goal**
+winners by re-deriving them independently from the catalog (min latency / max
+quality / min cost score) rather than hardcoding model names — so the tests
+validate the selection logic, not a particular catalog snapshot. `cost-aware.test.ts`
+mocks `estimateRequestCostUsd` (the estimate shared with the guardrail) keyed by
+model, with unlisted models defaulting over-limit so only explicitly-cheap models
+qualify; capability (vision), context-window, and configured-candidate filters are
+each proven by making the *excluded* model the otherwise-best pick.
+
+`openai-proxy.routing.test.ts` drives the **route's** routing wiring through the
+handler harness with the engine running for real (its DB seams + pricing cache
+mocked, `selectAdapter` real): it asserts `model: "auto"` resolves onto the attempt
+list, the `routing` block is surfaced (top-level for non-streaming, inside the
+`gateway_metadata` SSE event for streaming), an org rule wins over the goal, and a
+concrete model leaves the response and log fields untouched.
+
+## What's covered in this increment
+
+| Module | Focus | Lines |
+|---|---|---|
+| `lib/gateway-keys.ts` | `ag_live_` generation, SHA-256 hashing, prefix detection | 100% |
+| `lib/crypto.ts` | AES-256-GCM roundtrip, auth-tag tampering, key preview | 100% |
+| `lib/pricing.ts` | OpenAI vs Anthropic cost (cached subset, 5m/1h cache-write buckets, rounding) | 100% |
+| `providers/registry.ts` | `selectAdapter` namespace / override / inference precedence | 100% |
+| `lib/rate-limit.ts` | error classification + header → snapshot normalization | ~95% |
+| `lib/circuit-breaker.ts` | open/close/expiry window (fake timers) | 100% |
+| `providers/openai.adapter.ts` | `resolveModel`, `buildUpstream`, usage parsing | ~72% |
+| `providers/anthropic.adapter.ts` | request/response translation, usage, full streaming translator (tool calls, cache, multi-delta, error, control events) | high |
+| `middleware/gateway-auth.ts` | `ag_live_` key + Clerk session fallback, 401/400/500 paths | 100% |
+| `routes/provider-keys.route.ts` | CRUD, Zod validation, org-from-auth invariant, 401/404/500 | ~94% |
+| `routes/api-keys.route.ts` | create/list/revoke, Zod validation, 400/401/404 | ~91% |
+| `routes/openai-proxy.route.ts` | non-streaming (supertest); streaming loop + abort mappings + mid-stream disconnect + streaming output-guardrail detect (handler harness); guardrail safety/usage/output + budget hard_stop/fallback/notify enforcement; `auto` routing block + routing log fields + cost-aware re-pin glue | high |
+| `routes/openai-responses.route.ts` | non-streaming cost injection + preflight 400s (unknown/unsupported/missing-key) + classified upstream errors; streaming metadata/disconnect/synthetic-error; safety + output guardrails; retrieve/cancel/delete sub-resources | high |
+| `routes/openai-models.route.ts` | verbatim list passthrough, missing-key 400, bad-key 401 passthrough, network→502 | high |
+| `e2e-smoke.test.ts` (full stack) | real HTTP through auth + route + routing + fallback + adapters + cost, mocking only global `fetch`: OpenAI/Anthropic success, gateway-key + Clerk-session auth, 401/preflight/upstream-error, 429 failover, `auto` routing, budget hard-stop + `fallback_model`, PII mask + output block, rate-limit headers, payload logging, `/v1/responses` + `/v1/models` | end-to-end |
+| `guardrails/detectors/pii.ts` | `scanPii` (string) + `scanPiiInContent` (messages / Responses input): redaction, counts/total accuracy (regression guard), non-text parts untouched | high |
+| `routing/engine.ts` | goal ranking, candidate scoping, org-rule precedence + stale/unconfigured skip, `prompt_tokens` rules | high |
+| `routing/cost-aware.ts` | fit/unpriced no-ops, best-value swap, capability + context-window + configured-candidate filtering | high |
+| `routing/extract-routing.ts` | `routing` envelope strip + default | 100% |
+| `lib/fetch-retry.ts` | retryable-status/network classification, backoff schedule, `Retry-After` (numeric + HTTP-date), abort, body cancel | 100% |
+| `lib/fallback.ts` | pure helpers; orchestration: preflight, success, terminal 401/500 (breaker), failover, circuit-open skip, chain-exhausted re-surface, validation handling | high |
+| `routes/proxy-shared.ts` | `extractStreamedAssistantText`, total/per-attempt timeout resolution, `createAttemptDeadline` (timer/parent-abort/dispose), `PerAttemptTimeoutError` | high |
+
+> **Coverage display quirk:** the `text` reporter cosmetically omits some
+> 100%-covered TS files from its table (same on the v8 and istanbul providers).
+> `coverage/coverage-summary.json` (json-summary reporter) has the accurate
+> per-file numbers — treat it as the source of truth. The pass/fail of the suite,
+> not the coverage %, is what gates correctness.
+
+## Out of scope (future increments)
+
+- CI (GitHub Actions) and coverage thresholds.

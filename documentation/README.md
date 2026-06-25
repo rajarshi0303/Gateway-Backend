@@ -29,6 +29,7 @@ cost. Read these instead of the whole codebase to get productive fast.
 | 16 | [Cost Governance](16-cost-governance.md) | org monthly budgets: enforcement policies, spend tracking, threshold alerts |
 | 17 | [Cost Forecast](17-cost-forecast.md) | daily spend prediction: run-rate + trend, snapshots, projected-overage alerts |
 | 18 | [Structured Logging](18-logging.md) | the `logger`, step taxonomy, log levels, env-aware format, `x-gateway-request-id` |
+| 19 | [Automated Testing](19-testing.md) | Vitest harness, test env injection, conventions, what's covered vs deferred |
 
 ## The one-paragraph mental model
 A client calls `POST /openai/v1/chat/completions` with an OpenAI body and an

@@ -163,11 +163,18 @@ export function scanPiiInContent(
     return maskPart(obj);
   };
 
+  // Compute `masked` BEFORE building the result: `apply`/`maskItem` mutate the
+  // `total` (and `counts`) closure vars, and an object literal evaluates its
+  // property values in source order — so reading `total` in the same literal that
+  // computes `masked` would capture the pre-scan value (0) and report no PII even
+  // when matches were redacted. Bind masked first, then return.
   if (typeof content === "string") {
-    return { counts, total, masked: apply(content) };
+    const masked = apply(content);
+    return { counts, total, masked };
   }
   if (Array.isArray(content)) {
-    return { counts, total, masked: content.map(maskItem) };
+    const masked = content.map(maskItem);
+    return { counts, total, masked };
   }
   return { counts, total, masked: content };
 }

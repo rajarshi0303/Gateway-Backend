@@ -20,5 +20,8 @@
 
     /* 🔹 Debugging */
     "sourceMap": true
-  }
+  },
+
+  /* Test files run via Vitest (esbuild), never via tsc — keep them out of dist/. */
+  "exclude": ["node_modules", "dist", "**/*.test.ts", "vitest.config.ts", "src/test-helpers"]
 }
