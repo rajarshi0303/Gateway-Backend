@@ -161,6 +161,31 @@ New domain or file? Add the doc **and** its one-line entry in `documentation/REA
 Docs are not enforced — if a doc contradicts the code, the code wins;
 fix the doc.
 
+#### Keep `Backend_Features.html` in sync
+
+`documentation/Backend_Features.html` is the human-facing, single-page catalog of
+the backend's **Features** (Authentication, Provider Keys, Gateway Access Keys,
+Organization Settings, Intelligent Routing, OpenAI-SDK Proxy, Chat Completions,
+Responses API, Model Listing, Logging, Guardrails, Cost Governance, Cost Forecast,
+Pricing Sync, Dashboard Analytics) and **Capabilities** (Security, Reliability,
+Routing Engine, Guardrails Engine, Cost & Billing Engine, Observability,
+Performance & Caching, System/Operations). It is the at-a-glance product overview
+that mirrors what the domain `.md` docs describe in depth.
+
+Keep it current in the **same change** whenever you alter user-visible behavior it
+describes:
+
+- **New feature/capability** (new route, engine, or major behavior) → add a new
+  `<section class="section" id="...">` and a matching `<a class="nav-link">` entry
+  in the sidebar nav, following the existing markup pattern.
+- **Changed behavior** (new endpoint, parameter, status, default, or limit) →
+  update the affected section's prose/badges/code blocks so they match the code.
+- **Removed feature** → delete both its section and its sidebar nav link.
+
+It's a self-contained static HTML file (inline `<style>`, no build step) — match
+the existing section/nav structure rather than introducing new components. If it
+contradicts the code, the code wins; fix the HTML.
+
 ### Keep tests in sync
 
 `src/**/*.test.ts` (Vitest, co-located) protects business logic and prevents
