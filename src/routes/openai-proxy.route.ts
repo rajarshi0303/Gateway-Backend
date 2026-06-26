@@ -125,8 +125,10 @@ router.post(
     let routingGoal: string | undefined;
     let routingReason: string | undefined;
     const isStreaming = cleanBody.stream === true;
-    // Caller tags for cost-attribution / tracing. Stripped from the upstream
-    // body — this is gateway-level observability, not a provider param.
+    // Caller tags for cost-attribution / tracing. We persist only the supported
+    // keys (env, feature, customer_user_id); the caller's original `metadata`
+    // object is left on the forwarded body, so OpenAI receives it unchanged
+    // (Anthropic's adapter strips it during translation).
     const metadata = pickMetadata(cleanBody);
 
     log.info("request", "Request received", {
