@@ -28,6 +28,43 @@ describe("anthropicAdapter.buildUpstream — headers & defaults", () => {
     const body = buildBody({ model: "claude-3-5-sonnet", messages: [{ role: "user", content: "hi" }] });
     expect(body.max_tokens).toBe(4096);
   });
+
+  it("forwards an explicit max_tokens", () => {
+    const body = buildBody({
+      model: "claude-3-5-sonnet",
+      messages: [{ role: "user", content: "hi" }],
+      max_tokens: 256,
+    });
+    expect(body.max_tokens).toBe(256);
+  });
+
+  it("honors max_completion_tokens (OpenAI's current field) when max_tokens is absent", () => {
+    const body = buildBody({
+      model: "claude-3-5-sonnet",
+      messages: [{ role: "user", content: "hi" }],
+      max_completion_tokens: 512,
+    });
+    expect(body.max_tokens).toBe(512);
+  });
+
+  it("prefers max_tokens over max_completion_tokens when both are set", () => {
+    const body = buildBody({
+      model: "claude-3-5-sonnet",
+      messages: [{ role: "user", content: "hi" }],
+      max_tokens: 256,
+      max_completion_tokens: 512,
+    });
+    expect(body.max_tokens).toBe(256);
+  });
+
+  it("falls back to the default for a non-positive max_completion_tokens", () => {
+    const body = buildBody({
+      model: "claude-3-5-sonnet",
+      messages: [{ role: "user", content: "hi" }],
+      max_completion_tokens: 0,
+    });
+    expect(body.max_tokens).toBe(4096);
+  });
 });
 
 describe("anthropicAdapter.buildUpstream — message translation", () => {

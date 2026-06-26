@@ -16,6 +16,20 @@ const ANTHROPIC_VERSION = "2023-06-01";
 // won't truncate normal completions but doesn't blow past per-model caps.
 const DEFAULT_MAX_TOKENS = 4096;
 
+// Resolve the caller's requested output-token cap. Anthropic's Messages API only
+// understands `max_tokens`, but OpenAI-shaped clients may send EITHER `max_tokens`
+// (legacy) or `max_completion_tokens` (the current Chat Completions field) — so we
+// accept both and fall back to the default. Precedence (max_tokens first, then
+// max_completion_tokens) mirrors requestedMaxOutputTokens in src/lib/cost-estimate.ts
+// so the cost guardrail's estimate and the request we actually send never diverge.
+function resolveMaxTokens(req: OpenAIShapedRequest): number {
+  const explicit = req.max_tokens;
+  if (typeof explicit === "number" && explicit > 0) return explicit;
+  const completion = req.max_completion_tokens;
+  if (typeof completion === "number" && completion > 0) return completion;
+  return DEFAULT_MAX_TOKENS;
+}
+
 // ---------------------------------------------------------------------------
 // Type shapes (loosely typed — we trust the upstream JSON at runtime)
 // ---------------------------------------------------------------------------
@@ -311,10 +325,7 @@ function translateRequest(req: OpenAIShapedRequest): Record<string, unknown> {
   const anthropicReq: Record<string, unknown> = {
     model: req.model,
     messages,
-    max_tokens:
-      typeof req.max_tokens === "number" && req.max_tokens > 0
-        ? req.max_tokens
-        : DEFAULT_MAX_TOKENS,
+    max_tokens: resolveMaxTokens(req),
   };
 
   if (finalSystem) anthropicReq.system = finalSystem;
