@@ -184,12 +184,16 @@ export function pickForwardedHeaders(req: Request): Record<string, string> {
   return out;
 }
 
-// Limits mirror OpenAI's own `metadata` constraints (16 pairs / 64-char keys /
-// 512-char values). Extra pairs are dropped silently rather than rejecting the
-// request — metadata is observability, not business logic.
-const MAX_METADATA_KEYS = 16;
-const MAX_METADATA_KEY_LEN = 64;
+// Per-value length cap, mirroring OpenAI's own `metadata` constraint (512-char
+// values). Longer values are truncated rather than rejecting the request —
+// metadata is observability, not business logic.
 const MAX_METADATA_VALUE_LEN = 512;
+
+// We accept any OpenAI-style metadata object (clients may send arbitrary keys
+// and the request never fails), but officially persist only these three keys.
+// This is a deliberate product decision — keeps the schema, analytics, and
+// dashboard simple. All other keys are accepted but ignored for storage.
+export const SUPPORTED_METADATA_KEYS = ["env", "feature", "customer_user_id"] as const;
 
 // ---- Guardrail helpers (shared by the chat + responses routes) ----------
 
@@ -251,15 +255,20 @@ export function extractStreamedAssistantText(sse: string): string {
   return parts.join("");
 }
 
+// Extract the supported metadata keys for persistence. Clients may send any
+// OpenAI-style metadata object — we read only `env`, `feature`, and
+// `customer_user_id` and ignore everything else (see SUPPORTED_METADATA_KEYS).
+// The original, full metadata is still forwarded upstream; this only governs
+// what we store. Returns undefined when no supported key is present, preserving
+// the `metadata ?? null` insert behavior in logRequest.
 export function pickMetadata(body: OpenAIShapedRequest): Record<string, string> | undefined {
   const raw = body.metadata;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const source = raw as Record<string, unknown>;
 
   const out: Record<string, string> = {};
-  let count = 0;
-  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    if (count >= MAX_METADATA_KEYS) break;
-    if (typeof k !== "string" || k.length === 0 || k.length > MAX_METADATA_KEY_LEN) continue;
+  for (const k of SUPPORTED_METADATA_KEYS) {
+    const v = source[k];
     // Coerce primitives to string; drop objects/arrays/null/undefined.
     if (v == null) continue;
     let str: string;
@@ -268,7 +277,6 @@ export function pickMetadata(body: OpenAIShapedRequest): Record<string, string> 
     else continue;
     if (str.length > MAX_METADATA_VALUE_LEN) str = str.slice(0, MAX_METADATA_VALUE_LEN);
     out[k] = str;
-    count++;
   }
-  return count > 0 ? out : undefined;
+  return Object.keys(out).length > 0 ? out : undefined;
 }

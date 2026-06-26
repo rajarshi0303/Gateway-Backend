@@ -1096,13 +1096,15 @@
         </div>
         <div class="panel" style="margin-top:16px">
           <div class="card-title"><span class="dot"></span>Metadata Object</div>
+          <p class="feature-summary">Clients may send any OpenAI-style <code>metadata</code> object (the request never fails on unsupported keys), but only these three keys are persisted and exposed in the dashboard:</p>
           <div class="meta-block">
 {<br>
-&nbsp;&nbsp;env: development | staging | production;<br>
-&nbsp;&nbsp;feature: chat | Search | Summarize;<br>
-&nbsp;&nbsp;user_client_Id: user_Id, user_email, user_name;<br>
+&nbsp;&nbsp;env: "development" | "staging" | "production";<br>
+&nbsp;&nbsp;feature: "chat" | "search" | "summarize";<br>
+&nbsp;&nbsp;customer_user_id: "usr_8a92c4f1"; // customer's own stable user ID (DB ID, UUID, Clerk/Auth0/Firebase ID)<br>
 }
           </div>
+          <p class="feature-summary"><strong>customer_user_id</strong> should be a stable, unique identifier — not a name or email (those change and may contain PII). All other metadata keys are accepted but ignored for storage.</p>
         </div>
       </section>
 

@@ -8,9 +8,11 @@ import {
   MIN_PER_ATTEMPT_TIMEOUT_MS,
   MIN_TOTAL_TIMEOUT_MS,
   PerAttemptTimeoutError,
+  pickMetadata,
   resolvePerAttemptTimeoutMs,
   resolveTotalTimeoutMs,
 } from "./proxy-shared";
+import type { OpenAIShapedRequest } from "../providers/types";
 
 // ---- extractStreamedAssistantText (streaming output-guardrail assembly) ----
 
@@ -151,5 +153,68 @@ describe("createAttemptDeadline", () => {
     parent.abort();
     vi.advanceTimersByTime(5000);
     expect(d.signal.aborted).toBe(false);
+  });
+});
+
+// ---- pickMetadata (persisted metadata extraction) ---------------------------
+
+describe("pickMetadata", () => {
+  // Build a request whose only relevant field is `metadata`.
+  function req(metadata: unknown): OpenAIShapedRequest {
+    return { model: "gpt-4o", metadata } as OpenAIShapedRequest;
+  }
+
+  it("keeps only the three supported keys and ignores arbitrary extras", () => {
+    expect(
+      pickMetadata(
+        req({
+          env: "production",
+          feature: "chatbot",
+          customer_user_id: "usr_8a92c4f1",
+          tenant: "acme",
+          experiment: "v2",
+          anything: "else",
+        }),
+      ),
+    ).toEqual({
+      env: "production",
+      feature: "chatbot",
+      customer_user_id: "usr_8a92c4f1",
+    });
+  });
+
+  it("returns only the supported keys that are present", () => {
+    expect(pickMetadata(req({ env: "staging", tenant: "acme" }))).toEqual({
+      env: "staging",
+    });
+  });
+
+  it("coerces number and boolean values to strings", () => {
+    expect(
+      pickMetadata(req({ env: 1, feature: true, customer_user_id: false })),
+    ).toEqual({ env: "1", feature: "true", customer_user_id: "false" });
+  });
+
+  it("ignores object, array, null, and undefined values for supported keys", () => {
+    expect(
+      pickMetadata(
+        req({ env: { a: 1 }, feature: ["x"], customer_user_id: null }),
+      ),
+    ).toBeUndefined();
+  });
+
+  it("truncates a supported value longer than 512 characters to 512", () => {
+    const result = pickMetadata(req({ feature: "x".repeat(600) }));
+    expect(result?.feature).toHaveLength(512);
+  });
+
+  it("returns undefined when no supported key is present", () => {
+    expect(pickMetadata(req({ tenant: "acme", experiment: "v2" }))).toBeUndefined();
+  });
+
+  it("returns undefined when metadata is missing, not an object, or an array", () => {
+    expect(pickMetadata(req(undefined))).toBeUndefined();
+    expect(pickMetadata(req("nope"))).toBeUndefined();
+    expect(pickMetadata(req([{ env: "production" }]))).toBeUndefined();
   });
 });

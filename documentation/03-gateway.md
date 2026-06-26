@@ -180,8 +180,11 @@ start/result lines — `totalMs` on the terminal line covers end-to-end latency.
 - `forwardObservabilityHeaders` — forwards `x-request-id`/`request-id` (captures
   `provider_request_id`) + all `RATE_LIMIT_HEADERS` to the client.
 - `pickForwardedHeaders` — forwards `openai-organization`/`-project`/`-beta`.
-- `pickMetadata` — validates caller `metadata` (≤16 keys, 64-char keys, 512-char
-  values; extras dropped silently). Coerces primitives to string.
+- `pickMetadata` — extracts the three officially supported keys (`env`,
+  `feature`, `customer_user_id`) from the caller's `metadata` for persistence.
+  Any other keys are accepted but ignored for storage (the request never fails).
+  Coerces primitives to string and truncates values to 512 chars. The original,
+  full metadata is still forwarded upstream — this only governs what we store.
 - `PerAttemptTimeoutError`, `MAX_PAYLOAD_CAPTURE_CHARS`, `RATE_LIMIT_HEADERS`.
 
 ## Catch-all for unsupported endpoints ([index.ts](../src/index.ts))
