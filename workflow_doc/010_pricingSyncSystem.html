@@ -27,13 +27,32 @@
       -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
     }
     header p { margin: 0; color: var(--muted); max-width: 680px; margin-inline: auto; }
-    nav.toc {
+    .sticky-nav {
       position: sticky; top: 0; z-index: 100; background: var(--surface);
-      border-bottom: 1px solid var(--border); padding: 0.75rem 2rem;
-      display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; justify-content: center;
+      border-bottom: 1px solid var(--border);
     }
-    nav.toc a { color: var(--accent); text-decoration: none; font-size: 0.88rem; font-weight: 500; }
-    nav.toc a:hover { text-decoration: underline; }
+    nav.doc-nav {
+      background: var(--surface2); border-bottom: 1px solid var(--border);
+      padding: 0.55rem 1.25rem; display: flex; flex-wrap: wrap; gap: 0.35rem 0.5rem;
+      justify-content: center; align-items: center;
+    }
+    nav.doc-nav .doc-nav-label {
+      font-size: 0.7rem; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.08em; color: var(--muted); margin-right: 0.15rem;
+    }
+    nav.doc-nav a {
+      color: var(--muted); text-decoration: none; font-size: 0.76rem; font-weight: 500;
+      padding: 0.22rem 0.5rem; border-radius: 6px; border: 1px solid transparent; white-space: nowrap;
+    }
+    nav.doc-nav a:hover { color: var(--accent); background: var(--surface); border-color: var(--border); }
+    nav.doc-nav a[aria-current="page"] {
+      color: var(--text); background: var(--surface); border-color: var(--accent); font-weight: 600;
+    }
+    nav.page-toc {
+      padding: 0.65rem 1.25rem; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; justify-content: center;
+    }
+    nav.page-toc a { color: var(--accent); text-decoration: none; font-size: 0.86rem; font-weight: 500; }
+    nav.page-toc a:hover { text-decoration: underline; }
     main { max-width: 780px; margin: 0 auto; padding: 2rem 1.5rem 4rem; }
     section { margin-bottom: 3rem; }
     h2 {
@@ -90,17 +109,31 @@
   <p>How <code>model_pricing</code> stays current via the LiteLLM registry, in-memory cache, and <code>POST /internal/sync-pricing</code>.</p>
 </header>
 
-<nav class="toc">
-  <a href="gateway-complete-guide.html">← Backend Flow Guide</a>
-  <a href="cost-calculation.html">← Cost Calculation</a>
-  <a href="#overview">Overview</a>
-  <a href="#lookup">Two-Level Lookup</a>
-  <a href="#startup">Startup Load</a>
-  <a href="#sync-flow">Sync Flow</a>
-  <a href="#trigger">Triggering a Sync</a>
-  <a href="#changes">Change Detection</a>
-  <a href="#audit">Audit Trail</a>
-</nav>
+<div class="sticky-nav">
+  <nav class="doc-nav" aria-label="Workflow documentation">
+    <span class="doc-nav-label">Docs</span>
+    <a href="001_backendFeatures.html">Features</a>
+    <a href="002_gatewayFlow.html">Gateway Flow</a>
+    <a href="003_guardrailsEngine.html">Guardrails</a>
+    <a href="004_intelligentRouting.html">Routing</a>
+    <a href="005_reliabilityEngine.html">Reliability</a>
+    <a href="006_costCalculation.html">Cost Calc</a>
+    <a href="007_loggingSystem.html">Logging</a>
+    <a href="008_costGovernance.html">Cost Gov</a>
+    <a href="009_costForecast.html">Forecast</a>
+    <a href="010_pricingSyncSystem.html" aria-current="page">Pricing Sync</a>
+    <a href="011_responsesApi.html">Responses API</a>
+  </nav>
+  <nav class="page-toc" aria-label="Page contents">
+    <a href="#overview">Overview</a>
+    <a href="#lookup">Two-Level Lookup</a>
+    <a href="#startup">Startup Load</a>
+    <a href="#sync-flow">Sync Flow</a>
+    <a href="#trigger">Triggering a Sync</a>
+    <a href="#changes">Change Detection</a>
+    <a href="#audit">Audit Trail</a>
+  </nav>
+</div>
 
 <main>
 
@@ -115,7 +148,7 @@
     <strong>in-memory cache</strong>, so every cost calculation is a zero-I/O lookup — and
     prices stay current without a code deploy. For how token usage becomes
     <code>cost_usd</code>, see the
-    <a href="cost-calculation.html" style="color:var(--accent)">Cost Calculation</a> guide.
+    <a href="006_costCalculation.html" style="color:var(--accent)">Cost Calculation</a> guide.
   </div>
 </section>
 
@@ -251,9 +284,9 @@ PRICING_CHANGE_ALERT_THRESHOLD_PCT   20        % move that flags a change as "hi
 
 <footer>
   AI Gateway — Pricing Sync System &nbsp;·&nbsp;
-  <a href="gateway-complete-guide.html" style="color:var(--accent)">Backend Flow Guide</a>
+  <a href="002_gatewayFlow.html" style="color:var(--accent)">Backend Flow Guide</a>
   &nbsp;·&nbsp;
-  <a href="cost-calculation.html" style="color:var(--accent)">Cost Calculation</a>
+  <a href="006_costCalculation.html" style="color:var(--accent)">Cost Calculation</a>
 </footer>
 
 <script>

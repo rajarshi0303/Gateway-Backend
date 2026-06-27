@@ -2,9 +2,20 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Intelligent Routing Documentation</title>
 <style>
-body{font-family:Segoe UI,Arial,sans-serif;max-width:1100px;margin:30px auto;padding:0 24px;line-height:1.7;color:#222}
+body{font-family:Segoe UI,Arial,sans-serif;max-width:1100px;margin:0 auto;padding:0 24px 40px;line-height:1.7;color:#222}
+.sticky-nav{position:sticky;top:0;z-index:200;margin:0 -24px;background:#fff;border-bottom:1px solid #d1d5db;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+nav.doc-nav{background:#0f172a;padding:.55rem 1rem;display:flex;flex-wrap:wrap;gap:.35rem .5rem;justify-content:center;align-items:center}
+nav.doc-nav .doc-nav-label{font-size:.7rem;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:#94a3b8;margin-right:.15rem}
+nav.doc-nav a{color:#cbd5e1;text-decoration:none;font-size:.76rem;font-weight:500;padding:.22rem .5rem;border-radius:6px;border:1px solid transparent;white-space:nowrap}
+nav.doc-nav a:hover{color:#fff;background:#1e293b;border-color:#334155}
+nav.doc-nav a[aria-current="page"]{color:#fff;background:#2563eb;border-color:#2563eb;font-weight:600}
+nav.page-toc{background:#fff;padding:.65rem 1rem;display:flex;flex-wrap:wrap;gap:.5rem 1rem;justify-content:center;border-bottom:1px solid #e5e7eb}
+nav.page-toc a{color:#2563eb;text-decoration:none;font-size:.86rem;font-weight:500}
+nav.page-toc a:hover{text-decoration:underline}
+.doc-header{padding:1.5rem 0 .5rem}
 h1,h2,h3{color:#1d4ed8;margin-top:34px}
 pre{background:#f6f8fa;border:1px solid #ddd;padding:14px;border-radius:8px;overflow:auto}
 code{background:#eef2ff;padding:2px 5px;border-radius:4px}
@@ -19,6 +30,33 @@ hr{margin:30px 0}
 </head>
 <body>
 
+<div class="sticky-nav">
+  <nav class="doc-nav" aria-label="Workflow documentation">
+    <span class="doc-nav-label">Docs</span>
+    <a href="001_backendFeatures.html">Features</a>
+    <a href="002_gatewayFlow.html">Gateway Flow</a>
+    <a href="003_guardrailsEngine.html">Guardrails</a>
+    <a href="004_intelligentRouting.html" aria-current="page">Routing</a>
+    <a href="005_reliabilityEngine.html">Reliability</a>
+    <a href="006_costCalculation.html">Cost Calc</a>
+    <a href="007_loggingSystem.html">Logging</a>
+    <a href="008_costGovernance.html">Cost Gov</a>
+    <a href="009_costForecast.html">Forecast</a>
+    <a href="010_pricingSyncSystem.html">Pricing Sync</a>
+    <a href="011_responsesApi.html">Responses API</a>
+  </nav>
+  <nav class="page-toc" aria-label="Page contents">
+    <a href="#top">Overview</a>
+    <a href="#why">Why It Exists</a>
+    <a href="#example">Request Example</a>
+    <a href="#flow">Complete Flow</a>
+    <a href="#goals">Routing Goals</a>
+    <a href="#cost-aware">Cost-Aware Routing</a>
+    <a href="#limits">What It Does NOT Do</a>
+  </nav>
+</div>
+
+<div class="doc-header" id="top">
 <h1>Intelligent Routing</h1>
 
 <p><strong>Intelligent Routing</strong> allows clients to send <code>model: "auto"</code>. Instead of choosing an AI model themselves, the gateway automatically selects the best provider and model based on your organization's routing rules, routing goals and budget policies.</p>
@@ -27,13 +65,14 @@ hr{margin:30px 0}
 <b>One Sentence Summary</b><br>
 Send <code>model: "auto"</code> → the gateway decides which AI model should handle the request.
 </div>
+</div>
 
-<h2>Why Intelligent Routing Exists</h2>
+<h2 id="why">Why Intelligent Routing Exists</h2>
 <p>Normally every application has to decide whether to call GPT, Claude, Gemini or another model. That means every developer must make routing decisions themselves.</p>
 
 <p>With Intelligent Routing, applications simply send <code>model: "auto"</code> and the gateway makes the decision automatically.</p>
 
-<h2>Request Example</h2>
+<h2 id="example">Request Example</h2>
 
 <pre>{
   "model": "auto",
@@ -55,7 +94,7 @@ Send <code>model: "auto"</code> → the gateway decides which AI model should ha
 The <code>routing</code> object is only used inside the gateway. It is removed before the request is sent to OpenAI, Anthropic or any other provider.
 </div>
 
-<h2>Complete Request Flow</h2>
+<h2 id="flow">Complete Request Flow</h2>
 
 <div class="flow">Client Request
       ↓
@@ -137,7 +176,7 @@ Check Rule 50
       ↓
 ...</pre>
 
-<h2>Step 4 – Routing Goals</h2>
+<h2 id="goals">Step 4 – Routing Goals</h2>
 
 <p>If no organization rule matches, the gateway compares the available models.</p>
 
@@ -168,7 +207,7 @@ Check Rule 50
 <li><b>Quality</b> – Manually maintained quality score stored in <code>catalog.ts</code>.</li>
 </ul>
 
-<h2>Step 5 – Cost-Aware Routing (Optional)</h2>
+<h2 id="cost-aware">Step 5 – Cost-Aware Routing (Optional)</h2>
 
 <p>After Intelligent Routing selects a model, the gateway estimates the request cost.</p>
 
@@ -221,7 +260,7 @@ Check Rule 50
 <tr><td>Routing Rules Service</td><td>Backend/src/services/routing-rules.service.ts</td></tr>
 </table>
 
-<h2>What Intelligent Routing Does NOT Do</h2>
+<h2 id="limits">What Intelligent Routing Does NOT Do</h2>
 <ul>
 <li>Does not run when a specific model (e.g. GPT-4o) is requested.</li>
 <li>Does not classify prompts automatically. The client provides the task.</li>

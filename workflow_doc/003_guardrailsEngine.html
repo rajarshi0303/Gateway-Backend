@@ -8,9 +8,16 @@
 <title>Guardrails Feature - Complete Developer Documentation</title>
 <style>
 body{font-family:Segoe UI,Arial,sans-serif;background:#f4f7fb;color:#222;line-height:1.7;margin:0}
+.sticky-nav{position:sticky;top:0;z-index:200;background:#fff;border-bottom:1px solid #d1d5db;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+nav.doc-nav{background:#0f172a;padding:.55rem 1rem;display:flex;flex-wrap:wrap;gap:.35rem .5rem;justify-content:center;align-items:center}
+nav.doc-nav .doc-nav-label{font-size:.7rem;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:#94a3b8;margin-right:.15rem}
+nav.doc-nav a{color:#cbd5e1;text-decoration:none;font-size:.76rem;font-weight:500;padding:.22rem .5rem;border-radius:6px;border:1px solid transparent;white-space:nowrap}
+nav.doc-nav a:hover{color:#fff;background:#1e293b;border-color:#334155}
+nav.doc-nav a[aria-current="page"]{color:#fff;background:#2563eb;border-color:#2563eb;font-weight:600}
+nav.page-toc{background:#fff;padding:.65rem 1rem;display:flex;flex-wrap:wrap;gap:.5rem 1rem;justify-content:center;border-bottom:1px solid #e5e7eb}
+nav.page-toc a{color:#2563eb;text-decoration:none;font-size:.86rem;font-weight:500}
+nav.page-toc a:hover{text-decoration:underline}
 header{background:#183b8c;color:#fff;padding:40px}
-nav{position:sticky;top:0;background:#fff;padding:10px 20px;border-bottom:1px solid #ddd}
-nav a{margin-right:12px;text-decoration:none;color:#183b8c}
 main{max-width:1100px;margin:auto;padding:30px}
 section{background:#fff;padding:24px;margin:22px 0;border-radius:10px;box-shadow:0 2px 8px rgba(0,0,0,.08)}
 h1,h2,h3{color:#183b8c}
@@ -22,18 +29,34 @@ th{background:#eef3ff}
 </style>
 </head>
 <body>
+<div class="sticky-nav">
+  <nav class="doc-nav" aria-label="Workflow documentation">
+    <span class="doc-nav-label">Docs</span>
+    <a href="001_backendFeatures.html">Features</a>
+    <a href="002_gatewayFlow.html">Gateway Flow</a>
+    <a href="003_guardrailsEngine.html" aria-current="page">Guardrails</a>
+    <a href="004_intelligentRouting.html">Routing</a>
+    <a href="005_reliabilityEngine.html">Reliability</a>
+    <a href="006_costCalculation.html">Cost Calc</a>
+    <a href="007_loggingSystem.html">Logging</a>
+    <a href="008_costGovernance.html">Cost Gov</a>
+    <a href="009_costForecast.html">Forecast</a>
+    <a href="010_pricingSyncSystem.html">Pricing Sync</a>
+    <a href="011_responsesApi.html">Responses API</a>
+  </nav>
+  <nav class="page-toc" aria-label="Page contents">
+    <a href="#overview">Overview</a>
+    <a href="#architecture">Architecture</a>
+    <a href="#engine">Engine</a>
+    <a href="#plugins">Plugins</a>
+    <a href="#flow">Request Flow</a>
+    <a href="#extend">Extending</a>
+  </nav>
+</div>
 <header>
 <h1>Guardrails Feature Documentation</h1>
 <p>Complete developer guide for understanding, maintaining and extending the Guardrails feature.</p>
 </header>
-<nav>
-<a href="#overview">Overview</a>
-<a href="#architecture">Architecture</a>
-<a href="#engine">Engine</a>
-<a href="#plugins">Plugins</a>
-<a href="#flow">Request Flow</a>
-<a href="#extend">Extending</a>
-</nav>
 <main>
 <section id="overview">
 <h2>1. What are Guardrails?</h2>
