@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Gateway — Cost Calculation</title>
+  <style>
+    :root {
+      --bg: #0f1419; --surface: #1a2332; --surface2: #243044;
+      --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff;
+      --accent2: #3fb950; --border: #30363d; --code-bg: #161b22;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.65; font-size: 16px;
+    }
+    header {
+      background: linear-gradient(135deg, #1a2332 0%, #0d1117 100%);
+      border-bottom: 1px solid var(--border); padding: 2.5rem 2rem; text-align: center;
+    }
+    header h1 {
+      margin: 0 0 0.5rem; font-size: 2rem; font-weight: 700;
+      background: linear-gradient(90deg, var(--accent), var(--accent2));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+    }
+    header p { margin: 0; color: var(--muted); max-width: 680px; margin-inline: auto; }
+    nav.toc {
+      position: sticky; top: 0; z-index: 100; background: var(--surface);
+      border-bottom: 1px solid var(--border); padding: 0.75rem 2rem;
+      display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; justify-content: center;
+    }
+    nav.toc a { color: var(--accent); text-decoration: none; font-size: 0.88rem; font-weight: 500; }
+    nav.toc a:hover { text-decoration: underline; }
+    main { max-width: 780px; margin: 0 auto; padding: 2rem 1.5rem 4rem; }
+    section { margin-bottom: 3rem; }
+    h2 {
+      font-size: 1.55rem; margin: 0 0 1rem; padding-bottom: 0.5rem;
+      border-bottom: 2px solid var(--accent);
+    }
+    h3 {
+      font-size: 1.1rem; margin: 2rem 0 0.6rem; color: var(--accent);
+    }
+    p { margin: 0.75rem 0; }
+    ul { margin: 0.75rem 0; padding-left: 1.4rem; }
+    li { margin: 0.3rem 0; }
+    .flow, pre.flow {
+      background: var(--code-bg); border: 1px solid var(--border);
+      border-radius: 8px; padding: 1.1rem 1.25rem; overflow-x: auto;
+      font-family: "SF Mono", Consolas, monospace; font-size: 0.82rem;
+      line-height: 1.45; color: #c9d1d9; margin: 1rem 0;
+    }
+    code {
+      font-family: "SF Mono", Consolas, monospace; font-size: 0.88em;
+      background: var(--code-bg); padding: 0.12em 0.35em; border-radius: 4px; color: #79c0ff;
+    }
+    pre code { background: none; padding: 0; color: var(--text); }
+    pre:not(.flow) {
+      background: var(--code-bg); border: 1px solid var(--border);
+      border-radius: 8px; padding: 1rem 1.15rem; overflow-x: auto;
+      font-size: 0.84rem; line-height: 1.5; margin: 0.75rem 0;
+    }
+    .callout {
+      background: var(--surface); border-left: 4px solid var(--accent2);
+      padding: 0.85rem 1.15rem; margin: 1rem 0; border-radius: 0 8px 8px 0;
+      font-size: 0.93rem;
+    }
+    .callout.warn { border-left-color: #d29922; }
+    footer {
+      text-align: center; padding: 2rem; color: var(--muted);
+      font-size: 0.85rem; border-top: 1px solid var(--border);
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>AI Gateway — Cost Calculation</h1>
+  <p>How the gateway computes <code>cost_usd</code> from token usage and the <code>model_pricing</code> table.</p>
+</header>
+
+<nav class="toc">
+  <a href="gateway-complete-guide.html">← Backend Flow Guide</a>
+  <a href="#formula">The Formula</a>
+  <a href="#per-provider">Per-Provider Formulas</a>
+  <a href="#rates">Rate Columns</a>
+  <a href="#cached">Cached Tokens</a>
+  <a href="#examples">Worked Examples</a>
+  <a href="#reasoning">Reasoning Tokens</a>
+  <a href="#response">In the Response</a>
+  <a href="pricing-sync-system.html">Pricing Sync →</a>
+</nav>
+
+<main>
+
+<section id="formula">
+  <h2>Cost Formula</h2>
+  <p>After every successful request the gateway calculates <code>cost_usd</code> and returns it to the caller inside the <code>usage</code> object — no extra round-trip needed.</p>
+
+  <h3>The formula</h3>
+  <p>Every provider shares the same input/output structure. Anthropic adds two more lines for
+  cache-<em>write</em> tokens — see the exact per-provider formulas just below.</p>
+  <pre class="flow">uncachedInput = inputTokens − cachedInputTokens
+
+cost = (uncachedInput  / 1000) × input_rate         ← normal (uncached) input
+     + (cachedTokens   / 1000) × cached_rate         ← cache READ (discounted)
+     + (outputTokens   / 1000) × output_rate         ← output (reasoning included)</pre>
+
+  <p>Rates come from the <code>model_pricing</code> table (synced daily from the LiteLLM
+  registry) and are converted from per-token to per-1K. The 5-minute cache-write rate uses
+  the synced <code>cache_creation_input_token_cost</code> column when present, otherwise the
+  documented <strong>1.25× input</strong> fallback; the 1-hour rate is always <strong>2× input</strong>.</p>
+</section>
+
+<section id="per-provider">
+  <h3>The exact per-provider formulas (what the code runs)</h3>
+  <p>Both providers first clamp cached tokens so they can never exceed the input total, then
+  bill the uncached remainder at the full input rate. These are the two complete formulas —
+  no shared/abbreviated version:</p>
+
+  <p><strong>OpenAI</strong> &nbsp;(<code>openaiCost</code> — no cache-write charge):</p>
+  <pre class="flow">cached        = min(cachedInputTokens, inputTokens)
+uncachedInput = inputTokens − cached
+
+OpenAI cost = (uncachedInput / 1000) × input_rate
+            + (cached        / 1000) × cached_rate
+            + (outputTokens  / 1000) × output_rate</pre>
+
+  <p><strong>Anthropic</strong> &nbsp;(<code>anthropicCost</code> — adds the two cache-write lines):</p>
+  <pre class="flow">cached        = min(cachedInputTokens, inputTokens)
+uncachedInput = inputTokens − cached
+
+Anthropic cost = (uncachedInput         / 1000) × input_rate
+               + (cached                / 1000) × cached_rate
+               + (cacheCreation5mTokens / 1000) × cacheWrite5m_rate
+               + (cacheCreation1hTokens / 1000) × cacheWrite1h_rate
+               + (outputTokens          / 1000) × output_rate</pre>
+
+  <div class="callout">
+    The final result is rounded to <strong>6 decimal places</strong> to fit the
+    <code>numeric(12, 6)</code> <code>cost_usd</code> column. Cost is <code>null</code> for
+    pure-error requests (zero billable tokens).
+  </div>
+</section>
+
+<section id="rates">
+  <h3>Where each rate comes from (<code>model_pricing</code> columns)</h3>
+  <p>Each rate in the formulas above maps to a column in the <code>model_pricing</code> table.
+  DB values are stored <strong>per-token</strong>; the helpers multiply by 1000 for the per-1K
+  formulas. Cache rates fall back to a multiple of the input rate when the column is null:</p>
+
+  <pre class="flow">Formula rate        model_pricing column                 Fallback when column is NULL
+────────────────────────────────────────────────────────────────────────────────────────
+input_rate          input_cost_per_token        × 1000   (required — no fallback)
+output_rate         output_cost_per_token       × 1000   (required — no fallback)
+cached_rate         cache_read_input_token_cost × 1000   OpenAI: 50% · Anthropic: 10% of input
+cacheWrite5m_rate   cache_creation_input_token_cost ×1000 input_rate × 1.25   (Anthropic only)
+cacheWrite1h_rate   (no column)                          input_rate × 2      (Anthropic only)</pre>
+  <p>No 1-hour column exists because LiteLLM only publishes the 5-minute write rate, and
+  Anthropic's 1-hour write is a fixed <strong>2× input</strong> for every model — so it is
+  derived exactly, not stored.</p>
+
+  <p>The <code>provider</code> column selects which formula runs (OpenAI vs Anthropic).
+  The remaining columns are <strong>not used for cost</strong> — they support other features:</p>
+  <pre class="flow">output_cost_per_reasoning_token   stored for reference; reasoning is billed in output_tokens
+max_input_tokens / max_output_tokens   context-window metadata
+supports_prompt_caching / supports_reasoning   capability flags
+mode                              registry filter ("chat")</pre>
+</section>
+
+<section id="cached">
+  <h3>Why Input Cost = Normal Input Cost + Cached Input Cost</h3>
+  <p>Not all input tokens cost the same. Tokens served from the provider's prompt cache are billed at a <strong>discounted rate</strong>, not the full input rate. So the input line must be split:</p>
+
+  <pre class="flow">Input Cost  =  Normal Input Cost    (uncached tokens × full input rate)
+            +  Cached Input Cost    (cached tokens   × discounted rate)</pre>
+
+  <p>If you ignored the split and charged all input tokens at the full rate, every cache-hit request would be <strong>overcharged</strong>.</p>
+
+  <h3>Why cached tokens cannot be ignored</h3>
+  <p><code>cachedInputTokens</code> is always a <em>subset</em> of <code>inputTokens</code> — the provider already counts them in the total. Skipping the discount means billing them at full price instead of the cheaper cache rate:</p>
+
+  <pre class="flow">Provider    Cached rate         If ignored → overcharge by
+─────────────────────────────────────────────────────────
+OpenAI      50% of input rate   2× on every cached token
+Anthropic   10% of input rate   10× on every cached token</pre>
+
+  <div class="callout warn">
+    Anthropic's cache discount is <strong>90% off</strong>. Ignoring it on a Claude
+    request with a long cached system prompt would multiply that portion of the
+    input cost by 10.
+  </div>
+
+  <p>Concrete example — 1 000 cached tokens on <code>gpt-4o</code> ($0.0025 / 1K input):</p>
+  <pre><code>Correct:  1000/1000 × $0.00125  =  $0.00125   (50% cached rate)
+Wrong:    1000/1000 × $0.00250  =  $0.00250   (full rate — overcharge by $0.00125)</code></pre>
+
+  <p>Cached tokens are a <strong>subset</strong> of input tokens and billed at a discount
+  (the default applies only when the model has no explicit cached rate synced):</p>
+  <ul>
+    <li><strong>OpenAI</strong> — 50% of input rate</li>
+    <li><strong>Anthropic</strong> — 10% of input rate</li>
+  </ul>
+</section>
+
+<section id="examples">
+  <h3>Worked examples</h3>
+
+  <p><strong>OpenAI — <code>gpt-4o</code></strong>
+  &nbsp;(input $0.0025/1K · cached $0.00125/1K = 50% · output $0.01/1K · no cache-write charge)</p>
+  <pre><code>Request usage:  inputTokens = 1000  (400 served from cache),  outputTokens = 500
+
+uncachedInput = 1000 − 400 = 600
+
+normal input = 600/1000 × $0.00250  = $0.001500
+cache read   = 400/1000 × $0.00125  = $0.000500
+output       = 500/1000 × $0.01000  = $0.005000
+                                       ──────────
+total cost_usd                       = $0.007000</code></pre>
+
+  <p><strong>Anthropic — <code>claude-sonnet-4-6</code></strong>
+  &nbsp;(input $0.003/1K · cached read $0.0003/1K = 10% · 5-min cache write $0.00375/1K = 1.25× · output $0.015/1K)</p>
+  <pre><code>Request usage:  inputTokens = 1000  (800 read from cache),
+                cacheCreation5mTokens = 200,  outputTokens = 500
+
+uncachedInput = 1000 − 800 = 200
+
+normal input  = 200/1000 × $0.00300  = $0.000600
+cache read    = 800/1000 × $0.00030  = $0.000240
+cache write5m = 200/1000 × $0.00375  = $0.000750   ← Anthropic-only line
+output        = 500/1000 × $0.01500  = $0.007500
+                                        ──────────
+total cost_usd                        = $0.009090</code></pre>
+
+  <div class="callout">
+    The only structural difference between the two: <strong>OpenAI never bills cache-write
+    tokens</strong> (warming the cache is free), while <strong>Anthropic bills them at a
+    premium</strong> — 1.25× input for the 5-minute TTL, 2× for the 1-hour TTL.
+  </div>
+</section>
+
+<section id="reasoning">
+  <h3>What are <code>reasoning_tokens</code>?</h3>
+  <p>Some models (<code>o1</code>, <code>o3</code>, <code>o4-mini</code>, GPT-5 series) think silently before answering. Those hidden thinking tokens are called <strong>reasoning tokens</strong> — you never see them in the response text.</p>
+
+  <pre class="flow">output_tokens  =  reasoning_tokens  +  visible answer tokens
+                   (hidden thinking)     (what you see in the response)</pre>
+
+  <div class="callout">
+    <strong>reasoning_tokens are already inside output_tokens.</strong>
+    The provider bills them at the standard output rate — no separate cost line.
+    The gateway stores <code>reasoning_tokens</code> in <code>request_logs</code> as a
+    <em>diagnostic</em> column only, so you can see how much of your output cost came
+    from thinking vs. actual answer.
+  </div>
+</section>
+
+<section id="response">
+  <h3>Where cost appears in the response</h3>
+  <pre><code>// Non-streaming — cost_usd is in the usage object:
+{
+  "usage": {
+    "prompt_tokens": 100,
+    "completion_tokens": 50,
+    "total_tokens": 150,
+    "cost_usd": 0.000750
+  }
+}
+
+// Streaming (Anthropic) — gateway_metadata event before [DONE]:
+event: gateway_metadata
+data: {"cost_usd":0.000750,"usage":{...}}
+
+data: [DONE]
+
+// Streaming (OpenAI) — gateway_metadata event after [DONE]:
+data: [DONE]
+
+event: gateway_metadata
+data: {"cost_usd":0.000750,"usage":{...}}</code></pre>
+
+  <div class="callout warn">
+    <code>cost_usd</code> is <strong>null</strong> when the model has no row in the
+    <code>model_pricing</code> table (synced from the LiteLLM registry) or the request had
+    zero tokens (e.g. a pure error). The gateway logs a server warning on the pricing miss.
+    See <a href="pricing-sync-system.html" style="color:var(--accent)">Pricing Sync System</a>
+    for how rates are kept current.
+  </div>
+</section>
+
+</main>
+
+<footer>
+  AI Gateway — Cost Calculation &nbsp;·&nbsp;
+  <a href="gateway-complete-guide.html" style="color:var(--accent)">Backend Flow Guide</a>
+</footer>
+
+</body>
+</html>
