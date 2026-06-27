@@ -111,7 +111,7 @@
 
 <header>
   <h1>Reliability Engine</h1>
-  <p>How the AI Gateway keeps requests alive — retry, fallback, circuit breaker, and timeouts — before your app ever sees an error.</p>
+  <p>How the AI Gateway keeps requests alive — retry, fallback, circuit breaker, timeouts, and provider rate-limit handling — before your app ever sees an error.</p>
 </header>
 
 <nav class="toc">
@@ -122,6 +122,7 @@
   <a href="#fallback">Fallback</a>
   <a href="#circuit-breaker">Circuit Breaker</a>
   <a href="#timeouts">Timeouts</a>
+  <a href="#rate-limits">Rate Limits</a>
   <a href="#complete-flow">Complete Flow</a>
   <a href="#layers">How They Stack</a>
   <a href="#config">Configuration</a>
@@ -160,6 +161,7 @@
     <tr><td><strong>Fallback</strong></td><td>Try a <strong>different provider</strong> when retries are exhausted.</td></tr>
     <tr><td><strong>Circuit Breaker</strong></td><td>Skip providers that are <strong>known to be unhealthy</strong> for 5 minutes.</td></tr>
     <tr><td><strong>Timeout</strong></td><td>Stop requests that take <strong>too long</strong>.</td></tr>
+    <tr><td><strong>Rate-limit handling</strong></td><td><strong>Retry, forward headers, and observe</strong> provider 429s — never enforce inbound limits.</td></tr>
   </table>
 </section>
 
@@ -385,6 +387,140 @@ Stop request → 504 Timeout</pre>
   <p class="file-ref">Implementation: src/routes/proxy-shared.ts + openai-proxy.route.ts</p>
 </section>
 
+<!-- RATE LIMITS -->
+<section id="rate-limits">
+  <h2>5. Rate Limits &amp; Provider Throttling</h2>
+
+  <div class="pillar">
+    <p class="question">Question: "What happens when OpenAI or Anthropic says we're sending too fast?"</p>
+    <p class="answer">Answer: Retry with backoff, optionally fail over — and record what the provider told us.</p>
+
+    <pre class="flow">Provider returns 429 + rate-limit headers
+      ↓
+fetchWithRetry waits (Retry-After or exponential backoff)
+      ↓
+Still 429 after retries?
+      ├── Fallback enabled → switch provider (429 is failover-eligible)
+      └── No fallback left  → return 429 to client
+      ↓
+Headers forwarded to your SDK + snapshot stored in request_logs</pre>
+  </div>
+
+  <div class="callout warn">
+    <strong>Awareness, not enforcement.</strong> The gateway does <em>not</em> block inbound requests based on provider headroom, and it does <em>not</em> enforce per-org or per-API-key rate limits. Providers remain the source of truth — the gateway observes, reacts, and logs.
+  </div>
+
+  <h3>Three reliability behaviors for 429</h3>
+  <table>
+    <tr><th>Behavior</th><th>What it does</th><th>Where</th></tr>
+    <tr>
+      <td><strong>Header forwarding</strong></td>
+      <td>Passes <code>retry-after</code>, <code>x-ratelimit-*</code> (OpenAI), and <code>anthropic-ratelimit-*</code> headers verbatim to the client so SDKs can self-throttle</td>
+      <td><code>forwardObservabilityHeaders()</code></td>
+    </tr>
+    <tr>
+      <td><strong>Retry with backoff</strong></td>
+      <td>429 is retried like 5xx — honors <code>Retry-After</code> when present, otherwise 500ms → 1500ms → ×2 (capped at 8s) with jitter</td>
+      <td><code>fetchWithRetry()</code></td>
+    </tr>
+    <tr>
+      <td><strong>Failover</strong></td>
+      <td>After retries are exhausted, 429 triggers provider switch when <code>fallback.enabled</code> — same eligibility as transient 5xx</td>
+      <td><code>executeWithFallback()</code></td>
+    </tr>
+  </table>
+
+  <h3>429 vs quota exhaustion</h3>
+  <p>Not every 429 is a throughput limit. OpenAI also returns 429 for billing exhaustion (<code>insufficient_quota</code>). The gateway classifies these separately:</p>
+  <table>
+    <tr><th>Upstream signal</th><th><code>error_type</code></th><th>Failover?</th><th>Trips circuit breaker?</th></tr>
+    <tr>
+      <td>429 — RPM/TPM/ITPM/OTPM limit</td>
+      <td><code>rate_limit</code></td>
+      <td>Yes (after retries)</td>
+      <td><strong>No</strong> — provider is up, just busy</td>
+    </tr>
+    <tr>
+      <td>429 — OpenAI <code>insufficient_quota</code></td>
+      <td><code>quota_exceeded</code></td>
+      <td>Yes (after retries)</td>
+      <td><strong>No</strong></td>
+    </tr>
+    <tr>
+      <td>429 — Anthropic acceleration / fast-mode</td>
+      <td><code>rate_limit</code> (v1)</td>
+      <td>Yes (after retries)</td>
+      <td><strong>No</strong></td>
+    </tr>
+  </table>
+
+  <h3>Normalized rate-limit snapshot</h3>
+  <p>After every upstream response, <code>extractRateLimitSnapshot()</code> normalizes provider-specific headers into one uniform JSON shape stored on <code>request_logs.rate_limit</code>:</p>
+
+  <pre><code>{
+  "requests":   { "limit": 60, "remaining": 59, "resetAt": "2025-06-27T12:01:00.000Z" },
+  "tokens":     { "limit": 150000, "remaining": 149000, "resetAt": "2025-06-27T12:06:00.000Z" },
+  "inputTokens":  { ... },   // Anthropic only
+  "outputTokens": { ... },   // Anthropic only
+  "retryAfterSeconds": 30    // from retry-after header (mainly on 429)
+}</code></pre>
+
+  <h4>Provider header families</h4>
+  <table>
+    <tr><th>Provider</th><th>Headers</th><th>Reset format</th></tr>
+    <tr>
+      <td><strong>OpenAI</strong></td>
+      <td><code>x-ratelimit-limit/remaining/reset-{requests,tokens}</code></td>
+      <td>Go-style durations (<code>"6m0s"</code>, <code>"500ms"</code>) → converted to absolute ISO <code>resetAt</code></td>
+    </tr>
+    <tr>
+      <td><strong>Anthropic</strong></td>
+      <td><code>anthropic-ratelimit-{requests,tokens,input-tokens,output-tokens}-{limit,remaining,reset}</code></td>
+      <td>RFC 3339 timestamps → passed through as <code>resetAt</code></td>
+    </tr>
+  </table>
+
+  <p>Empty sub-objects are omitted. Returns <code>null</code> when no recognized headers are present. The module never throws — bad or missing headers are silently skipped.</p>
+
+  <h3>How rate limits interact with the four pillars</h3>
+  <ul>
+    <li><strong>Retry</strong> — first line of defense; waits out the provider's window using <code>Retry-After</code> when available</li>
+    <li><strong>Fallback</strong> — if the same provider keeps returning 429 after all retries, switch to the next target in the chain</li>
+    <li><strong>Circuit breaker</strong> — deliberately <em>does not</em> trip on 429. Rate-limiting means the provider is reachable; skipping it for 5 minutes would be wrong</li>
+    <li><strong>Timeouts</strong> — retry backoff sleeps respect the global <code>AbortSignal</code>; a timeout or client disconnect aborts the retry loop immediately</li>
+  </ul>
+
+  <h3>Logging &amp; dashboard analytics</h3>
+  <table>
+    <tr><th>Field</th><th>Stored on</th><th>Purpose</th></tr>
+    <tr><td><code>provider_status_code</code></td><td><code>request_logs</code></td><td>Raw upstream HTTP status (429, 503, …) — enables direct 429 aggregation</td></tr>
+    <tr><td><code>error_type</code></td><td><code>request_logs</code></td><td>Normalized classification (<code>rate_limit</code>, <code>quota_exceeded</code>, …)</td></tr>
+    <tr><td><code>rate_limit</code></td><td><code>request_logs</code> (jsonb)</td><td>Normalized header snapshot — powers headroom warnings</td></tr>
+    <tr><td><code>[rate-limit]</code> trace</td><td>Server logs</td><td>Warn-level line with remaining/limit scalars when 429 or <code>retry-after</code> is seen</td></tr>
+  </table>
+
+  <p>Dashboard analytics use these fields for:</p>
+  <ul>
+    <li><strong><code>rate_limited</code></strong> — total 429 count and breakdown by provider over the selected date range</li>
+    <li><strong><code>timeseries[].rate_limited</code></strong> — 429 count per time bucket</li>
+    <li><strong><code>headroom</code></strong> — latest snapshot per provider in the last hour (range-independent), e.g. "Remaining TPM: 5%" pre-limit warnings</li>
+    <li><strong><code>status_codes</code></strong> — includes <code>rate_limited(429)</code> alongside client/server error counts</li>
+  </ul>
+
+  <div class="callout">
+    <strong>Failover double-counting guard.</strong> When a 429 triggers failover and the fallback chain later exhausts on skips, the intermediate row carries <code>rate_limit</code> + <code>error_type</code>. The resurfaced terminal row sets <code>alreadyLoggedTerminalFailure</code> so the same failure isn't counted twice in rate-limit dashboards.
+  </div>
+
+  <h3>What the gateway does NOT do (yet)</h3>
+  <ul>
+    <li><strong>No proactive throttling</strong> — the gateway sends the request even when the last snapshot showed <code>remaining: 0</code>; it eats the 429 rather than queuing or rejecting early</li>
+    <li><strong>No inbound rate limiting</strong> — no per-org or per-<code>ag_live_</code> key request caps at the gateway edge</li>
+    <li><strong>No cross-instance headroom sharing</strong> — snapshots are per-request observations, not a shared token bucket across gateway replicas</li>
+  </ul>
+
+  <p class="file-ref">Implementation: src/lib/rate-limit.ts, src/routes/proxy-shared.ts (RATE_LIMIT_HEADERS) · See also: documentation/13-rate-limiting.md</p>
+</section>
+
 <!-- COMPLETE FLOW -->
 <section id="complete-flow">
   <h2>Complete Flow</h2>
@@ -560,6 +696,8 @@ await openai.chat.completions.create({
     <tr><td>Circuit breaker skip</td><td>Intermediate row — <code>error_type = circuit_open</code></td></tr>
     <tr><td>Skipped target (missing key, unknown model)</td><td>Intermediate row with skip reason</td></tr>
     <tr><td>HTTP retries</td><td><code>retry_count</code> + <code>retry_events</code> on the attempt's log row</td></tr>
+    <tr><td>429 / rate-limited attempt</td><td><code>provider_status_code = 429</code>, <code>error_type = rate_limit | quota_exceeded</code>, <code>rate_limit</code> jsonb snapshot</td></tr>
+    <tr><td>Successful response with headers</td><td><code>rate_limit</code> snapshot captured when provider sends limit headers (even on 200)</td></tr>
   </table>
 
   <h3>Background writes</h3>
@@ -619,8 +757,9 @@ await openai.chat.completions.create({
         └── executeWithFallback()        src/lib/fallback.ts
                   │
                   ├── circuit-breaker.ts   skip unhealthy providers
-                  ├── fetch-retry.ts       per-attempt HTTP retries
-                  ├── proxy-shared.ts      per-attempt deadlines
+                  ├── fetch-retry.ts       per-attempt HTTP retries (429 + 5xx)
+                  ├── rate-limit.ts        snapshot + classify upstream 429s
+                  ├── proxy-shared.ts      per-attempt deadlines + header forwarding
                   └── provider-keys.service  load org API keys</pre>
 
   <table>
@@ -631,7 +770,9 @@ await openai.chat.completions.create({
     <tr><td><code>src/routes/proxy-shared.ts</code></td><td>Timeout resolution + per-attempt deadlines</td></tr>
     <tr><td><code>src/routes/openai-proxy.route.ts</code></td><td>Wires reliability into the chat route</td></tr>
     <tr><td><code>src/lib/background-tasks.ts</code></td><td>Non-blocking log writes + shutdown drain</td></tr>
-    <tr><td><code>documentation/05-reliability.md</code></td><td>Engineering reference (source of truth)</td></tr>
+    <tr><td><code>src/lib/rate-limit.ts</code></td><td>Header normalization, error classification, rate-limit snapshots</td></tr>
+    <tr><td><code>documentation/05-reliability.md</code></td><td>Engineering reference — retry, fallback, circuit breaker, timeouts</td></tr>
+    <tr><td><code>documentation/13-rate-limiting.md</code></td><td>Engineering reference — rate-limit intelligence &amp; analytics</td></tr>
   </table>
 
   <div class="callout">
@@ -645,7 +786,7 @@ await openai.chat.completions.create({
   <p>Current limitations documented in the engineering spec:</p>
   <ul>
     <li><strong>No org-level default fallback</strong> — must configure per request (or wrap in your SDK)</li>
-    <li><strong>No inbound rate limiting</strong> per org or API key at the gateway</li>
+    <li><strong>No inbound rate limiting</strong> per org or API key at the gateway — and no proactive throttling when provider headroom is near zero (the gateway sends anyway and absorbs the 429)</li>
     <li><strong>No mid-stream idle timeout</strong> — a stalled stream is only bounded by the 300s global timer</li>
     <li><strong>Circuit breaker is per-process</strong> — not shared across multiple gateway instances</li>
     <li><strong>Silent log drops</strong> under DB stress — no dead-letter or replay queue</li>
@@ -657,7 +798,7 @@ await openai.chat.completions.create({
 
 <footer>
   Reliability Engine — AI Gateway Backend &nbsp;·&nbsp;
-  See also: <code>documentation/05-reliability.md</code> and <code>gateway-complete-guide.html</code>
+  See also: <code>documentation/05-reliability.md</code>, <code>documentation/13-rate-limiting.md</code>, and <code>gateway-complete-guide.html</code>
 </footer>
 
 <script>
