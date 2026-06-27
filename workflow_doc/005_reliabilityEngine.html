@@ -360,6 +360,51 @@ After 5 min OR a success → breaker resets (CLOSED)</pre>
 <section id="timeouts">
   <h2>4. Timeouts</h2>
 
+  <h3>How timeouts work</h3>
+  <p>The gateway uses two timeout limits:</p>
+  <table>
+    <tr><th>Setting</th><th>Purpose</th></tr>
+    <tr><td><code>totalMs</code></td><td>Maximum time allowed for the <strong>entire request</strong>.</td></tr>
+    <tr><td><code>perAttemptMs</code></td><td>Maximum time allowed for <strong>one provider attempt</strong> before trying another provider.</td></tr>
+  </table>
+
+  <p>For example:</p>
+  <pre><code>{
+  "timeout": {
+    "perAttemptMs": 90000,
+    "totalMs": 240000
+  }
+}</code></pre>
+  <ul>
+    <li><code>totalMs: 240000</code> (4 minutes) → The entire request must finish within 4 minutes.</li>
+    <li><code>perAttemptMs: 90000</code> (90 seconds) → Each provider has 90 seconds to start responding (return response headers).</li>
+  </ul>
+
+  <h3>Example</h3>
+  <pre class="flow">Request Starts (240s total limit)
+│
+├── OpenAI (90s max)
+│      ├── Success → Return response
+│      └── Timeout → Try Anthropic
+│
+└── Anthropic (90s max)
+       ├── Success → Return response
+       └── Timeout → Return 504 Timeout</pre>
+
+  <h3>Important notes</h3>
+  <ul>
+    <li><code>perAttemptMs</code> applies to <strong>one provider attempt</strong>.</li>
+    <li><code>totalMs</code> applies to the <strong>entire request</strong>, including retries, fallback, and streaming.</li>
+    <li>Once response headers are received, the per-attempt timer <strong>stops</strong>, and only <code>totalMs</code> continues.</li>
+    <li>If the entire request exceeds <code>totalMs</code>, the gateway returns <strong>504 Timeout</strong>.</li>
+  </ul>
+
+  <div class="summary">
+    <strong>In short:</strong>
+    <code>perAttemptMs</code> = How long one provider gets to start responding.
+    <code>totalMs</code> = How long the entire request is allowed to run.
+  </div>
+
   <div class="pillar">
     <p class="question">Question: "What if a request never finishes?"</p>
     <p class="answer">Answer: Cancel it after a time limit.</p>
@@ -425,6 +470,65 @@ Stop request → 504 Timeout</pre>
 <!-- RATE LIMITS -->
 <section id="rate-limits">
   <h2>5. Rate Limits &amp; Provider Throttling</h2>
+
+  <p>When an AI provider returns a <strong>429 (Rate Limited)</strong> response, the gateway tries to recover automatically before returning an error.</p>
+
+  <h3>How the gateway handles 429</h3>
+
+  <h4>1. Retry the same provider</h4>
+  <p>The gateway first retries the request on the <strong>same provider</strong>.</p>
+  <ul>
+    <li>Uses the provider's <code>Retry-After</code> header when available.</li>
+    <li>Otherwise uses exponential backoff (500ms → 1500ms → ×2, capped at 8s, plus jitter).</li>
+    <li>Stops retrying immediately if the request times out or the client disconnects.</li>
+  </ul>
+
+  <h4>2. Switch to another provider (optional)</h4>
+  <p>If all retries still return 429 and <strong>fallback is enabled</strong>:</p>
+  <ul>
+    <li>The gateway automatically switches to the next provider.</li>
+    <li>If no fallback provider is configured, the 429 error is returned to your application.</li>
+  </ul>
+
+  <h4>3. Circuit breaker stays closed</h4>
+  <p>A 429 means the provider is <strong>busy, not down</strong>. For this reason, the circuit breaker does <strong>not</strong> open.</p>
+
+  <h4>4. Forward rate-limit information</h4>
+  <p>The gateway forwards the provider's rate-limit headers to your application, including:</p>
+  <ul>
+    <li><code>Retry-After</code></li>
+    <li>OpenAI <code>x-ratelimit-*</code> headers</li>
+    <li>Anthropic <code>anthropic-ratelimit-*</code> headers</li>
+  </ul>
+  <p>This allows SDKs and applications to slow down future requests if needed.</p>
+
+  <h4>5. Log everything</h4>
+  <p>The gateway records every rate-limited request, including:</p>
+  <ul>
+    <li>The original 429 status code</li>
+    <li>The reason (<code>rate_limit</code> or <code>quota_exceeded</code>)</li>
+    <li>Rate-limit information (limits, remaining requests, and reset time)</li>
+  </ul>
+  <p>This data is available in the dashboard for monitoring and analytics.</p>
+
+  <h3>In short</h3>
+  <pre class="flow">Provider returns 429
+        │
+        ▼
+Retry the same provider
+        │
+        ▼
+Still 429?
+        │
+        ├── Fallback enabled → Switch provider
+        │
+        └── No fallback → Return 429
+        │
+        ▼
+Forward rate-limit headers
+        │
+        ▼
+Log rate-limit information</pre>
 
   <div class="pillar">
     <p class="question">Question: "What happens when OpenAI or Anthropic says we're sending too fast?"</p>
@@ -546,12 +650,13 @@ Headers forwarded to your SDK + snapshot stored in request_logs</pre>
     <strong>Failover double-counting guard.</strong> When a 429 triggers failover and the fallback chain later exhausts on skips, the intermediate row carries <code>rate_limit</code> + <code>error_type</code>. The resurfaced terminal row sets <code>alreadyLoggedTerminalFailure</code> so the same failure isn't counted twice in rate-limit dashboards.
   </div>
 
-  <h3>What the gateway does NOT do (yet)</h3>
+  <h3>What the gateway does NOT do</h3>
   <ul>
-    <li><strong>No proactive throttling</strong> — the gateway sends the request even when the last snapshot showed <code>remaining: 0</code>; it eats the 429 rather than queuing or rejecting early</li>
+    <li><strong>No proactive throttling</strong> — the gateway does not block requests before sending them; it sends even when the last snapshot showed <code>remaining: 0</code> and absorbs the 429 rather than queuing or rejecting early</li>
     <li><strong>No inbound rate limiting</strong> — no per-org or per-<code>ag_live_</code> key request caps at the gateway edge</li>
     <li><strong>No cross-instance headroom sharing</strong> — snapshots are per-request observations, not a shared token bucket across gateway replicas</li>
   </ul>
+  <p>Providers remain the source of truth for rate limiting.</p>
 
   <p class="file-ref">Implementation: src/lib/rate-limit.ts, src/routes/proxy-shared.ts (RATE_LIMIT_HEADERS) · See also: documentation/13-rate-limiting.md</p>
 </section>
