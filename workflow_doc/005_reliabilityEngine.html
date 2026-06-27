@@ -599,27 +599,6 @@ Primary Provider (e.g. OpenAI)
                     More fallback targets?
                     ├── Yes → repeat loop
                     └── No  → Return error to client</pre>
-
-  <div class="diagram">
-    <pre class="mermaid">
-flowchart TD
-    A[Client Request] --> B[Strip gateway fields]
-    B --> C[Build attempt list]
-    C --> D{For each provider}
-    D --> E{Circuit open?}
-    E -->|Yes + more targets| F[Skip → log circuit_open]
-    E -->|No or last target| G[Load key + build request]
-    F --> D
-    G --> H[fetchWithRetry up to 3x]
-    H --> I{2xx?}
-    I -->|Yes| J[Return to client ✅]
-    I -->|429/5xx/network| K{More fallbacks?}
-    I -->|401/403/4xx| L[Return error to client]
-    K -->|Yes| M[Log intermediate failure]
-    M --> D
-    K -->|No| L
-    </pre>
-  </div>
 </section>
 
 <!-- HOW THEY STACK -->
