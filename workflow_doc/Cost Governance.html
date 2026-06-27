@@ -1,0 +1,233 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cost Governance - Complete Engineering Guide</title>
+<style>
+body{margin:0;font-family:Segoe UI,Arial,sans-serif;background:#f6f8fb;color:#222}
+aside{position:fixed;left:0;top:0;bottom:0;width:260px;background:#0f172a;color:#fff;padding:24px;overflow:auto}
+aside a{display:block;color:#cbd5e1;text-decoration:none;padding:6px 0}
+main{margin-left:280px;padding:40px;max-width:1100px}
+h1,h2,h3{color:#0f172a}
+pre{background:#111827;color:#f8fafc;padding:14px;border-radius:8px;overflow:auto}
+table{border-collapse:collapse;width:100%}
+th,td{border:1px solid #d1d5db;padding:10px}
+th{background:#e5e7eb}
+.callout{background:#eef6ff;border-left:5px solid #2563eb;padding:16px;margin:20px 0}
+</style>
+</head>
+<body>
+<aside>
+<h2>Contents</h2>
+<a href="#intro">Introduction</a>
+<a href="#architecture">Architecture</a>
+<a href="#flow">Complete Flow</a>
+<a href="#policies">Policies</a>
+<a href="#spend">Monthly Spend</a>
+<a href="#db">Database</a>
+<a href="#dashboard">Dashboard</a>
+<a href="#examples">Worked Examples</a>
+<a href="#edge">Edge Cases</a>
+<a href="#design">Design Decisions</a>
+</aside>
+<main>
+<h1 id="intro">Cost Governance – Complete Engineering Documentation</h1>
+<p>This document explains the complete Cost Governance subsystem from configuration through runtime enforcement, spend tracking, alerts, dashboard integration, database design and operational behavior.</p>
+
+<h2 id="architecture">1. Architecture Overview</h2>
+<p>Cost Governance allows every organization to define a monthly AI budget. Before every AI request the gateway checks the current spend and decides whether to continue, block, or reroute the request.</p>
+
+<pre>
+Admin sets Budget
+        ↓
+User sends request
+        ↓
+Gateway checks current monthly spend
+        ↓
+Under budget?
+      /        \
+    Yes         No
+     ↓           ↓
+Call AI     Apply Policy
+             (Notify / Block / Fallback)
+        ↓
+Calculate actual cost
+        ↓
+Update monthly spend
+        ↓
+Send threshold emails (80%, 90%, 100%)
+</pre>
+
+<h2 id="flow">2. Complete Request Lifecycle</h2>
+<pre>
+1. User sends request
+        ↓
+2. Authentication
+        ↓
+3. Guardrails
+        ↓
+4. Check current monthly spend
+        ↓
+5. Under budget?
+      ↓        ↓
+     Yes       No
+      ↓         ↓
+ Call AI     Apply Policy
+      ↓
+6. AI returns response
+      ↓
+7. Calculate actual cost
+      ↓
+8. Send response to user
+      ↓
+9. Update monthly spend (background)
+      ↓
+10. Send alerts if needed
+      ↓
+11. Store request logs
+</pre>
+
+<h2 id="policies">3. Budget Enforcement Policies</h2>
+<table>
+<tr><th>Policy</th><th>Behavior</th></tr>
+<tr><td>Notify Only</td><td>Request continues. Email administrators when thresholds are crossed.</td></tr>
+<tr><td>Hard Stop</td><td>Gateway immediately returns HTTP 403 Budget Exceeded before calling the provider.</td></tr>
+<tr><td>Fallback Model</td><td>Gateway swaps the requested expensive model for the configured cheaper fallback model.</td></tr>
+</table>
+
+<h3>Notify Only</h3>
+<pre>
+Budget = $100
+Current Spend = $101
+
+↓
+
+Request Allowed
+
+↓
+
+Email Sent
+
+↓
+
+Spend Updated
+</pre>
+
+<h3>Hard Stop</h3>
+<pre>
+Budget = $100
+Current Spend = $101
+
+↓
+
+403 Budget Exceeded
+
+↓
+
+Provider Never Called
+
+↓
+
+Spend Not Updated
+</pre>
+
+<h3>Fallback Model</h3>
+<pre>
+Budget = $100
+Current Spend = $101
+
+↓
+
+GPT-5 Requested
+
+↓
+
+Switch to GPT-4.1 Mini
+
+↓
+
+Request Continues
+
+↓
+
+Spend Updated Using Fallback Model Cost
+</pre>
+
+<h2 id="spend">4. Monthly Spend Tracking</h2>
+<p>The gateway reads the current spend before routing, but writes new spend only after the provider successfully responds because only then is the real cost known.</p>
+<pre>
+Current Spend = $80
+Budget = $100
+
+↓
+
+Provider Call
+
+↓
+
+Actual Cost = $25
+
+↓
+
+New Spend = $105
+</pre>
+
+<div class="callout">
+<strong>Important:</strong> The request that crosses the limit is allowed because its cost is unknown until it finishes. The next request sees the updated spend and enforcement begins.
+</div>
+
+<h2 id="db">5. Database Design</h2>
+<table>
+<tr><th>Table</th><th>Purpose</th></tr>
+<tr><td>org_budgets</td><td>Configuration (budget, thresholds, policy, fallback model)</td></tr>
+<tr><td>budget_periods</td><td>Running monthly spend used for fast enforcement</td></tr>
+<tr><td>budget_actions</td><td>Audit trail (alerts, blocks, fallback)</td></tr>
+<tr><td>request_logs</td><td>Historical source of truth for every request</td></tr>
+</table>
+
+<h2 id="dashboard">6. Dashboard</h2>
+<ul>
+<li>Configure monthly budget</li>
+<li>Select enforcement policy</li>
+<li>View current spend</li>
+<li>View forecast</li>
+<li>View billing history</li>
+<li>Review alerts and actions</li>
+</ul>
+
+<h2 id="examples">7. Worked Timeline Example</h2>
+<table>
+<tr><th>Request</th><th>Spend Before</th><th>Cost</th><th>Spend After</th><th>Result</th></tr>
+<tr><td>1</td><td>$0</td><td>$30</td><td>$30</td><td>Allowed</td></tr>
+<tr><td>2</td><td>$30</td><td>$50</td><td>$80</td><td>Allowed</td></tr>
+<tr><td>3</td><td>$80</td><td>$25</td><td>$105</td><td>Allowed (tipping request)</td></tr>
+<tr><td>4</td><td>$105</td><td>-</td><td>$105</td><td>Blocked / Fallback / Notify depending on policy</td></tr>
+</table>
+
+<h2 id="edge">8. Edge Cases</h2>
+<ul>
+<li>Budget disabled → feature skipped.</li>
+<li>Provider failure → no spend added.</li>
+<li>Hard stop before provider → no spend.</li>
+<li>Output guardrail after provider → spend recorded because provider billed.</li>
+<li>Month rollover automatically creates a new monthly row.</li>
+<li>Database read failure fails open.</li>
+</ul>
+
+<h2 id="design">9. Key Design Decisions</h2>
+<ul>
+<li>Use actual cost instead of estimated cost.</li>
+<li>Background writes reduce API latency.</li>
+<li>Single-row lookup instead of summing request history.</li>
+<li>Atomic database RPC prevents race conditions.</li>
+<li>UTC months ensure consistent billing.</li>
+</ul>
+
+<div class="callout">
+<h3>Final Summary</h3>
+<p>Cost Governance continuously protects organizations from unexpected AI costs by combining fast runtime budget enforcement, background spend tracking, threshold alerts, dashboard visibility, and reliable audit history while keeping request latency low.</p>
+</div>
+</main>
+</body>
+</html>

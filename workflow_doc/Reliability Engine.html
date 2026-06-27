@@ -1,0 +1,667 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Reliability Engine — AI Gateway Documentation</title>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f1419; --surface: #1a2332; --surface2: #243044;
+      --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff;
+      --accent2: #3fb950; --border: #30363d; --code-bg: #161b22;
+      --warn: #d29922;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.65; font-size: 16px;
+    }
+    header {
+      background: linear-gradient(135deg, #1a2332 0%, #0d1117 100%);
+      border-bottom: 1px solid var(--border); padding: 2.5rem 2rem; text-align: center;
+    }
+    header h1 {
+      margin: 0 0 0.5rem; font-size: 2rem; font-weight: 700;
+      background: linear-gradient(90deg, var(--accent), var(--accent2));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+    }
+    header p { margin: 0; color: var(--muted); max-width: 720px; margin-inline: auto; }
+    nav.toc {
+      position: sticky; top: 0; z-index: 100; background: var(--surface);
+      border-bottom: 1px solid var(--border); padding: 0.75rem 2rem;
+      display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; justify-content: center;
+    }
+    nav.toc a { color: var(--accent); text-decoration: none; font-size: 0.88rem; font-weight: 500; }
+    nav.toc a:hover { text-decoration: underline; }
+    main { max-width: 820px; margin: 0 auto; padding: 2rem 1.5rem 4rem; }
+    section { margin-bottom: 3rem; }
+    h2 {
+      font-size: 1.55rem; margin: 0 0 1rem; padding-bottom: 0.5rem;
+      border-bottom: 2px solid var(--accent);
+    }
+    h3 {
+      font-size: 1.1rem; margin: 2rem 0 0.6rem; color: var(--accent);
+    }
+    h4 { font-size: 1rem; margin: 1.5rem 0 0.5rem; color: var(--muted); }
+    p { margin: 0.75rem 0; }
+    ul, ol { margin: 0.75rem 0; padding-left: 1.4rem; }
+    li { margin: 0.35rem 0; }
+    .summary {
+      background: var(--surface); border: 1px solid var(--accent2);
+      border-radius: 10px; padding: 1.25rem 1.5rem; margin: 1.5rem 0;
+      font-size: 1.05rem; line-height: 1.6;
+    }
+    .summary strong { color: var(--accent2); }
+    .flow, pre.flow {
+      background: var(--code-bg); border: 1px solid var(--border);
+      border-radius: 8px; padding: 1.1rem 1.25rem; overflow-x: auto;
+      font-family: "SF Mono", Consolas, monospace; font-size: 0.82rem;
+      line-height: 1.45; color: #c9d1d9; margin: 1rem 0; white-space: pre;
+    }
+    .diagram {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 10px; padding: 1.25rem; margin: 1.25rem 0; overflow-x: auto;
+    }
+    .diagram .mermaid { display: flex; justify-content: center; }
+    .pillar {
+      margin: 2rem 0; padding: 1.25rem 1.5rem;
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+    .pillar h3 { margin-top: 0; }
+    .pillar .question { color: var(--accent); font-weight: 600; margin-bottom: 0.25rem; }
+    .pillar .answer { color: var(--accent2); font-weight: 600; margin-bottom: 0.75rem; }
+    code {
+      font-family: "SF Mono", Consolas, monospace; font-size: 0.88em;
+      background: var(--code-bg); padding: 0.12em 0.35em; border-radius: 4px; color: #79c0ff;
+    }
+    pre:not(.flow) {
+      background: var(--code-bg); border: 1px solid var(--border);
+      border-radius: 8px; padding: 1rem 1.15rem; overflow-x: auto;
+      font-size: 0.84rem; line-height: 1.5; margin: 0.75rem 0;
+    }
+    pre code { background: none; padding: 0; color: #c9d1d9; }
+    .callout {
+      background: var(--surface); border-left: 4px solid var(--accent2);
+      padding: 0.85rem 1.15rem; margin: 1rem 0; border-radius: 0 8px 8px 0;
+      font-size: 0.93rem;
+    }
+    .callout.warn { border-left-color: var(--warn); }
+    table {
+      width: 100%; border-collapse: collapse; margin: 1rem 0;
+      font-size: 0.92rem;
+    }
+    th, td {
+      border: 1px solid var(--border); padding: 0.65rem 0.85rem;
+      text-align: left; vertical-align: top;
+    }
+    th { background: var(--surface2); color: var(--accent); }
+    tr:nth-child(even) td { background: rgba(255,255,255,0.02); }
+    .cheat-table th:first-child { width: 28%; }
+    footer {
+      text-align: center; padding: 2rem; color: var(--muted);
+      font-size: 0.85rem; border-top: 1px solid var(--border);
+    }
+    .file-ref { color: var(--muted); font-size: 0.85rem; font-family: monospace; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>Reliability Engine</h1>
+  <p>How the AI Gateway keeps requests alive — retry, fallback, circuit breaker, and timeouts — before your app ever sees an error.</p>
+</header>
+
+<nav class="toc">
+  <a href="#goal">The Goal</a>
+  <a href="#summary">One-Line Summary</a>
+  <a href="#pillars">Four Pillars</a>
+  <a href="#retry">Retry</a>
+  <a href="#fallback">Fallback</a>
+  <a href="#circuit-breaker">Circuit Breaker</a>
+  <a href="#timeouts">Timeouts</a>
+  <a href="#complete-flow">Complete Flow</a>
+  <a href="#layers">How They Stack</a>
+  <a href="#config">Configuration</a>
+  <a href="#lifecycle">Request Lifecycle</a>
+  <a href="#logging">Logging</a>
+  <a href="#rules">Important Rules</a>
+  <a href="#architecture">Architecture</a>
+  <a href="#gaps">Known Gaps</a>
+</nav>
+
+<main>
+
+<!-- GOAL -->
+<section id="goal">
+  <h2>The Goal</h2>
+  <p>The gateway makes AI requests <strong>more reliable</strong>. If one provider has a problem, it automatically tries to recover before returning an error to your application.</p>
+  <p>All of this is <strong>opt-in per request</strong>. You add <code>retry</code>, <code>fallback</code>, and <code>timeout</code> fields to the request body. The gateway strips them before forwarding to OpenAI or Anthropic — providers never see these fields.</p>
+  <div class="summary">
+    <strong>Key idea:</strong> Many internal attempts (retries, provider switches) become <strong>one clean response</strong> for your app. The dashboard logs every attempt in the background.
+  </div>
+</section>
+
+<!-- ONE LINE -->
+<section id="summary">
+  <h2>One-Line Summary</h2>
+  <div class="summary">
+    <strong>Retry</strong> fixes temporary failures on the same provider.
+    <strong>Fallback</strong> switches to a different provider.
+    <strong>Circuit Breaker</strong> avoids providers that are known to be unhealthy.
+    <strong>Timeouts</strong> prevent requests from hanging forever.
+  </div>
+
+  <table class="cheat-table">
+    <tr><th>Feature</th><th>Purpose</th></tr>
+    <tr><td><strong>Retry</strong></td><td>Try the <strong>same provider again</strong> when it hiccups.</td></tr>
+    <tr><td><strong>Fallback</strong></td><td>Try a <strong>different provider</strong> when retries are exhausted.</td></tr>
+    <tr><td><strong>Circuit Breaker</strong></td><td>Skip providers that are <strong>known to be unhealthy</strong> for 5 minutes.</td></tr>
+    <tr><td><strong>Timeout</strong></td><td>Stop requests that take <strong>too long</strong>.</td></tr>
+  </table>
+</section>
+
+<!-- FOUR PILLARS -->
+<section id="pillars">
+  <h2>The Four Pillars</h2>
+  <p>Each pillar answers a different failure scenario. Together they form the Reliability Engine.</p>
+
+  <div class="diagram">
+    <pre class="mermaid">
+flowchart LR
+    R[Retry] --> F[Fallback]
+    F --> C[Circuit Breaker]
+    C --> T[Timeouts]
+    style R fill:#1a2332,stroke:#58a6ff,color:#e6edf3
+    style F fill:#1a2332,stroke:#3fb950,color:#e6edf3
+    style C fill:#1a2332,stroke:#d29922,color:#e6edf3
+    style T fill:#1a2332,stroke:#8b949e,color:#e6edf3
+    </pre>
+  </div>
+</section>
+
+<!-- RETRY -->
+<section id="retry">
+  <h2>1. Retry</h2>
+
+  <div class="pillar">
+    <p class="question">Question: "What if OpenAI temporarily fails?"</p>
+    <p class="answer">Answer: Try the same provider again.</p>
+
+    <pre class="flow">OpenAI → 503 Error
+      ↓
+Retry #1
+      ↓
+Retry #2
+      ↓
+Retry #3
+      ↓
+Success or give up</pre>
+  </div>
+
+  <h3>What triggers a retry?</h3>
+  <table>
+    <tr><th>Condition</th><th>Retried?</th></tr>
+    <tr><td><strong>429</strong> — rate limited</td><td>Yes</td></tr>
+    <tr><td><strong>5xx</strong> — server error (except 501)</td><td>Yes</td></tr>
+    <tr><td>Network errors (connection reset, timeout)</td><td>Yes</td></tr>
+    <tr><td><strong>4xx</strong> — bad request, auth errors</td><td>No</td></tr>
+    <tr><td><strong>501</strong> — not implemented</td><td>No</td></tr>
+    <tr><td>Timeout or client disconnect (abort)</td><td>No — stops immediately</td></tr>
+  </table>
+
+  <h3>Defaults and backoff</h3>
+  <ul>
+    <li><strong>Default:</strong> 3 attempts (configurable 1–5 via <code>retry.maxAttempts</code>)</li>
+    <li><strong>Backoff:</strong> Uses provider <code>Retry-After</code> header when present; otherwise <strong>500ms → 1500ms → ×2</strong>, capped at 8s, plus 0–30% jitter</li>
+    <li>Your app never sees internal retries — only the final result</li>
+  </ul>
+
+  <p class="file-ref">Implementation: src/lib/fetch-retry.ts</p>
+</section>
+
+<!-- FALLBACK -->
+<section id="fallback">
+  <h2>2. Fallback</h2>
+
+  <div class="pillar">
+    <p class="question">Question: "What if OpenAI still doesn't work after all retries?"</p>
+    <p class="answer">Answer: Switch to another provider.</p>
+
+    <pre class="flow">Primary:   gpt-4o (OpenAI)     → 503 after 3 retries
+                │
+                ▼
+Fallback:  claude-sonnet-4-6     → 200 success
+                │
+                ▼
+User App gets one clean response (from Claude, in OpenAI format)
+
+Dashboard shows both attempts logged.</pre>
+  </div>
+
+  <h3>Enable per request</h3>
+  <pre><code>{
+  "model": "gpt-4o",
+  "messages": [...],
+  "fallback": {
+    "enabled": true,
+    "targets": [
+      { "provider": "anthropic", "model": "claude-sonnet-4-6" }
+    ]
+  }
+}</code></pre>
+
+  <h3>What triggers failover?</h3>
+  <table>
+    <tr><th>Condition</th><th>Failover?</th></tr>
+    <tr><td><strong>429</strong> or <strong>5xx</strong> (≠ 501) after retries</td><td>Yes</td></tr>
+    <tr><td>Network error or per-attempt timeout</td><td>Yes</td></tr>
+    <tr><td><strong>401 / 403</strong> — bad or revoked API key</td><td><strong>No</strong> — config error, not an outage</td></tr>
+    <tr><td>Other <strong>4xx</strong> — client error</td><td>No</td></tr>
+  </table>
+
+  <h3>Attempt list</h3>
+  <p>The gateway builds an ordered list: <code>[primary, fallback1, fallback2, …]</code>. Maximum <strong>5</strong> fallback targets. Malformed entries are dropped.</p>
+
+  <div class="callout warn">
+    <strong>Pre-first-byte only.</strong> Fallback only happens <em>before the first response byte</em> reaches your app. Once streaming starts, the gateway stays on that provider.
+  </div>
+
+  <div class="callout">
+    <strong>Not the same as Cost Governance fallback.</strong> Budget enforcement can swap to a cheaper model when spend is exceeded (<code>fallback_model</code> policy). That is a separate feature. The reliability <code>fallback.targets</code> chain is for <em>provider outages</em>, not budget limits.
+  </div>
+
+  <p class="file-ref">Implementation: src/lib/fallback.ts → executeWithFallback()</p>
+</section>
+
+<!-- CIRCUIT BREAKER -->
+<section id="circuit-breaker">
+  <h2>3. Circuit Breaker</h2>
+
+  <div class="pillar">
+    <p class="question">Question: "What if OpenAI keeps failing for everyone?"</p>
+    <p class="answer">Answer: Stop sending requests to it for 5 minutes.</p>
+
+    <pre class="flow">OpenAI keeps returning 503
+      ↓
+Gateway marks it unhealthy (breaker OPEN)
+      ↓
+Next requests skip OpenAI instantly
+      ↓
+Go directly to Anthropic
+      ↓
+After 5 min OR a success → breaker resets (CLOSED)</pre>
+  </div>
+
+  <h3>When does the breaker trip?</h3>
+  <table>
+    <tr><th>Failure type</th><th>Trips breaker?</th></tr>
+    <tr><td><strong>5xx</strong> server errors</td><td>Yes</td></tr>
+    <tr><td>Per-attempt <strong>timeout</strong></td><td>Yes</td></tr>
+    <tr><td><strong>Network</strong> errors</td><td>Yes</td></tr>
+    <tr><td><strong>429</strong> rate limit</td><td><strong>No</strong> — provider is up, just busy</td></tr>
+    <tr><td><strong>4xx</strong> client errors</td><td>No</td></tr>
+  </table>
+
+  <h3>Behavior while open</h3>
+  <ul>
+    <li>Provider is skipped immediately — <code>error_type = circuit_open</code>, <code>latency_ms = 0</code></li>
+    <li>Logged as an intermediate row; chain moves to the next fallback target</li>
+    <li>State is <strong>in-memory per process</strong> — a deploy restart clears all breakers</li>
+    <li>Breaker is <strong>per-provider</strong> (not per-org): if OpenAI is down, it's down for all orgs on that gateway instance</li>
+  </ul>
+
+  <h3>Probe-through exception</h3>
+  <p>If the breaker is open but this is the <strong>last target</strong> in the chain (no fallback left), the request is still sent. There is no alternative — better to try than guarantee failure. A successful response clears the breaker.</p>
+
+  <p class="file-ref">Implementation: src/lib/circuit-breaker.ts</p>
+</section>
+
+<!-- TIMEOUTS -->
+<section id="timeouts">
+  <h2>4. Timeouts</h2>
+
+  <div class="pillar">
+    <p class="question">Question: "What if a request never finishes?"</p>
+    <p class="answer">Answer: Cancel it after a time limit.</p>
+
+    <pre class="flow">Request started
+      ↓
+Waiting...
+      ↓
+300 seconds reached (global timeout)
+      ↓
+Stop request → 504 Timeout</pre>
+  </div>
+
+  <h3>Four timeout layers</h3>
+  <table>
+    <tr><th>Layer</th><th>Default</th><th>What it bounds</th><th>Configurable?</th></tr>
+    <tr>
+      <td><strong>Global</strong> (<code>timeout.totalMs</code>)</td>
+      <td>300s (5 min)</td>
+      <td>Entire request: all providers + retries + streaming</td>
+      <td>Yes — 1s to 600s</td>
+    </tr>
+    <tr>
+      <td><strong>Per-attempt</strong> (<code>timeout.perAttemptMs</code>)</td>
+      <td>150s if fallback active; else = total</td>
+      <td>One provider attempt (before headers arrive)</td>
+      <td>Yes — 1s to totalMs</td>
+    </tr>
+    <tr>
+      <td><strong>Server headersTimeout</strong></td>
+      <td>60s</td>
+      <td>How long the client may take to send headers</td>
+      <td>No</td>
+    </tr>
+    <tr>
+      <td><strong>Server requestTimeout</strong></td>
+      <td>300s</td>
+      <td>How long the client may take to send the full body</td>
+      <td>No</td>
+    </tr>
+  </table>
+
+  <h3>How global and per-attempt work together</h3>
+  <ul>
+    <li>One <strong>global AbortController</strong> per request — covers everything</li>
+    <li>Each provider attempt gets a <strong>child deadline</strong> linked to the global one</li>
+    <li>Per-attempt timer <strong>stops when response headers arrive</strong> — long streaming bodies are only bounded by the global 300s timer</li>
+    <li><strong>No fallback?</strong> Per-attempt = full 300s so slow reasoning models (o1/o3) are not cut early</li>
+  </ul>
+
+  <h3>Error codes</h3>
+  <table>
+    <tr><th>Situation</th><th>HTTP status</th><th>error_type</th></tr>
+    <tr><td>Global timeout (whole request exceeded)</td><td><strong>504</strong></td><td>timeout</td></tr>
+    <tr><td>Per-attempt timeout (no fallback left)</td><td><strong>504</strong></td><td>timeout</td></tr>
+    <tr><td>Client disconnected</td><td><strong>499</strong></td><td>client_disconnect</td></tr>
+    <tr><td>Network failure (no HTTP response)</td><td><strong>502</strong></td><td>network_error</td></tr>
+  </table>
+
+  <p class="file-ref">Implementation: src/routes/proxy-shared.ts + openai-proxy.route.ts</p>
+</section>
+
+<!-- COMPLETE FLOW -->
+<section id="complete-flow">
+  <h2>Complete Flow</h2>
+  <p>End-to-end decision tree for one chat completion request with fallback enabled:</p>
+
+  <pre class="flow">Client
+   │
+   ▼
+Primary Provider (e.g. OpenAI)
+   │
+   ├── Success ✅
+   │      ↓
+   │   Return response to client
+   │
+   └── Failed
+          │
+          ▼
+      Retry (up to 3 times on same provider)
+          │
+          ├── Success ✅
+          │      ↓
+          │   Return response to client
+          │
+          └── Still Failed
+                  │
+                  ▼
+          Circuit breaker open?
+          ├── Yes + more targets → Skip, try next
+          └── No (or last target) → Continue
+                  │
+                  ▼
+          Fallback to next provider (e.g. Anthropic)
+                  │
+                  ├── Success ✅
+                  │      ↓
+                  │   Return response to client
+                  │
+                  └── Failed ❌
+                         │
+                         ▼
+                    More fallback targets?
+                    ├── Yes → repeat loop
+                    └── No  → Return error to client</pre>
+
+  <div class="diagram">
+    <pre class="mermaid">
+flowchart TD
+    A[Client Request] --> B[Strip gateway fields]
+    B --> C[Build attempt list]
+    C --> D{For each provider}
+    D --> E{Circuit open?}
+    E -->|Yes + more targets| F[Skip → log circuit_open]
+    E -->|No or last target| G[Load key + build request]
+    F --> D
+    G --> H[fetchWithRetry up to 3x]
+    H --> I{2xx?}
+    I -->|Yes| J[Return to client ✅]
+    I -->|429/5xx/network| K{More fallbacks?}
+    I -->|401/403/4xx| L[Return error to client]
+    K -->|Yes| M[Log intermediate failure]
+    M --> D
+    K -->|No| L
+    </pre>
+  </div>
+</section>
+
+<!-- HOW THEY STACK -->
+<section id="layers">
+  <h2>How the Four Pillars Stack</h2>
+  <p>Think of reliability as <strong>nested layers</strong>. Outer layers wrap inner ones:</p>
+
+  <pre class="flow">Request
+  └── Global timeout (300s max for everything)
+        └── Fallback loop (primary → backup1 → backup2)
+              └── Circuit breaker check (skip unhealthy providers)
+                    └── Per-attempt timeout (150s per provider, if fallback on)
+                          └── Retry loop (up to 3 HTTP tries per provider)
+                                └── Single fetch() call to provider</pre>
+
+  <h3>Worked example</h3>
+  <ol>
+    <li>Primary <strong>OpenAI</strong> returns 503 → retry #1 fails → retry #2 fails → retry #3 fails</li>
+    <li>Retries exhausted → circuit breaker records OpenAI as unhealthy</li>
+    <li>Failover to <strong>Anthropic</strong> → succeeds on first try</li>
+    <li>Client receives one Claude response in OpenAI format</li>
+    <li>Dashboard shows two <code>request_logs</code> rows (failed OpenAI + successful Anthropic)</li>
+  </ol>
+</section>
+
+<!-- CONFIGURATION -->
+<section id="config">
+  <h2>Configuration</h2>
+  <p>All reliability settings are <strong>per request</strong> on <code>POST /openai/v1/chat/completions</code>. Nothing is enabled by default except built-in retry (3 attempts) and default timeouts.</p>
+
+  <h3>Full example (OpenAI SDK)</h3>
+  <pre><code>import OpenAI from "openai";
+
+const openai = new OpenAI({
+  baseURL: process.env.AI_GATE_API_URL,
+  apiKey: process.env.AI_GATE_API_KEY,
+});
+
+await openai.chat.completions.create({
+  model: "gpt-4o",
+  messages: [{ role: "user", content: "Summarize this incident report." }],
+  retry: { maxAttempts: 4 },
+  fallback: {
+    enabled: true,
+    targets: [{ provider: "anthropic", model: "claude-sonnet-4-6" }],
+  },
+  timeout: { perAttemptMs: 90_000, totalMs: 240_000 },
+} as Parameters&lt;typeof openai.chat.completions.create&gt;[0]);</code></pre>
+
+  <h3>Field reference</h3>
+  <table>
+    <tr><th>Field</th><th>Default</th><th>Range / limits</th></tr>
+    <tr><td><code>retry.maxAttempts</code></td><td>3</td><td>1 – 5</td></tr>
+    <tr><td><code>timeout.totalMs</code></td><td>300,000 (5 min)</td><td>1,000 – 600,000</td></tr>
+    <tr><td><code>timeout.perAttemptMs</code></td><td>150,000 if fallback; else = total</td><td>1,000 – totalMs</td></tr>
+    <tr><td><code>fallback.enabled</code></td><td>false</td><td>Must be <code>true</code> to use targets</td></tr>
+    <tr><td><code>fallback.targets</code></td><td>none</td><td>Max 5 targets; each needs <code>provider</code> + <code>model</code></td></tr>
+  </table>
+
+  <h3>Supported providers in fallback targets</h3>
+  <p>Any provider registered in the gateway adapter registry (currently <strong>openai</strong> and <strong>anthropic</strong>). The org must have an API key configured for each fallback provider.</p>
+
+  <div class="callout warn">
+  <strong>Responses API note:</strong> <code>POST /openai/v1/responses</code> supports <code>retry</code> and <code>timeout</code> but <strong>no fallback chain</strong> — a single upstream attempt only.
+  </div>
+</section>
+
+<!-- LIFECYCLE -->
+<section id="lifecycle">
+  <h2>Request Lifecycle in the Gateway</h2>
+  <p>Where reliability fits inside the full chat completions route:</p>
+
+  <pre class="flow">1. Authenticate (ag_live_ key or Clerk session)
+        ↓
+2. Strip gateway-only fields
+   (routing, fallback, retry, timeout)
+        ↓
+3. Guardrails (if enabled)
+        ↓
+4. Cost governance / budget check (if enabled)
+        ↓
+5. Intelligent routing (if model = "auto")
+        ↓
+6. Build attempt list [primary + fallback targets]
+        ↓
+7. Resolve timeouts (totalMs, perAttemptMs)
+        ↓
+8. Start global AbortController + timer
+        ↓
+9. executeWithFallback()  ← RELIABILITY ENGINE RUNS HERE
+        ↓
+10. Stream or return JSON to client
+        ↓
+11. Log request + cost in background (non-blocking)</pre>
+
+  <p>Reliability runs <strong>after</strong> routing resolves the concrete provider/model, and <strong>before</strong> any bytes are written to the client.</p>
+</section>
+
+<!-- LOGGING -->
+<section id="logging">
+  <h2>Logging &amp; Dashboard</h2>
+  <p>Every reliability event is recorded for observability — without blocking the client response.</p>
+
+  <h3>What gets logged</h3>
+  <table>
+    <tr><th>Event</th><th>Log row</th></tr>
+    <tr><td>Successful response</td><td>One terminal <code>request_logs</code> row (status: ok)</td></tr>
+    <tr><td>Failed-over attempt</td><td>Intermediate row per failed provider</td></tr>
+    <tr><td>Circuit breaker skip</td><td>Intermediate row — <code>error_type = circuit_open</code></td></tr>
+    <tr><td>Skipped target (missing key, unknown model)</td><td>Intermediate row with skip reason</td></tr>
+    <tr><td>HTTP retries</td><td><code>retry_count</code> + <code>retry_events</code> on the attempt's log row</td></tr>
+  </table>
+
+  <h3>Background writes</h3>
+  <ul>
+    <li>Log writes run <strong>after</strong> the response is sent — never delay the client</li>
+    <li>Max <strong>200</strong> concurrent background tasks; excess dropped under DB stress (best-effort)</li>
+    <li>On deploy (<code>SIGTERM</code>), the server drains in-flight log writes for up to <strong>5 seconds</strong></li>
+  </ul>
+
+  <p class="file-ref">Implementation: src/lib/background-tasks.ts, src/logging/request-log.ts</p>
+</section>
+
+<!-- RULES -->
+<section id="rules">
+  <h2>Important Rules</h2>
+
+  <table>
+    <tr><th>Rule</th><th>Why it matters</th></tr>
+    <tr>
+      <td><strong>Pre-first-byte only</strong></td>
+      <td>Once streaming starts, no provider switch. Failover must complete before any response bytes reach the client.</td>
+    </tr>
+    <tr>
+      <td><strong>401 / 403 never failover</strong></td>
+      <td>A bad API key is a configuration error. Failing over would hide a broken key from the operator.</td>
+    </tr>
+    <tr>
+      <td><strong>429 does failover but does NOT trip the circuit breaker</strong></td>
+      <td>The provider is reachable — it's just rate-limiting. Skipping it for 5 minutes would be wrong.</td>
+    </tr>
+    <tr>
+      <td><strong>Duplicate billing risk</strong></td>
+      <td>If the provider processed the request but the socket dropped, a retry or fallback might bill twice. Accepted tradeoff for v1; no idempotency key is sent upstream.</td>
+    </tr>
+    <tr>
+      <td><strong>Gateway fields stripped upstream</strong></td>
+      <td><code>fallback</code>, <code>retry</code>, <code>timeout</code> never reach OpenAI or Anthropic.</td>
+    </tr>
+    <tr>
+      <td><strong>Not enabled by default</strong></td>
+      <td>Fallback must be added to each request. Retry defaults to 3 attempts on every request.</td>
+    </tr>
+  </table>
+</section>
+
+<!-- ARCHITECTURE -->
+<section id="architecture">
+  <h2>Architecture &amp; Key Files</h2>
+
+  <pre class="flow">openai-proxy.route.ts
+        │
+        ├── extractReliabilityConfig()   strip gateway fields
+        ├── buildAttemptList()           primary + fallback targets
+        ├── resolveTotalTimeoutMs()
+        ├── resolvePerAttemptTimeoutMs()
+        │
+        └── executeWithFallback()        src/lib/fallback.ts
+                  │
+                  ├── circuit-breaker.ts   skip unhealthy providers
+                  ├── fetch-retry.ts       per-attempt HTTP retries
+                  ├── proxy-shared.ts      per-attempt deadlines
+                  └── provider-keys.service  load org API keys</pre>
+
+  <table>
+    <tr><th>File</th><th>Responsibility</th></tr>
+    <tr><td><code>src/lib/fetch-retry.ts</code></td><td>Retry one HTTP call (429, 5xx, network)</td></tr>
+    <tr><td><code>src/lib/fallback.ts</code></td><td>Multi-provider failover orchestrator</td></tr>
+    <tr><td><code>src/lib/circuit-breaker.ts</code></td><td>Per-provider health tracking (5 min window)</td></tr>
+    <tr><td><code>src/routes/proxy-shared.ts</code></td><td>Timeout resolution + per-attempt deadlines</td></tr>
+    <tr><td><code>src/routes/openai-proxy.route.ts</code></td><td>Wires reliability into the chat route</td></tr>
+    <tr><td><code>src/lib/background-tasks.ts</code></td><td>Non-blocking log writes + shutdown drain</td></tr>
+    <tr><td><code>documentation/05-reliability.md</code></td><td>Engineering reference (source of truth)</td></tr>
+  </table>
+
+  <div class="callout">
+    <strong>Hard invariant:</strong> <code>fallback.ts</code> never writes to the Express response. Only the route does. This guarantees failover can only happen before the first byte.
+  </div>
+</section>
+
+<!-- GAPS -->
+<section id="gaps">
+  <h2>Known Gaps</h2>
+  <p>Current limitations documented in the engineering spec:</p>
+  <ul>
+    <li><strong>No org-level default fallback</strong> — must configure per request (or wrap in your SDK)</li>
+    <li><strong>No inbound rate limiting</strong> per org or API key at the gateway</li>
+    <li><strong>No mid-stream idle timeout</strong> — a stalled stream is only bounded by the 300s global timer</li>
+    <li><strong>Circuit breaker is per-process</strong> — not shared across multiple gateway instances</li>
+    <li><strong>Silent log drops</strong> under DB stress — no dead-letter or replay queue</li>
+    <li><strong>No idempotency key</strong> sent upstream — duplicate billing possible on socket drops</li>
+  </ul>
+</section>
+
+</main>
+
+<footer>
+  Reliability Engine — AI Gateway Backend &nbsp;·&nbsp;
+  See also: <code>documentation/05-reliability.md</code> and <code>gateway-complete-guide.html</code>
+</footer>
+
+<script>
+  mermaid.initialize({ startOnLoad: true, theme: 'dark', securityLevel: 'loose' });
+</script>
+</body>
+</html>

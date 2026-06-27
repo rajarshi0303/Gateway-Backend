@@ -1,0 +1,280 @@
+
+<!DOCTYPE html>
+
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta content="width=device-width,initial-scale=1" name="viewport"/>
+<title>Guardrails Feature - Complete Developer Documentation</title>
+<style>
+body{font-family:Segoe UI,Arial,sans-serif;background:#f4f7fb;color:#222;line-height:1.7;margin:0}
+header{background:#183b8c;color:#fff;padding:40px}
+nav{position:sticky;top:0;background:#fff;padding:10px 20px;border-bottom:1px solid #ddd}
+nav a{margin-right:12px;text-decoration:none;color:#183b8c}
+main{max-width:1100px;margin:auto;padding:30px}
+section{background:#fff;padding:24px;margin:22px 0;border-radius:10px;box-shadow:0 2px 8px rgba(0,0,0,.08)}
+h1,h2,h3{color:#183b8c}
+pre{background:#111827;color:#d1fae5;padding:14px;border-radius:8px;overflow:auto}
+table{width:100%;border-collapse:collapse}
+th,td{border:1px solid #ddd;padding:10px}
+th{background:#eef3ff}
+.callout{background:#eef8ff;border-left:5px solid #2563eb;padding:12px}
+</style>
+</head>
+<body>
+<header>
+<h1>Guardrails Feature Documentation</h1>
+<p>Complete developer guide for understanding, maintaining and extending the Guardrails feature.</p>
+</header>
+<nav>
+<a href="#overview">Overview</a>
+<a href="#architecture">Architecture</a>
+<a href="#engine">Engine</a>
+<a href="#plugins">Plugins</a>
+<a href="#flow">Request Flow</a>
+<a href="#extend">Extending</a>
+</nav>
+<main>
+<section id="overview">
+<h2>1. What are Guardrails?</h2>
+<p>Guardrails are the security, privacy and governance layer of the AI Gateway. Every AI request passes through Guardrails before reaching the AI provider.</p>
+<pre>
+Client
+  │
+  ▼
+Gateway
+  │
+  ▼
+Guardrails
+  │
+  ▼
+OpenAI / Anthropic
+</pre>
+<h3>Design Goals</h3>
+<ul>
+<li>Protect sensitive information.</li>
+<li>Block unsafe requests.</li>
+<li>Control AI cost.</li>
+<li>Apply organization policies automatically.</li>
+<li>Add almost zero overhead when disabled.</li>
+</ul>
+</section>
+<section id="architecture">
+<h2>2. High Level Architecture</h2>
+<pre>
+Dashboard
+    │
+Database
+    │
+Guardrails Service
+    │
+Guardrails Engine
+    │
+Plugins
+    │
+AI Provider
+</pre>
+<table>
+<tr><th>Component</th><th>Responsibility</th></tr>
+<tr><td>Dashboard</td><td>Configure Guardrails.</td></tr>
+<tr><td>Database</td><td>Store configuration and audit logs.</td></tr>
+<tr><td>Service</td><td>Load and cache configuration.</td></tr>
+<tr><td>Engine</td><td>Execute plugins.</td></tr>
+<tr><td>Plugins</td><td>Perform one specific validation.</td></tr>
+<tr><td>Proxy Route</td><td>Controls overall request lifecycle.</td></tr>
+</table>
+<h3>Database</h3>
+<table>
+<tr><th>Table</th><th>Purpose</th></tr>
+<tr><td>org_guardrails</td><td>Organization configuration.</td></tr>
+<tr><td>guardrail_violations</td><td>Audit log for detect/warn/mask/block.</td></tr>
+</table>
+</section>
+<section id="engine">
+<h2>3. Guardrails Engine</h2>
+<p>The Engine is intentionally <strong>pure</strong>. It contains no database access, HTTP logic or provider logic. It only runs plugins and collects results.</p>
+<h3>How Every Plugin Works</h3>
+<pre>
+                 Engine
+                    │
+                    ▼
+          Run Plugin
+                    │
+                    ▼
+        Is Plugin Enabled?
+          │           │
+         No          Yes
+          │           ▼
+      Skip Plugin  Inspect Request
+                        │
+                        ▼
+                Problem Found?
+                 │          │
+                No         Yes
+                 │          ▼
+           Return Pass  Create Violation
+                            │
+                            ▼
+                     Decide Action
+         Detect | Warn | Mask | Block
+                            │
+                            ▼
+                     Return Result
+                            │
+                            ▼
+                          Engine
+</pre>
+<h3>Step-by-Step Explanation</h3>
+<ol>
+<li><strong>Check configuration</strong> – If the plugin is disabled, the Engine skips it.</li>
+<li><strong>Inspect the request</strong> – The plugin analyzes the request or response.</li>
+<li><strong>Create a violation</strong> – If something suspicious is found, a violation object is created.</li>
+<li><strong>Choose an action</strong> – Detect, Warn, Mask or Block depending on configuration.</li>
+<li><strong>Return a common result</strong> – Every plugin returns the same structure so the Engine can process all plugins identically.</li>
+</ol>
+<div class="callout">
+Because every plugin returns the same result format, the Engine never needs special logic for individual plugins. Adding a new Guardrail only requires adding another plugin.
+</div>
+</section>
+<section id="plugins">
+<h2>4. Plugins</h2>
+<table>
+<tr><th>Plugin</th><th>Purpose</th><th>Actions</th></tr>
+<tr><td>PII Input</td><td>Protect request data.</td><td>Detect / Mask / Block</td></tr>
+<tr><td>Prompt Injection</td><td>Detect jailbreak attempts.</td><td>Warn / Block</td></tr>
+<tr><td>Keyword Blocking</td><td>Detect forbidden words.</td><td>Warn / Block</td></tr>
+<tr><td>Max Input Tokens</td><td>Reject oversized prompts.</td><td>Block</td></tr>
+<tr><td>Max Cost Per Request</td><td>Reject expensive requests.</td><td>Block</td></tr>
+<tr><td>PII Output</td><td>Protect AI responses.</td><td>Detect / Mask / Block*</td></tr>
+</table>
+<h3>Plugin Order</h3>
+<pre>
+1. PII Input
+2. Prompt Injection
+3. Keyword Blocking
+4. Max Input Tokens
+5. Max Cost
+6. PII Output
+</pre>
+<h3>Why this order?</h3>
+<p>Earlier plugins can modify content (for example masking PII) before later plugins inspect it.</p>
+</section>
+<section id="flow"><h2>5. Complete Request Flow</h2><p>Every request follows the same journey through the Gateway. Before reaching an AI provider, it passes through three Guardrail checkpoints that protect safety, cost and response quality.</p><pre>Client Request
+      │
+      ▼
+Authentication
+      │
+      ▼
+Parse &amp; Normalize Request
+      │
+      ▼
+Load Guardrail Configuration
+      │
+      ▼
+═══════════════════════════════
+1. SAFETY CHECK
+═══════════════════════════════
+Runs:
+• PII Input
+• Prompt Injection
+• Keyword Blocking
+• Max Input Tokens
+
+If blocked:
+→ Return Error
+→ No AI Call
+→ $0 Cost
+
+      │
+      ▼
+Budget Governance
+      │
+      ▼
+Intelligent Routing
+      │
+Choose Provider &amp; Model
+      │
+      ▼
+Cost-Aware Routing
+      │
+Select cheaper model (if enabled)
+      │
+      ▼
+Retry / Fallback
+      │
+      ▼
+═══════════════════════════════
+2. USAGE CHECK
+═══════════════════════════════
+Runs:
+• Max Cost Per Request
+
+If blocked:
+→ Return Error
+→ No AI Call
+→ $0 Cost
+
+      │
+      ▼
+Call OpenAI / Anthropic
+      │
+      ▼
+═══════════════════════════════
+3. OUTPUT CHECK
+═══════════════════════════════
+Runs:
+• PII Output
+
+Actions:
+• Detect
+• Mask
+• Block
+(Streaming = Detect Only)
+
+      │
+      ▼
+Background Logging
+      │
+      ▼
+Return Response</pre><h3>Why are there Three Checkpoints?</h3><ul><li>Safety Check: Runs before any AI call because these plugins only inspect the user's request. Blocking here avoids unnecessary AI cost.</li><li>Usage Check: Runs after Intelligent Routing because the gateway must know the selected provider, model and pricing before it can calculate request cost.</li><li>Output Check: Runs after the AI provider because the response must exist before it can be inspected or masked.</li></ul><table><tr><th>Checkpoint</th><th>Guardrails</th><th>Why Here?</th></tr><tr><td>Safety</td><td>PII Input<br/>Prompt Injection<br/>Keyword Blocking<br/>Max Input Tokens</td><td>Only needs the user's request. Stops unsafe requests before any AI cost.</td></tr><tr><td>Usage</td><td>Max Cost Per Request</td><td>Needs the selected provider and model from Intelligent Routing.</td></tr><tr><td>Output</td><td>PII Output</td><td>Needs the AI response generated by the provider.</td></tr></table></section>
+<section>
+<h2>6. Important Design Decisions</h2>
+<ul>
+<li>Pure Engine.</li>
+<li>Plugin-based architecture.</li>
+<li>60-second configuration cache.</li>
+<li>Fail-open on configuration errors.</li>
+<li>Background violation logging.</li>
+<li>Zero overhead when Guardrails are disabled.</li>
+<li>Common plugin interface.</li>
+</ul>
+</section>
+<section id="extend">
+<h2>7. How to Add a New Guardrail</h2>
+<ol>
+<li>Add configuration schema.</li>
+<li>Create a new plugin implementing the Guardrail interface.</li>
+<li>Register it in the plugin registry.</li>
+<li>Add dashboard controls.</li>
+<li>Add frontend validation.</li>
+<li>Add tests.</li>
+</ol>
+</section>
+<section>
+<h2>8. Current Limitations</h2>
+<ul>
+<li>PII detection uses regex.</li>
+<li>Streaming responses support detect-only.</li>
+<li>Token and cost calculations are estimates.</li>
+<li>Pre-provider blocks do not create request_logs entries.</li>
+</ul>
+</section>
+<section>
+<h2>9. Summary</h2>
+<div class="callout">
+Guardrails are a configurable security layer. The Dashboard defines policies, the Service loads them, the Engine executes plugins, and the Proxy Route decides whether a request continues, is modified, or is blocked. Every request passes through Safety, Usage and Output checkpoints, while violations are logged for auditing.
+</div>
+</section>
+</main>
+</body>
+</html>

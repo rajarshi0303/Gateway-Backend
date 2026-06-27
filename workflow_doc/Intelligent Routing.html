@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Intelligent Routing Documentation</title>
+<style>
+body{font-family:Segoe UI,Arial,sans-serif;max-width:1100px;margin:30px auto;padding:0 24px;line-height:1.7;color:#222}
+h1,h2,h3{color:#1d4ed8;margin-top:34px}
+pre{background:#f6f8fa;border:1px solid #ddd;padding:14px;border-radius:8px;overflow:auto}
+code{background:#eef2ff;padding:2px 5px;border-radius:4px}
+table{border-collapse:collapse;width:100%;margin:16px 0}
+th,td{border:1px solid #ddd;padding:10px;text-align:left;vertical-align:top}
+th{background:#eef4ff}
+.note{background:#f8fbff;border-left:5px solid #2563eb;padding:14px;margin:18px 0}
+.flow{background:#fafafa;border:1px solid #ddd;padding:16px;border-radius:8px;font-family:Consolas,monospace;white-space:pre}
+ul li{margin:6px 0}
+hr{margin:30px 0}
+</style>
+</head>
+<body>
+
+<h1>Intelligent Routing</h1>
+
+<p><strong>Intelligent Routing</strong> allows clients to send <code>model: "auto"</code>. Instead of choosing an AI model themselves, the gateway automatically selects the best provider and model based on your organization's routing rules, routing goals and budget policies.</p>
+
+<div class="note">
+<b>One Sentence Summary</b><br>
+Send <code>model: "auto"</code> → the gateway decides which AI model should handle the request.
+</div>
+
+<h2>Why Intelligent Routing Exists</h2>
+<p>Normally every application has to decide whether to call GPT, Claude, Gemini or another model. That means every developer must make routing decisions themselves.</p>
+
+<p>With Intelligent Routing, applications simply send <code>model: "auto"</code> and the gateway makes the decision automatically.</p>
+
+<h2>Request Example</h2>
+
+<pre>{
+  "model": "auto",
+  "routing": {
+    "goal": "balanced",
+    "task": "code_generation"
+  },
+  "messages": [...]
+}</pre>
+
+<table>
+<tr><th>Field</th><th>Purpose</th></tr>
+<tr><td>model = "auto"</td><td>Tells the gateway to choose the model.</td></tr>
+<tr><td>routing.goal</td><td>How the gateway should rank models.</td></tr>
+<tr><td>routing.task</td><td>Used only to match organization routing rules.</td></tr>
+</table>
+
+<div class="note">
+The <code>routing</code> object is only used inside the gateway. It is removed before the request is sent to OpenAI, Anthropic or any other provider.
+</div>
+
+<h2>Complete Request Flow</h2>
+
+<div class="flow">Client Request
+      ↓
+model = "auto"
+      ↓
+Run Safety Guardrails
+      ↓
+Budget Fallback? (Optional)
+      ├── Yes → Use Budget Model → Call Provider
+      └── No
+            ↓
+      Organization Routing Rules
+            ↓
+      Rule Matched?
+      ├── Yes → Use Rule Model
+      └── No
+            ↓
+      Routing Goal
+            ↓
+      Cost-Aware Routing? (Optional)
+            ↓
+      Call Provider
+            ↓
+Return Response + Routing Metadata</div>
+
+<h2>Step 1 – Safety Guardrails</h2>
+<p>The gateway first validates the request and executes configured safety guardrails. If the request is blocked, processing stops.</p>
+
+<h2>Step 2 – Budget Fallback (Optional)</h2>
+<p>Before Intelligent Routing begins, the gateway checks the organization's budget policy.</p>
+
+<p>If a policy already says which model should be used when the budget is exceeded, the gateway immediately uses that model and skips Intelligent Routing.</p>
+
+<div class="note">
+<b>Why?</b><br>
+The budget policy has already made the decision, so there is nothing left for the routing engine to choose.
+</div>
+
+<pre>Budget exceeded
+      ↓
+Use GPT-4o-mini
+      ↓
+Skip Rules
+Skip Routing Goals
+      ↓
+Call Provider</pre>
+
+<h2>Step 3 – Organization Routing Rules</h2>
+
+<p>Rules allow administrators to route requests based on business conditions.</p>
+
+<pre>IF task = "code_generation"
+THEN use GPT-5.5</pre>
+
+<h3>Rule Priority</h3>
+
+<p>If multiple rules could match the same request, <strong>priority</strong> decides which rule is evaluated first.</p>
+
+<table>
+<tr><th>Rule</th><th>Priority</th></tr>
+<tr><td>Code Generation → GPT-5.5</td><td>100</td></tr>
+<tr><td>Large Prompt → GPT-4o-mini</td><td>50</td></tr>
+<tr><td>Summarization → Claude Sonnet</td><td>10</td></tr>
+</table>
+
+<p>The gateway evaluates rules in <strong>priority order</strong>. The first matching rule wins and the remaining rules are ignored.</p>
+
+<pre>Load Rules
+      ↓
+Sort by Priority
+      ↓
+Check Rule 100
+      ↓
+Match?
+ ├── Yes → Use Model
+ └── No
+      ↓
+Check Rule 50
+      ↓
+...</pre>
+
+<h2>Step 4 – Routing Goals</h2>
+
+<p>If no organization rule matches, the gateway compares the available models.</p>
+
+<table>
+<tr><th>Goal</th><th>Logic</th></tr>
+<tr><td>cheapest</td><td>Choose the lowest-cost model.</td></tr>
+<tr><td>fastest</td><td>Choose the model with the lowest average latency.</td></tr>
+<tr><td>best_quality</td><td>Choose the model with the highest quality score.</td></tr>
+<tr><td>balanced</td><td>Choose the best balance of cost, speed and quality.</td></tr>
+</table>
+
+<h2>How Models Are Compared</h2>
+
+<table>
+<tr><th>Metric</th><th>Source</th></tr>
+<tr><td>Cost</td><td>Live pricing database (synced from LiteLLM)</td></tr>
+<tr><td>Latency</td><td>Developer-maintained values in <code>catalog.ts</code></td></tr>
+<tr><td>Quality</td><td>Developer-maintained values in <code>catalog.ts</code></td></tr>
+</table>
+
+<p><strong>Only models from providers that your organization has configured API keys for are considered.</strong></p>
+
+<h3>Where These Values Come From</h3>
+
+<ul>
+<li><b>Cost</b> – Loaded from the <code>model_pricing</code> database and refreshed through the pricing sync.</li>
+<li><b>Latency</b> – Manually maintained average latency stored in <code>catalog.ts</code>.</li>
+<li><b>Quality</b> – Manually maintained quality score stored in <code>catalog.ts</code>.</li>
+</ul>
+
+<h2>Step 5 – Cost-Aware Routing (Optional)</h2>
+
+<p>After Intelligent Routing selects a model, the gateway estimates the request cost.</p>
+
+<p>If the selected model exceeds the configured maximum cost per request, the gateway replaces it with the best eligible in-budget model.</p>
+
+<div class="note">
+<b>Budget Fallback vs Cost-Aware Routing</b>
+<ul>
+<li><b>Budget Fallback</b> runs <b>before</b> routing because the budget policy already chose the model.</li>
+<li><b>Cost-Aware Routing</b> runs <b>after</b> routing because it evaluates the model selected by the routing engine.</li>
+</ul>
+</div>
+
+<h2>Step 6 – Call Provider</h2>
+
+<p>The final model goes through the normal gateway pipeline including retry, fallback, logging, token counting and cost tracking.</p>
+
+<h2>Response</h2>
+
+<pre>{
+  "routing": {
+    "requested_model": "auto",
+    "resolved_provider": "openai",
+    "resolved_model": "gpt-4o-mini",
+    "goal": "balanced",
+    "reason": "best cost/speed/quality trade-off"
+  }
+}</pre>
+
+<p>The routing decision is also stored in the request logs.</p>
+
+<h2>Frontend</h2>
+
+<table>
+<tr><th>Area</th><th>Purpose</th></tr>
+<tr><td>Playground</td><td>Select <code>auto</code>, goal and task.</td></tr>
+<tr><td>Routing Rules</td><td>Create and manage routing rules.</td></tr>
+<tr><td>Request Logs</td><td>View which model was selected and why.</td></tr>
+</table>
+
+<h2>Key Code Locations</h2>
+
+<table>
+<tr><th>Component</th><th>Location</th></tr>
+<tr><td>Routing Engine</td><td>Backend/src/routing/engine.ts</td></tr>
+<tr><td>Model Catalog</td><td>Backend/src/routing/catalog.ts</td></tr>
+<tr><td>Extract Routing</td><td>Backend/src/routing/extract-routing.ts</td></tr>
+<tr><td>Cost-Aware Routing</td><td>Backend/src/routing/cost-aware.ts</td></tr>
+<tr><td>Gateway Route</td><td>Backend/src/routes/openai-proxy.route.ts</td></tr>
+<tr><td>Routing Rules Service</td><td>Backend/src/services/routing-rules.service.ts</td></tr>
+</table>
+
+<h2>What Intelligent Routing Does NOT Do</h2>
+<ul>
+<li>Does not run when a specific model (e.g. GPT-4o) is requested.</li>
+<li>Does not classify prompts automatically. The client provides the task.</li>
+<li>Does not measure live latency or quality. Those values currently come from <code>catalog.ts</code>.</li>
+</ul>
+
+<h2>Summary</h2>
+
+<p>Intelligent Routing centralizes model selection inside the gateway. The gateway first applies safety checks and budget policies, then evaluates organization routing rules, then routing goals, optionally performs cost-aware optimization, and finally sends the request to the selected AI provider.</p>
+
+</body>
+</html>

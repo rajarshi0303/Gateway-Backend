@@ -1,0 +1,580 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cost Forecast - Complete Engineering Guide</title>
+<style>
+body{margin:0;font-family:Segoe UI,Arial,sans-serif;background:#f6f8fb;color:#222;line-height:1.65}
+aside{position:fixed;left:0;top:0;bottom:0;width:260px;background:#0f172a;color:#fff;padding:24px;overflow:auto}
+aside a{display:block;color:#cbd5e1;text-decoration:none;padding:6px 0;font-size:14px}
+aside a:hover{color:#fff}
+main{margin-left:280px;padding:40px;max-width:1100px}
+h1,h2,h3{color:#0f172a}
+h2{margin-top:2em;border-bottom:2px solid #e5e7eb;padding-bottom:8px}
+pre{background:#111827;color:#f8fafc;padding:14px;border-radius:8px;overflow:auto;font-size:13px;line-height:1.5}
+table{border-collapse:collapse;width:100%;margin:16px 0}
+th,td{border:1px solid #d1d5db;padding:10px;text-align:left}
+th{background:#e5e7eb}
+.callout{background:#eef6ff;border-left:5px solid #2563eb;padding:16px;margin:20px 0}
+.callout-warn{background:#fffbeb;border-left:5px solid #f59e0b;padding:16px;margin:20px 0}
+.callout-green{background:#ecfdf5;border-left:5px solid #10b981;padding:16px;margin:20px 0}
+ul{padding-left:1.4em}
+.compare{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:20px 0}
+.compare-box{background:#fff;border:1px solid #d1d5db;border-radius:8px;padding:16px}
+.compare-box h3{margin-top:0;font-size:16px}
+.tag{display:inline-block;background:#e5e7eb;padding:2px 8px;border-radius:4px;font-size:12px;margin:2px}
+</style>
+</head>
+<body>
+
+<aside>
+<h2>Contents</h2>
+<a href="#intro">Introduction</a>
+<a href="#vs-governance">vs Cost Governance</a>
+<a href="#mental-model">Mental Model</a>
+<a href="#architecture">Architecture</a>
+<a href="#flow">Complete Flow</a>
+<a href="#predictions">Two Predictions</a>
+<a href="#confidence">Confidence &amp; Method</a>
+<a href="#alerts">Proactive Alerts</a>
+<a href="#why-logs">Why request_logs?</a>
+<a href="#why-snapshots">Why cost_forecasts?</a>
+<a href="#db">Database</a>
+<a href="#implementation">Implementation</a>
+<a href="#dashboard">Dashboard</a>
+<a href="#config">Configuration</a>
+<a href="#examples">Worked Examples</a>
+<a href="#edge">Edge Cases</a>
+<a href="#design">Design Decisions</a>
+<a href="#summary">Summary</a>
+</aside>
+
+<main>
+
+<h1 id="intro">Cost Forecast – Complete Engineering Documentation</h1>
+<p>
+Cost Forecast is the <strong>forward-looking companion</strong> to
+<a href="Cost Governance.html">Cost Governance</a>. Where Cost Governance
+<strong>reacts</strong> to money already spent, Cost Forecast
+<strong>predicts</strong> whether an organization will exceed its monthly AI budget
+before the month ends — and warns admins early.
+</p>
+
+<div class="callout-green">
+<strong>In one sentence:</strong>
+<ul style="margin-bottom:0">
+<li><strong>Cost Governance</strong> asks: <em>"How much have we spent?"</em> (Present)</li>
+<li><strong>Cost Forecast</strong> asks: <em>"How much will we probably spend by month-end?"</em> (Future)</li>
+</ul>
+</div>
+
+<h2 id="vs-governance">1. Cost Governance vs Cost Forecast</h2>
+<p>Imagine your monthly AI budget is <strong>$500</strong>.</p>
+
+<div class="compare">
+<div class="compare-box">
+<h3>Cost Governance (Present — Reactive)</h3>
+<p>It asks:</p>
+<pre>Budget = $500
+Current Spend = $420
+
+"How much have I spent so far?"</pre>
+<p>Every AI request checks this number. If the budget is exceeded, the gateway can:</p>
+<ul>
+<li>Block the request</li>
+<li>Send an alert</li>
+<li>Switch to a cheaper model</li>
+</ul>
+<p><strong>Reactive</strong> — reacts to money already spent.</p>
+</div>
+<div class="compare-box">
+<h3>Cost Forecast (Future — Predictive)</h3>
+<p>It asks:</p>
+<pre>Today = June 15
+Current Spend = $250
+Prediction = $520
+
+"If you continue like this,
+ how much by month-end?"</pre>
+<p>Nothing is blocked. It simply warns the admin <strong>before</strong> the budget is exceeded.</p>
+<p><strong>Predictive</strong> — warns about money not yet spent.</p>
+</div>
+</div>
+
+<table>
+<tr><th>Aspect</th><th>Cost Governance</th><th>Cost Forecast</th></tr>
+<tr><td>When it runs</td><td>On <strong>every AI request</strong></td><td>Once <strong>daily</strong> (background)</td></tr>
+<tr><td>Data source</td><td><code>budget_periods.spend_usd</code> (fast row)</td><td><code>request_logs</code> (full history)</td></tr>
+<tr><td>Purpose</td><td>Enforce budget (block / fallback / alert)</td><td>Project month-end spend + early warning</td></tr>
+<tr><td>Config</td><td><code>org_budgets</code></td><td><strong>Same</strong> <code>org_budgets</code> — no separate config</td></tr>
+<tr><td>Request latency</td><td>Inline check on hot path</td><td><strong>Zero</strong> — runs in background only</td></tr>
+</table>
+
+<h2 id="mental-model">2. Mental Model — Think Weather Forecast</h2>
+<p>
+A weather app doesn't know tomorrow's weather. It <strong>predicts</strong> tomorrow's
+weather using past data. Cost Forecast works the same way — instead of predicting rain,
+it predicts <strong>AI spending</strong>.
+</p>
+<pre>
+Past spending history  →  Pattern analysis  →  Month-end projection  →  Early warning
+</pre>
+<p>Key principle: <strong>Compute once, read many.</strong> The dashboard never recalculates.
+It reads the latest pre-computed snapshot from <code>cost_forecasts</code>.</p>
+
+<h2 id="architecture">3. Architecture Overview</h2>
+<pre>
+AI Requests
+      │
+      ▼
+request_logs                    ← spending history (source of truth)
+      │
+      ▼
+Every Day (6 AM UTC)
+Background Forecast Job         ← node-cron, zero request latency
+      │
+      ├─ cost_forecast() SQL     ← run-rate + trend regression
+      │
+      ▼
+Save into cost_forecasts        ← daily snapshot (cache)
+      │
+      ├─► Dashboard reads latest snapshot
+      │
+      └─► Email admins if projected to cross thresholds
+</pre>
+
+<div class="callout">
+<strong>Shared with Cost Governance.</strong> The forecast reuses the org's
+<code>org_budgets</code> settings — <code>monthly_limit_usd</code> as the comparison
+target and <code>alert_thresholds</code> for proactive alerts. Configure them on the
+Cost Governance page; no separate forecast config is needed.
+</div>
+
+<h3>Where it sits — daily sweep, not the request path</h3>
+<p>Unlike the budget check (which runs inline on every request), the forecast runs once a day in the background. No user is waiting. No AI request is happening. This is why the feature adds <strong>zero latency</strong> to the gateway.</p>
+
+<h2 id="flow">4. Complete Flow (Step by Step)</h2>
+
+<h3>Step 1 — AI requests generate spending history</h3>
+<p>Every AI request is saved in <code>request_logs</code> with its cost.</p>
+<pre>
+June 1  →  $10
+June 2  →  $15
+June 3  →  $12
+June 4  →  $18
+...
+June 15 →  (total so far: $250)
+</pre>
+<p>This becomes your spending history — the raw material for forecasting.</p>
+
+<h3>Step 2 — Once per day the forecast runs</h3>
+<pre>
+6 AM UTC (default)
+        ↓
+Read request_logs for each organization
+        ↓
+Calculate month-end prediction
+        ↓
+Compare with budget target
+        ↓
+Save prediction to cost_forecasts
+        ↓
+Send early-warning emails (if needed)
+</pre>
+
+<h3>Step 3 — Predict month-end spend</h3>
+<pre>
+Current Spend = $250  (Day 15 of 30)
+        ↓
+Run-rate projection  = $500
+Trend projection     = $520  ← chosen (enough history)
+        ↓
+Estimated Month-End Spend = $520
+</pre>
+
+<h3>Step 4 — Compare with budget</h3>
+<pre>
+Budget     = $500
+Prediction = $520
+        ↓
+Projected usage = 104%
+Projected overage = $20
+        ↓
+System knows you're likely to exceed your budget
+</pre>
+
+<h3>Step 5 — Send early warning (if thresholds crossed)</h3>
+<pre>
+Alert thresholds: 80%, 90%, 100%
+Projected usage:  104%  →  crosses 80%, 90%, 100%
+        ↓
+⚠ Email: "You're projected to reach 100% of your budget by June 28."
+        ↓
+Notice: budget HASN'T been exceeded yet — this is only a prediction.
+</pre>
+
+<h3>Step 6 — Dashboard reads the snapshot</h3>
+<pre>
+Admin opens Cost Governance → Budget &amp; forecast tab
+        ↓
+GET /api/budgets/forecast
+        ↓
+Read latest row from cost_forecasts  (no recompute)
+        ↓
+Show projected month-end, %, overage, breakdowns
+</pre>
+
+<h2 id="predictions">5. Two Predictions (No ML — Pure SQL Statistics)</h2>
+<p>The system calculates <strong>two</strong> projections and automatically picks the more trustworthy one.</p>
+
+<h3>Method 1 — Run Rate (the floor)</h3>
+<p>Very simple flat extrapolation. Always available.</p>
+<pre>
+Today        = Day 15
+Spent so far = $300
+Days elapsed = 15
+Daily average = $300 / 15 = $20/day
+Days in month = 30
+
+Prediction = $20 × 30 = $600
+</pre>
+<p>Assumes spending stays constant for the rest of the month.</p>
+
+<h3>Method 2 — Trend (regression)</h3>
+<p>Instead of assuming spending stays constant, it looks at whether spending is increasing or decreasing.</p>
+<pre>
+Day 1   $10
+Day 2   $15
+Day 3   $20
+Day 4   $30
+Day 5   $40
+        ↓
+System notices: spending is INCREASING
+        ↓
+Run-rate would predict:  $600
+Trend might predict:      $750  (because usage is growing)
+</pre>
+<p>
+Uses least-squares regression (<code>regr_slope</code>, <code>regr_intercept</code>,
+<code>regr_r2</code>) over a dense trailing daily-spend series (default 30 days;
+quiet days count as $0). Sums predicted spend for each remaining day of the month,
+clamped to never fall below spend so far.
+</p>
+
+<h3>Which prediction is used?</h3>
+<table>
+<tr><th>Situation</th><th>Method chosen</th><th>Why</th></tr>
+<tr><td>Day 2 — only two days of data</td><td><span class="tag">runrate</span></td><td>Regression isn't reliable yet</td></tr>
+<tr><td>Day 18 — stable pattern, good fit</td><td><span class="tag">trend</span></td><td>Enough history + good regression fit</td></tr>
+<tr><td>Sparse or erratic history</td><td><span class="tag">runrate</span></td><td>Low confidence → use the dependable floor</td></tr>
+</table>
+
+<h2 id="confidence">6. Confidence Levels</h2>
+<p>The system tells the admin how reliable the prediction is — thin data is surfaced honestly, never dressed up as precise.</p>
+<table>
+<tr><th>Confidence</th><th>Criteria</th><th>Typical method</th></tr>
+<tr><td><strong>high</strong></td><td>≥ 14 days with data AND r² ≥ 0.5</td><td>trend</td></tr>
+<tr><td><strong>medium</strong></td><td>≥ 7 days with data</td><td>trend</td></tr>
+<tr><td><strong>low</strong></td><td>Sparse history, or day 1 of month</td><td>runrate</td></tr>
+</table>
+<pre>
+Only 2 days of data  →  Low Confidence   →  "Don't trust this too much yet."
+20 days of data      →  High Confidence  →  Trend projection is reliable.
+</pre>
+
+<h2 id="alerts">7. Proactive Alerts (Forecast vs Actual)</h2>
+<p>Two <strong>separate</strong> alert systems coexist:</p>
+<table>
+<tr><th></th><th>Actual-spend alerts</th><th>Forecast alerts</th></tr>
+<tr><td>Trigger</td><td>After each AI request (<code>increment_org_spend</code>)</td><td>Daily sweep projection</td></tr>
+<tr><td>Action type</td><td><code>alert_sent</code></td><td><code>forecast_alert</code></td></tr>
+<tr><td>Dedup column</td><td><code>budget_periods.alerts_sent</code></td><td><code>budget_periods.forecast_alerts_sent</code></td></tr>
+<tr><td>When</td><td>Spend <strong>already crossed</strong> threshold</td><td><strong>Projected</strong> to cross threshold</td></tr>
+</table>
+
+<pre>
+projected % of budget ≥ threshold T   AND   T ∉ forecast_alerts_sent
+     │
+     ├─ append T to forecast_alerts_sent       (each threshold alerts once/period)
+     ├─ INSERT budget_actions (forecast_alert)  (appears in Recent Alerts widget)
+     └─ email org admins once                   "projected to reach 90% by Jun 27"
+</pre>
+
+<div class="callout">
+<strong>Separate from actual-spend alerts.</strong> You can get a forecast warning on
+day 5 ("projected to hit 80% by Jun 21") and a real alert on day 18 when actual
+spend hits 80% — each fires at most once per billing period.
+</div>
+
+<h3>Threshold cross-date estimates</h3>
+<p>For each alert threshold, the sweep estimates the calendar date the org is projected to cross it (run-rate basis):</p>
+<pre>
+Budget = $500, Threshold = 80%  →  dollars to cross = $400
+Daily average = $20/day         →  day of month = ceil(400/20) = Day 20
+Cross date = June 20
+</pre>
+<p>Stored in <code>forecast_cross_dates</code> as <code>{ "80": "2026-06-20", "100": "2026-06-28" }</code>.</p>
+
+<h2 id="why-logs">8. Why Use request_logs (Not budget_periods)?</h2>
+<p>Because forecasting needs <strong>historical data</strong>, not just a total.</p>
+
+<div class="compare">
+<div class="compare-box">
+<h3>budget_periods — total only</h3>
+<pre>Current Spend = $320</pre>
+<p>That's all it knows. It doesn't know <em>how</em> you reached $320.</p>
+<p>Good for: fast budget enforcement on every request.</p>
+</div>
+<div class="compare-box">
+<h3>request_logs — full history</h3>
+<pre>Day 1   $10
+Day 2   $18
+Day 3   $12
+Day 4   $25
+...
+Day 15  $20</pre>
+<p>Forecasting needs this history to see trends (increasing? decreasing? stable?).</p>
+<p>Good for: pattern analysis and projection.</p>
+</div>
+</div>
+
+<h2 id="why-snapshots">9. Why Store Results in cost_forecasts?</h2>
+<p>Think of <code>cost_forecasts</code> as a <strong>daily cache</strong>.</p>
+<pre>
+Without snapshots (slow):
+  Dashboard open  →  Read millions of logs  →  Run calculations  →  Show result
+  Every page refresh repeats this.
+
+With snapshots (fast):
+  Daily job       →  Read logs once  →  Calculate  →  Save to cost_forecasts
+  Dashboard open  →  SELECT latest row  →  Instant
+</pre>
+<p>One row per org per UTC day. Upserted idempotently — re-running the sweep on the same day overwrites, never duplicates. Historical rows are retained for forecast-accuracy review.</p>
+
+<h2 id="db">10. Database Design</h2>
+
+<h3>cost_forecasts — daily snapshot table (migration 027)</h3>
+<table>
+<tr><th>Column</th><th>Purpose</th></tr>
+<tr><td><code>(clerk_org_id, snapshot_date)</code></td><td>Primary key — one row per org per UTC day</td></tr>
+<tr><td><code>period_start</code></td><td>Billing month (UTC)</td></tr>
+<tr><td><code>spend_to_date</code></td><td>Actual spend so far this month</td></tr>
+<tr><td><code>projected_eom_runrate</code></td><td>Run-rate projection</td></tr>
+<tr><td><code>projected_eom_trend</code></td><td>Trend projection</td></tr>
+<tr><td><code>projected_eom_chosen</code></td><td>The projection actually surfaced</td></tr>
+<tr><td><code>method</code></td><td><code>runrate</code> or <code>trend</code></td></tr>
+<tr><td><code>confidence</code></td><td><code>low</code> / <code>medium</code> / <code>high</code></td></tr>
+<tr><td><code>monthly_limit_usd</code></td><td>Budget target (null if no budget)</td></tr>
+<tr><td><code>projected_pct_of_budget</code></td><td>Projected % of budget</td></tr>
+<tr><td><code>projected_overage_usd</code></td><td>Over/under budget at month-end</td></tr>
+<tr><td><code>forecast_cross_dates</code></td><td><code>{ "80": "YYYY-MM-DD" }</code> threshold cross estimates</td></tr>
+<tr><td><code>breakdown</code></td><td><code>{ by_provider: [...], by_model: [...] }</code></td></tr>
+</table>
+
+<h3>Extensions to Cost Governance tables (migration 027)</h3>
+<table>
+<tr><th>Change</th><th>Purpose</th></tr>
+<tr><td><code>budget_actions.action</code> + <code>forecast_alert</code></td><td>Audit trail — shares Recent Alerts widget</td></tr>
+<tr><td><code>budget_periods.forecast_alerts_sent</code></td><td>Per-period dedup (sibling to <code>alerts_sent</code>)</td></tr>
+</table>
+
+<h3>SQL function — cost_forecast() (migration 026)</h3>
+<p>STABLE, read-only Postgres function. Target-agnostic — returns the projection only; budget comparison and alerting live in the sweep service.</p>
+<pre>
+cost_forecast(p_org_id, p_period_start, p_lookback_days default 30)
+  → returns one JSON blob:
+  {
+    period_start, spend_to_date, days_elapsed, days_in_month,
+    daily_avg, projected_runrate, projected_trend, projected_chosen,
+    method, confidence, by_provider[], by_model[]
+  }
+</pre>
+<p>Provider/model breakdowns distribute the org projection proportionally to each group's spend-to-date — parts always sum to the whole.</p>
+
+<h2 id="implementation">11. Implementation Map</h2>
+<table>
+<tr><th>Layer</th><th>File</th><th>Role</th></tr>
+<tr><td>SQL model</td><td><code>Backend/migrations/026_costForecast.sql</code></td><td><code>cost_forecast()</code> function</td></tr>
+<tr><td>SQL persistence</td><td><code>Backend/migrations/027_costForecasts.sql</code></td><td><code>cost_forecasts</code> table + dedup columns</td></tr>
+<tr><td>Sweep service</td><td><code>Backend/src/services/cost-forecast.service.ts</code></td><td>Daily orchestration, alerts, upsert</td></tr>
+<tr><td>Scheduler</td><td><code>Backend/src/jobs/forecast-cron.ts</code></td><td>node-cron wrapper (in-flight guard)</td></tr>
+<tr><td>Startup</td><td><code>Backend/src/index.ts</code></td><td>Starts cron after pricing cache loads</td></tr>
+<tr><td>Budget integration</td><td><code>Backend/src/services/budget.service.ts</code></td><td><code>getBudgetSettings</code>, <code>recordBudgetAction</code></td></tr>
+<tr><td>API route</td><td><code>frontend/app/api/budgets/forecast/route.ts</code></td><td>Latest snapshot read (admin-only)</td></tr>
+<tr><td>Validation</td><td><code>frontend/lib/validations/forecast.ts</code></td><td>Zod schemas</td></tr>
+<tr><td>UI panel</td><td><code>frontend/.../cost-governance/forecast-panel.tsx</code></td><td>Forecast display</td></tr>
+<tr><td>Docs</td><td><code>Backend/documentation/17-cost-forecast.md</code></td><td>Authoritative feature doc</td></tr>
+</table>
+
+<h3>Sweep internals (per organization)</h3>
+<pre>
+runForecastSweep()
+  for each organization:
+    │
+    ├─ cost_forecast(org, period_start, lookback)     SQL RPC
+    ├─ skip if spend_to_date ≤ 0
+    ├─ getBudgetSettings(org)                          from org_budgets
+    ├─ compute pct, overage, forecast_cross_dates
+    ├─ UPSERT cost_forecasts                           idempotent daily snapshot
+    └─ if budget enabled &amp; projected ≥ threshold:
+         ├─ markForecastAlerts (dedup)
+         ├─ recordBudgetAction (forecast_alert)
+         └─ sendBudgetAlertEmail (best-effort)
+</pre>
+
+<div class="callout-warn">
+<strong>Single-instance only.</strong> <code>forecast_alerts_sent</code> dedup is a
+read-modify-write, not cross-instance atomic. Enable <code>FORECAST_SWEEP_ENABLED</code>
+on exactly one backend instance to avoid duplicate alert emails. Snapshots stay
+idempotent via upsert regardless.
+</div>
+
+<h2 id="dashboard">12. Dashboard</h2>
+<p>Cost Forecast lives on the unified <strong>Cost Governance</strong> page (<code>/dashboard/cost-governance</code>), tab <strong>"Budget &amp; forecast"</strong>. The legacy <code>/dashboard/forecast</code> route redirects there.</p>
+
+<h3>What the panel shows</h3>
+<ul>
+<li><strong>Projected month-end</strong> — estimated spend by end of calendar month</li>
+<li><strong>Monthly budget</strong> — configured cap for comparison</li>
+<li><strong>Projected usage</strong> — percentage of budget</li>
+<li><strong>Projected overage / headroom</strong> — over or under budget at month-end</li>
+<li><strong>Progress bar</strong> — color-coded (green / amber at 80% / red at 100%)</li>
+<li><strong>Threshold callout</strong> — e.g. "Projected to reach 100% of budget around 28 Jun"</li>
+<li><strong>Method &amp; confidence note</strong> — e.g. "trend, High confidence"</li>
+<li><strong>Breakdown tables</strong> — by provider and by model (spend so far vs projected)</li>
+</ul>
+
+<h3>UI states</h3>
+<table>
+<tr><th>State</th><th>What the user sees</th></tr>
+<tr><td>Loading</td><td>Skeleton placeholders</td></tr>
+<tr><td>Empty</td><td>"No forecast yet" — waiting for first daily run or usage this month</td></tr>
+<tr><td>Error</td><td>Retry message</td></tr>
+<tr><td>Ready</td><td>Full forecast panel with all metrics</td></tr>
+</table>
+
+<p>
+Forecast alerts (<code>forecast_alert</code>) appear in the <strong>Alerts &amp; billing</strong>
+tab alongside actual-spend alerts. Budget target and thresholds are configured on the
+<strong>Configuration</strong> tab (same page).
+</p>
+
+<h2 id="config">13. Configuration</h2>
+
+<h3>Shared with Cost Governance (org_budgets)</h3>
+<table>
+<tr><th>Setting</th><th>Default</th><th>Used for</th></tr>
+<tr><td><code>monthly_limit_usd</code></td><td>—</td><td>Comparison target for projections</td></tr>
+<tr><td><code>alert_thresholds</code></td><td>[80, 90, 100]</td><td>Proactive forecast alert thresholds</td></tr>
+<tr><td><code>enabled</code></td><td>false</td><td>Alerts fire only when enabled + limit set</td></tr>
+</table>
+
+<h3>Backend environment variables</h3>
+<table>
+<tr><th>Variable</th><th>Default</th><th>Purpose</th></tr>
+<tr><td><code>FORECAST_SWEEP_ENABLED</code></td><td><code>false</code></td><td>Master toggle for the cron (off by default)</td></tr>
+<tr><td><code>FORECAST_SWEEP_CRON</code></td><td><code>0 6 * * *</code></td><td>Schedule — 06:00 UTC daily</td></tr>
+<tr><td><code>FORECAST_LOOKBACK_DAYS</code></td><td><code>30</code></td><td>Trailing window for trend regression</td></tr>
+</table>
+
+<div class="callout">
+<strong>Reuses budget email config.</strong> Forecast alerts go through the same Resend
+wrapper as budget alerts. If email is not configured, snapshots and dashboard still
+work — only emails are skipped. Audit rows (<code>forecast_alert</code>) are still written.
+</div>
+
+<h2 id="examples">14. Worked Examples</h2>
+
+<h3>Example A — Product owner view</h3>
+<pre>
+Budget          = $500
+Today           = June 15
+Current Spend   = $250
+Prediction      = $520  (trend, high confidence)
+
+Dashboard shows:
+  Projected month-end:  $520
+  Monthly budget:       $500
+  Projected usage:      104%
+  Projected overage:    $20
+
+Email sent:
+  ⚠️ You're projected to reach 100% of your budget by June 28.
+</pre>
+
+<h3>Example B — Day-by-day spending history</h3>
+<table>
+<tr><th>Day</th><th>Daily spend</th><th>Cumulative</th><th>Notes</th></tr>
+<tr><td>Jun 1</td><td>$10</td><td>$10</td><td>Run-rate only (day 1)</td></tr>
+<tr><td>Jun 2</td><td>$15</td><td>$25</td><td>Low confidence</td></tr>
+<tr><td>Jun 7</td><td>$20</td><td>$95</td><td>Medium confidence kicks in</td></tr>
+<tr><td>Jun 15</td><td>$22</td><td>$250</td><td>High confidence, trend chosen</td></tr>
+<tr><td>Jun 15</td><td>—</td><td>—</td><td>First forecast_alert if projected ≥ 80%</td></tr>
+</table>
+
+<h3>Example C — Provider/model breakdown</h3>
+<pre>
+Org projection (chosen) = $480
+
+by_provider:
+  openai     spend $180  →  projected $277  (180/300 × 480)
+  anthropic  spend $120  →  projected $203  (120/300 × 480)
+  Total                              $480  ✓ parts sum to whole
+
+by_model (top 10):
+  gpt-4o              spend $150  →  projected $240
+  claude-3-5-sonnet   spend $100  →  projected $160
+  ...
+</pre>
+
+<h2 id="edge">15. Edge Cases</h2>
+<ul>
+<li><strong>No usage this month</strong> → org skipped, no snapshot written.</li>
+<li><strong>Thin history (day 1–6)</strong> → low confidence, run-rate method.</li>
+<li><strong>No budget configured</strong> → snapshot still written; budget fields null; no alerts.</li>
+<li><strong>Budget disabled</strong> → snapshot yes, alerts no.</li>
+<li><strong>Missed cron run</strong> → yesterday's snapshot remains visible.</li>
+<li><strong>Null cost_usd in logs</strong> → coalesced to $0 (matches billing rules).</li>
+<li><strong>Re-run same UTC day</strong> → upsert is idempotent (same primary key).</li>
+</ul>
+
+<h2 id="design">16. Key Design Decisions</h2>
+<ul>
+<li><strong>Compute once, read many</strong> — dashboard never recalculates; reads latest snapshot.</li>
+<li><strong>Zero request-path cost</strong> — sweep runs in background; no latency added to AI requests.</li>
+<li><strong>Separate from enforcement</strong> — forecast does not block requests; advisory only.</li>
+<li><strong>Shared config</strong> — reuses <code>org_budgets</code>; no duplicate settings.</li>
+<li><strong>Honest confidence</strong> — thin data surfaced as low confidence, never presented as precise.</li>
+<li><strong>Separate alert dedup</strong> — <code>forecast_alerts_sent</code> independent of <code>alerts_sent</code>.</li>
+<li><strong>Best-effort throughout</strong> — one org's failure never aborts sweep; email never blocks persistence.</li>
+<li><strong>UTC months</strong> — consistent billing periods, same as Cost Governance.</li>
+</ul>
+
+<h2 id="summary">17. Final Summary</h2>
+
+<div class="callout-green">
+<h3>The entire feature in one diagram</h3>
+<pre>
+AI Request  →  request_logs  →  Daily Job (6 AM)  →  cost_forecasts  →  Dashboard + Alerts
+
+Cost Governance  =  "How much have we spent?"     (Present — reactive)
+Cost Forecast    =  "How much will we spend?"       (Future — predictive)
+</pre>
+</div>
+
+<p>
+Cost Forecast is a <strong>daily batch pipeline</strong>: read <code>request_logs</code>,
+project month-end spend via SQL regression/run-rate, save one row to
+<code>cost_forecasts</code>, optionally warn admins early. It shares all budget
+configuration with Cost Governance, adds no request-path overhead, and surfaces
+honest confidence levels when data is thin.
+</p>
+
+<p>
+<strong>Related:</strong> <a href="Cost Governance.html">Cost Governance</a> |
+<code>Backend/documentation/17-cost-forecast.md</code>
+</p>
+
+</main>
+</body>
+</html>
