@@ -1,29 +1,104 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<title>Cost Governance - Complete Engineering Guide</title>
-<style>
-body{margin:0;font-family:Segoe UI,Arial,sans-serif;background:#f6f8fb;color:#222}
-.sticky-nav{position:sticky;top:0;z-index:200;background:#fff;border-bottom:1px solid #d1d5db;box-shadow:0 1px 3px rgba(0,0,0,.06)}
-nav.doc-nav{background:#0f172a;padding:.55rem 1rem;display:flex;flex-wrap:wrap;gap:.35rem .5rem;justify-content:center;align-items:center}
-nav.doc-nav .doc-nav-label{font-size:.7rem;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:#94a3b8;margin-right:.15rem}
-nav.doc-nav a{color:#cbd5e1;text-decoration:none;font-size:.76rem;font-weight:500;padding:.22rem .5rem;border-radius:6px;border:1px solid transparent;white-space:nowrap}
-nav.doc-nav a:hover{color:#fff;background:#1e293b;border-color:#334155}
-nav.doc-nav a[aria-current="page"]{color:#fff;background:#2563eb;border-color:#2563eb;font-weight:600}
-aside{position:fixed;left:0;top:52px;bottom:0;width:260px;background:#0f172a;color:#fff;padding:24px;overflow:auto}
-aside a{display:block;color:#cbd5e1;text-decoration:none;padding:6px 0}
-main{margin-left:280px;padding:40px;max-width:1100px}
-h1,h2,h3{color:#0f172a}
-pre{background:#111827;color:#f8fafc;padding:14px;border-radius:8px;overflow:auto}
-table{border-collapse:collapse;width:100%}
-th,td{border:1px solid #d1d5db;padding:10px}
-th{background:#e5e7eb}
-.callout{background:#eef6ff;border-left:5px solid #2563eb;padding:16px;margin:20px 0}
-</style>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cost Governance — AI Gateway Documentation</title>
+  <style>
+    :root {
+      --bg: #0f1419; --surface: #1a2332; --surface2: #243044;
+      --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff;
+      --accent2: #3fb950; --border: #30363d; --code-bg: #161b22;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.65; font-size: 16px;
+    }
+    header {
+      background: linear-gradient(135deg, #1a2332 0%, #0d1117 100%);
+      border-bottom: 1px solid var(--border); padding: 2.5rem 2rem; text-align: center;
+    }
+    header h1 {
+      margin: 0 0 0.5rem; font-size: 2rem; font-weight: 700;
+      background: linear-gradient(90deg, var(--accent), var(--accent2));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+    }
+    header p { margin: 0; color: var(--muted); max-width: 720px; margin-inline: auto; }
+    .sticky-nav {
+      position: sticky; top: 0; z-index: 100; background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+    nav.doc-nav {
+      background: var(--surface2); border-bottom: 1px solid var(--border);
+      padding: 0.55rem 1.25rem; display: flex; flex-wrap: wrap; gap: 0.35rem 0.5rem;
+      justify-content: center; align-items: center;
+    }
+    nav.doc-nav .doc-nav-label {
+      font-size: 0.7rem; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.08em; color: var(--muted); margin-right: 0.15rem;
+    }
+    nav.doc-nav a {
+      color: var(--muted); text-decoration: none; font-size: 0.76rem; font-weight: 500;
+      padding: 0.22rem 0.5rem; border-radius: 6px; border: 1px solid transparent; white-space: nowrap;
+    }
+    nav.doc-nav a:hover { color: var(--accent); background: var(--surface); border-color: var(--border); }
+    nav.doc-nav a[aria-current="page"] {
+      color: var(--text); background: var(--surface); border-color: var(--accent); font-weight: 600;
+    }
+    nav.page-toc {
+      padding: 0.65rem 1.25rem; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; justify-content: center;
+    }
+    nav.page-toc a { color: var(--accent); text-decoration: none; font-size: 0.86rem; font-weight: 500; }
+    nav.page-toc a:hover { text-decoration: underline; }
+    main { max-width: 820px; margin: 0 auto; padding: 2rem 1.5rem 4rem; }
+    section { margin-bottom: 3rem; }
+    h2 {
+      font-size: 1.55rem; margin: 0 0 1rem; padding-bottom: 0.5rem;
+      border-bottom: 2px solid var(--accent);
+    }
+    h3 {
+      font-size: 1.1rem; margin: 2rem 0 0.6rem; color: var(--accent);
+    }
+    p { margin: 0.75rem 0; }
+    ul, ol { margin: 0.75rem 0; padding-left: 1.4rem; }
+    li { margin: 0.35rem 0; }
+    .summary {
+      background: var(--surface); border: 1px solid var(--accent2);
+      border-radius: 10px; padding: 1.25rem 1.5rem; margin: 1.5rem 0;
+      font-size: 1.05rem; line-height: 1.6;
+    }
+    .summary strong { color: var(--accent2); }
+    .flow, pre.flow {
+      background: var(--code-bg); border: 1px solid var(--border);
+      border-radius: 8px; padding: 1.1rem 1.25rem; overflow-x: auto;
+      font-family: "SF Mono", Consolas, monospace; font-size: 0.82rem;
+      line-height: 1.45; color: #c9d1d9; margin: 1rem 0; white-space: pre;
+    }
+    table {
+      width: 100%; border-collapse: collapse; margin: 1rem 0;
+      font-size: 0.92rem;
+    }
+    th, td {
+      border: 1px solid var(--border); padding: 0.65rem 0.85rem;
+      text-align: left; vertical-align: top;
+    }
+    th { background: var(--surface2); color: var(--accent); }
+    tr:nth-child(even) td { background: rgba(255,255,255,0.02); }
+    footer {
+      text-align: center; padding: 2rem; color: var(--muted);
+      font-size: 0.85rem; border-top: 1px solid var(--border);
+    }
+  </style>
 </head>
 <body>
+
+<header>
+  <h1>Cost Governance</h1>
+  <p>Cost Governance helps organizations control AI spending by enforcing a monthly budget for every request.</p>
+</header>
+
 <div class="sticky-nav">
   <nav class="doc-nav" aria-label="Workflow documentation">
     <span class="doc-nav-label">Docs</span>
@@ -39,29 +114,31 @@ th{background:#e5e7eb}
     <a href="011_responsesApi.html">Responses API</a>
     <a href="012_monitorRuntimeLogging.html">Monitor Runtime Logging</a>
   </nav>
+  <nav class="page-toc" aria-label="Page contents">
+    <a href="#overview">Overview</a>
+    <a href="#architecture">Architecture</a>
+    <a href="#lifecycle">Request Lifecycle</a>
+    <a href="#policies">Policies</a>
+    <a href="#monthly-spend">Monthly Spend</a>
+    <a href="#database">Database</a>
+    <a href="#dashboard">Dashboard</a>
+    <a href="#summary">Summary</a>
+  </nav>
 </div>
-<aside>
-<h2>Contents</h2>
-<a href="#intro">Introduction</a>
-<a href="#architecture">Architecture</a>
-<a href="#flow">Complete Flow</a>
-<a href="#policies">Policies</a>
-<a href="#spend">Monthly Spend</a>
-<a href="#db">Database</a>
-<a href="#dashboard">Dashboard</a>
-<a href="#examples">Worked Examples</a>
-<a href="#edge">Edge Cases</a>
-<a href="#design">Design Decisions</a>
-</aside>
+
 <main>
-<h1 id="intro">Cost Governance – Complete Engineering Documentation</h1>
-<p>This document explains the complete Cost Governance subsystem from configuration through runtime enforcement, spend tracking, alerts, dashboard integration, database design and operational behavior.</p>
 
-<h2 id="architecture">1. Architecture Overview</h2>
-<p>Cost Governance allows every organization to define a monthly AI budget. Before every AI request the gateway checks the current spend and decides whether to continue, block, or reroute the request.</p>
+<section id="overview">
+  <h2>Cost Governance</h2>
+  <p>Administrators can define a monthly budget and choose what should happen when that budget is reached.</p>
+  <p>The gateway checks the current monthly spend before sending a request to an AI provider, then tracks the actual cost after the request completes.</p>
+</section>
 
-<pre>
-Admin sets Budget
+<section id="architecture">
+  <h2>1. Architecture Overview</h2>
+  <p>Every organization can configure a monthly AI budget. During each request, the gateway checks the organization's current spend and decides whether to allow the request, block it, or use a cheaper model.</p>
+
+  <pre class="flow">Admin sets Budget
         ↓
 User sends request
         ↓
@@ -78,12 +155,23 @@ Calculate actual cost
         ↓
 Update monthly spend
         ↓
-Send threshold emails (80%, 90%, 100%)
-</pre>
+Send threshold emails (80%, 90%, 100%)</pre>
 
-<h2 id="flow">2. Complete Request Lifecycle</h2>
-<pre>
-1. User sends request
+  <p>In short:</p>
+  <ul>
+    <li>Check the current monthly spend.</li>
+    <li>Apply the selected budget policy if needed.</li>
+    <li>Record the actual cost after the request finishes.</li>
+    <li>Update the monthly spend.</li>
+    <li>Send alerts when spending reaches configured thresholds.</li>
+  </ul>
+</section>
+
+<section id="lifecycle">
+  <h2>2. Request Lifecycle</h2>
+  <p>Cost Governance runs automatically as part of every AI request.</p>
+
+  <pre class="flow">1. User sends request
         ↓
 2. Authentication
         ↓
@@ -107,20 +195,24 @@ Send threshold emails (80%, 90%, 100%)
       ↓
 10. Send alerts if needed
       ↓
-11. Store request logs
-</pre>
+11. Store request logs</pre>
 
-<h2 id="policies">3. Budget Enforcement Policies</h2>
-<table>
-<tr><th>Policy</th><th>Behavior</th></tr>
-<tr><td>Notify Only</td><td>Request continues. Email administrators when thresholds are crossed.</td></tr>
-<tr><td>Hard Stop</td><td>Gateway immediately returns HTTP 403 Budget Exceeded before calling the provider.</td></tr>
-<tr><td>Fallback Model</td><td>Gateway swaps the requested expensive model for the configured cheaper fallback model.</td></tr>
-</table>
+  <p>This design keeps request latency low because spend updates and email notifications happen in the background after the response has already been returned to the user.</p>
+</section>
 
-<h3>Notify Only</h3>
-<pre>
-Budget = $100
+<section id="policies">
+  <h2>3. Budget Enforcement Policies</h2>
+  <p>When the monthly budget is reached, the gateway follows the policy selected by the administrator.</p>
+
+  <table>
+    <tr><th>Policy</th><th>What Happens</th></tr>
+    <tr><td><strong>Notify Only</strong></td><td>Allow the request and send budget alert emails.</td></tr>
+    <tr><td><strong>Hard Stop</strong></td><td>Reject the request before contacting the AI provider.</td></tr>
+    <tr><td><strong>Fallback Model</strong></td><td>Automatically switch to a cheaper model and continue the request.</td></tr>
+  </table>
+
+  <h3>Notify Only</h3>
+  <pre class="flow">Budget = $100
 Current Spend = $101
 
 ↓
@@ -133,12 +225,11 @@ Email Sent
 
 ↓
 
-Spend Updated
-</pre>
+Spend Updated</pre>
+  <p>The request continues normally, but administrators are notified that the budget has been exceeded.</p>
 
-<h3>Hard Stop</h3>
-<pre>
-Budget = $100
+  <h3>Hard Stop</h3>
+  <pre class="flow">Budget = $100
 Current Spend = $101
 
 ↓
@@ -151,12 +242,11 @@ Provider Never Called
 
 ↓
 
-Spend Not Updated
-</pre>
+Spend Not Updated</pre>
+  <p>The request is rejected immediately, so no provider cost is incurred.</p>
 
-<h3>Fallback Model</h3>
-<pre>
-Budget = $100
+  <h3>Fallback Model</h3>
+  <pre class="flow">Budget = $100
 Current Spend = $101
 
 ↓
@@ -173,13 +263,16 @@ Request Continues
 
 ↓
 
-Spend Updated Using Fallback Model Cost
-</pre>
+Spend Updated Using Fallback Model Cost</pre>
+  <p>Instead of blocking the request, the gateway automatically routes it to the configured fallback model.</p>
+</section>
 
-<h2 id="spend">4. Monthly Spend Tracking</h2>
-<p>The gateway reads the current spend before routing, but writes new spend only after the provider successfully responds because only then is the real cost known.</p>
-<pre>
-Current Spend = $80
+<section id="monthly-spend">
+  <h2>4. Monthly Spend Tracking</h2>
+  <p>The gateway checks the current spend <strong>before</strong> the request is sent.</p>
+  <p>However, it updates the spend <strong>after</strong> the provider responds because only then is the actual cost known.</p>
+
+  <pre class="flow">Current Spend = $80
 Budget = $100
 
 ↓
@@ -192,64 +285,75 @@ Actual Cost = $25
 
 ↓
 
-New Spend = $105
-</pre>
+New Spend = $105</pre>
 
-<div class="callout">
-<strong>Important:</strong> The request that crosses the limit is allowed because its cost is unknown until it finishes. The next request sees the updated spend and enforcement begins.
-</div>
+  <h3>Why does this happen?</h3>
+  <p>The gateway cannot know the final cost before the AI model generates its response.</p>
+  <p>As a result, the request that crosses the budget limit is still allowed.</p>
 
-<h2 id="db">5. Database Design</h2>
-<table>
-<tr><th>Table</th><th>Purpose</th></tr>
-<tr><td>org_budgets</td><td>Configuration (budget, thresholds, policy, fallback model)</td></tr>
-<tr><td>budget_periods</td><td>Running monthly spend used for fast enforcement</td></tr>
-<tr><td>budget_actions</td><td>Audit trail (alerts, blocks, fallback)</td></tr>
-<tr><td>request_logs</td><td>Historical source of truth for every request</td></tr>
-</table>
+  <pre class="flow">Request #3
+Spend Before = $80
+Cost = $25
 
-<h2 id="dashboard">6. Dashboard</h2>
-<ul>
-<li>Configure monthly budget</li>
-<li>Select enforcement policy</li>
-<li>View current spend</li>
-<li>View forecast</li>
-<li>View billing history</li>
-<li>Review alerts and actions</li>
-</ul>
+↓
 
-<h2 id="examples">7. Worked Timeline Example</h2>
-<table>
-<tr><th>Request</th><th>Spend Before</th><th>Cost</th><th>Spend After</th><th>Result</th></tr>
-<tr><td>1</td><td>$0</td><td>$30</td><td>$30</td><td>Allowed</td></tr>
-<tr><td>2</td><td>$30</td><td>$50</td><td>$80</td><td>Allowed</td></tr>
-<tr><td>3</td><td>$80</td><td>$25</td><td>$105</td><td>Allowed (tipping request)</td></tr>
-<tr><td>4</td><td>$105</td><td>-</td><td>$105</td><td>Blocked / Fallback / Notify depending on policy</td></tr>
-</table>
+New Spend = $105</pre>
+  <p>The next request will see the updated spend and the configured budget policy will be applied.</p>
+</section>
 
-<h2 id="edge">8. Edge Cases</h2>
-<ul>
-<li>Budget disabled → feature skipped.</li>
-<li>Provider failure → no spend added.</li>
-<li>Hard stop before provider → no spend.</li>
-<li>Output guardrail after provider → spend recorded because provider billed.</li>
-<li>Month rollover automatically creates a new monthly row.</li>
-<li>Database read failure fails open.</li>
-</ul>
+<section id="database">
+  <h2>5. Database Design</h2>
+  <p>Cost Governance uses four database tables.</p>
 
-<h2 id="design">9. Key Design Decisions</h2>
-<ul>
-<li>Use actual cost instead of estimated cost.</li>
-<li>Background writes reduce API latency.</li>
-<li>Single-row lookup instead of summing request history.</li>
-<li>Atomic database RPC prevents race conditions.</li>
-<li>UTC months ensure consistent billing.</li>
-</ul>
+  <table>
+    <tr><th>Table</th><th>Purpose</th></tr>
+    <tr><td><strong>org_budgets</strong></td><td>Stores budget configuration, thresholds, policy, and fallback model.</td></tr>
+    <tr><td><strong>budget_periods</strong></td><td>Stores the current monthly spend for fast budget checks.</td></tr>
+    <tr><td><strong>budget_actions</strong></td><td>Records alerts, blocked requests, and fallback actions.</td></tr>
+    <tr><td><strong>request_logs</strong></td><td>Stores every request and its actual cost for historical reporting.</td></tr>
+  </table>
 
-<div class="callout">
-<h3>Final Summary</h3>
-<p>Cost Governance continuously protects organizations from unexpected AI costs by combining fast runtime budget enforcement, background spend tracking, threshold alerts, dashboard visibility, and reliable audit history while keeping request latency low.</p>
-</div>
+  <p>This design allows the gateway to perform budget checks using a single database lookup instead of calculating totals from the full request history.</p>
+</section>
+
+<section id="dashboard">
+  <h2>6. Dashboard</h2>
+  <p>Administrators can manage Cost Governance from the dashboard.</p>
+  <p>They can:</p>
+  <ul>
+    <li>Configure monthly budgets</li>
+    <li>Choose the enforcement policy</li>
+    <li>View current monthly spend</li>
+    <li>View cost forecasts</li>
+    <li>Review billing history</li>
+    <li>See budget alerts and actions</li>
+  </ul>
+</section>
+
+<section id="summary">
+  <h2>Summary</h2>
+  <div class="summary">
+    <p>Cost Governance helps organizations control AI spending without slowing down requests.</p>
+    <p>For every request, the gateway:</p>
+    <ol>
+      <li>Checks the current monthly spend.</li>
+      <li>Applies the configured budget policy when needed.</li>
+      <li>Sends the request to the AI provider if allowed.</li>
+      <li>Calculates the actual request cost.</li>
+      <li>Updates the monthly spend in the background.</li>
+      <li>Sends budget alerts when spending reaches configured thresholds.</li>
+      <li>Records all activity for reporting and auditing.</li>
+    </ol>
+    <p>This approach provides accurate cost tracking, fast runtime enforcement, low request latency, and complete visibility into AI spending.</p>
+  </div>
+</section>
+
 </main>
+
+<footer>
+  AI Gateway — Cost Governance &nbsp;·&nbsp;
+  <a href="002_gatewayFlow.html" style="color:var(--accent)">Backend Flow Guide</a>
+</footer>
+
 </body>
 </html>
