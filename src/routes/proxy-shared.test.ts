@@ -11,6 +11,7 @@ import {
   pickMetadata,
   resolvePerAttemptTimeoutMs,
   resolveTotalTimeoutMs,
+  stripGatewayMetadata,
 } from "./proxy-shared";
 import type { OpenAIShapedRequest } from "../providers/types";
 
@@ -216,5 +217,63 @@ describe("pickMetadata", () => {
     expect(pickMetadata(req(undefined))).toBeUndefined();
     expect(pickMetadata(req("nope"))).toBeUndefined();
     expect(pickMetadata(req([{ env: "production" }]))).toBeUndefined();
+  });
+});
+
+// ---- stripGatewayMetadata (gateway-only metadata removed before forwarding) --
+
+describe("stripGatewayMetadata", () => {
+  // Build a request whose only relevant field is `metadata`.
+  function req(metadata: unknown): OpenAIShapedRequest {
+    return { model: "gpt-4o", metadata } as OpenAIShapedRequest;
+  }
+
+  it("drops the metadata field entirely when only gateway-only keys are present", () => {
+    const out = stripGatewayMetadata(
+      req({ env: "production", feature: "chatbot", customer_user_id: "usr_1" }),
+    );
+    expect("metadata" in out).toBe(false);
+  });
+
+  it("removes gateway-only keys but forwards remaining user-defined keys", () => {
+    const out = stripGatewayMetadata(
+      req({
+        env: "production",
+        feature: "chatbot",
+        customer_user_id: "usr_1",
+        tenant: "acme",
+        experiment: "v2",
+      }),
+    );
+    expect(out.metadata).toEqual({ tenant: "acme", experiment: "v2" });
+  });
+
+  it("forwards metadata unchanged when it contains only user-defined keys", () => {
+    const out = stripGatewayMetadata(req({ tenant: "acme", experiment: "v2" }));
+    expect(out.metadata).toEqual({ tenant: "acme", experiment: "v2" });
+  });
+
+  it("never sets store implicitly", () => {
+    const out = stripGatewayMetadata(req({ tenant: "acme" }));
+    expect("store" in out).toBe(false);
+  });
+
+  it("does not mutate the caller's original body or metadata object", () => {
+    const original = req({ env: "production", tenant: "acme" });
+    const out = stripGatewayMetadata(original);
+    // Original is preserved verbatim for the audit log; the returned body is new.
+    expect(original.metadata).toEqual({ env: "production", tenant: "acme" });
+    expect(out).not.toBe(original);
+    expect(out.metadata).not.toBe(original.metadata);
+    expect(out.metadata).toEqual({ tenant: "acme" });
+  });
+
+  it("leaves the body untouched when metadata is missing, not an object, or an array", () => {
+    const missing = req(undefined);
+    expect(stripGatewayMetadata(missing)).toBe(missing);
+    const str = req("nope");
+    expect(stripGatewayMetadata(str)).toBe(str);
+    const arr = req([{ env: "production" }]);
+    expect(stripGatewayMetadata(arr)).toBe(arr);
   });
 });

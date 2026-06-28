@@ -25,6 +25,7 @@ import {
   forwardObservabilityHeaders,
   pickForwardedHeaders,
   pickMetadata,
+  stripGatewayMetadata,
   guardrailBlockResponse,
   blockingViolation,
 } from "./proxy-shared";
@@ -139,10 +140,14 @@ router.post(
     );
     const canonicalModel = typeof cleanBody.model === "string" ? cleanBody.model : "unknown";
     const isStreaming = cleanBody.stream === true;
-    // Caller tags for cost-attribution / tracing. OpenAI's Responses API
-    // natively supports `metadata`, so it's left on the forwarded body; we only
-    // read it here for our own request_logs row.
+    // Caller tags for cost-attribution / tracing. The gateway-only keys (env,
+    // feature, customer_user_id) are persisted to request_logs here, then
+    // stripped from the body so they're never forwarded upstream. Any other
+    // user-defined metadata keys are forwarded to the Responses API unchanged;
+    // if none remain the `metadata` field is dropped. pickMetadata MUST run
+    // before the strip.
     const metadata = pickMetadata(cleanBody);
+    cleanBody = stripGatewayMetadata(cleanBody);
 
     log.info("request", "Request received", {
       authType: req.gateway!.authType,
