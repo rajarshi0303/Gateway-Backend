@@ -1,0 +1,997 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Monitor Runtime Logging — AI Gateway Documentation</title>
+  <style>
+    :root {
+      --bg: #0f1419; --surface: #1a2332; --surface2: #243044;
+      --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff;
+      --accent2: #3fb950; --border: #30363d; --code-bg: #161b22;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.65; font-size: 16px;
+    }
+    header {
+      background: linear-gradient(135deg, #1a2332 0%, #0d1117 100%);
+      border-bottom: 1px solid var(--border); padding: 2.5rem 2rem; text-align: center;
+    }
+    header h1 {
+      margin: 0 0 0.5rem; font-size: 2rem; font-weight: 700;
+      background: linear-gradient(90deg, var(--accent), var(--accent2));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+    }
+    header p { margin: 0; color: var(--muted); max-width: 720px; margin-inline: auto; }
+    .sticky-nav {
+      position: sticky; top: 0; z-index: 100; background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+    nav.doc-nav {
+      background: var(--surface2); border-bottom: 1px solid var(--border);
+      padding: 0.55rem 1.25rem; display: flex; flex-wrap: wrap; gap: 0.35rem 0.5rem;
+      justify-content: center; align-items: center;
+    }
+    nav.doc-nav .doc-nav-label {
+      font-size: 0.7rem; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.08em; color: var(--muted); margin-right: 0.15rem;
+    }
+    nav.doc-nav a {
+      color: var(--muted); text-decoration: none; font-size: 0.76rem; font-weight: 500;
+      padding: 0.22rem 0.5rem; border-radius: 6px; border: 1px solid transparent; white-space: nowrap;
+    }
+    nav.doc-nav a:hover { color: var(--accent); background: var(--surface); border-color: var(--border); }
+    nav.doc-nav a[aria-current="page"] {
+      color: var(--text); background: var(--surface); border-color: var(--accent); font-weight: 600;
+    }
+    nav.page-toc {
+      padding: 0.65rem 1.25rem; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; justify-content: center;
+    }
+    nav.page-toc a { color: var(--accent); text-decoration: none; font-size: 0.86rem; font-weight: 500; }
+    nav.page-toc a:hover { text-decoration: underline; }
+    main { max-width: 820px; margin: 0 auto; padding: 2rem 1.5rem 4rem; }
+    section { margin-bottom: 3rem; }
+    h2 {
+      font-size: 1.55rem; margin: 0 0 1rem; padding-bottom: 0.5rem;
+      border-bottom: 2px solid var(--accent);
+    }
+    h3 {
+      font-size: 1.1rem; margin: 2rem 0 0.6rem; color: var(--accent);
+    }
+    h4 { font-size: 1rem; margin: 1.5rem 0 0.5rem; color: var(--muted); }
+    p { margin: 0.75rem 0; }
+    ul, ol { margin: 0.75rem 0; padding-left: 1.4rem; }
+    li { margin: 0.35rem 0; }
+    .flow, pre.flow {
+      background: var(--code-bg); border: 1px solid var(--border);
+      border-radius: 8px; padding: 1.1rem 1.25rem; overflow-x: auto;
+      font-family: "SF Mono", Consolas, monospace; font-size: 0.82rem;
+      line-height: 1.45; color: #c9d1d9; margin: 1rem 0; white-space: pre;
+    }
+    code {
+      font-family: "SF Mono", Consolas, monospace; font-size: 0.88em;
+      background: var(--code-bg); padding: 0.12em 0.35em; border-radius: 4px; color: #79c0ff;
+    }
+    pre code { background: none; padding: 0; color: #c9d1d9; }
+    pre:not(.flow) {
+      background: var(--code-bg); border: 1px solid var(--border);
+      border-radius: 8px; padding: 1rem 1.15rem; overflow-x: auto;
+      font-size: 0.84rem; line-height: 1.5; margin: 0.75rem 0;
+    }
+    .callout {
+      background: var(--surface); border-left: 4px solid var(--accent2);
+      padding: 0.85rem 1.15rem; margin: 1rem 0; border-radius: 0 8px 8px 0;
+      font-size: 0.93rem;
+    }
+    .callout.warn { border-left-color: #d29922; }
+    table {
+      width: 100%; border-collapse: collapse; margin: 1rem 0;
+      font-size: 0.92rem;
+    }
+    th, td {
+      border: 1px solid var(--border); padding: 0.65rem 0.85rem;
+      text-align: left; vertical-align: top;
+    }
+    th { background: var(--surface2); color: var(--accent); }
+    tr:nth-child(even) td { background: rgba(255,255,255,0.02); }
+    footer {
+      text-align: center; padding: 2rem; color: var(--muted);
+      font-size: 0.85rem; border-top: 1px solid var(--border);
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>Monitor Runtime Logging</h1>
+  <p>How the gateway records every proxied request — live structured traces, durable database rows, and optional full-body audit capture.</p>
+</header>
+
+<div class="sticky-nav">
+  <nav class="doc-nav" aria-label="Workflow documentation">
+    <span class="doc-nav-label">Docs</span>
+    <a href="001_backendFeatures.html">Features</a>
+    <a href="002_gatewayFlow.html">Gateway Flow</a>
+    <a href="003_guardrailsEngine.html">Guardrails</a>
+    <a href="004_intelligentRouting.html">Routing</a>
+    <a href="005_reliabilityEngine.html">Reliability</a>
+    <a href="006_costCalculation.html">Cost Calc</a>
+    <a href="008_costGovernance.html">Cost Gov</a>
+    <a href="009_costForecast.html">Forecast</a>
+    <a href="010_pricingSyncSystem.html">Pricing Sync</a>
+    <a href="011_responsesApi.html">Responses API</a>
+    <a href="012_monitorRuntimeLogging.html" aria-current="page">Monitor Runtime Logging</a>
+  </nav>
+  <nav class="page-toc" aria-label="Page contents">
+    <a href="#overview">Overview</a>
+    <a href="#architecture">Architecture</a>
+    <a href="#lifecycle">Request Lifecycle</a>
+    <a href="#structured">Structured Logging</a>
+    <a href="#database-logging">Database Logging</a>
+    <a href="#request-ids">Request IDs</a>
+    <a href="#payloads">Payload Logging</a>
+    <a href="#guardrails">Guardrail Logging</a>
+    <a href="#background">Background Logging</a>
+    <a href="#tables">Database Tables</a>
+    <a href="#analytics">Analytics</a>
+    <a href="#guarantees">Reliability Guarantees</a>
+    <a href="#implementation">Implementation Notes</a>
+    <a href="#summary">Summary</a>
+  </nav>
+</div>
+
+<main>
+
+<!-- OVERVIEW -->
+<section id="overview">
+  <h2>Logging System</h2>
+  <p>
+    The logging system records every proxied AI request in two complementary ways.
+    It writes a real-time, step-by-step trace to stdout for operations and debugging,
+    and it persists durable rows to Postgres for billing, analytics, and optional audit.
+    Every request receives a single gateway request ID (<code>req_…</code>) that ties both layers together.
+    All database writes happen after the client response is sent, so logging never blocks or breaks the AI call.
+  </p>
+  <p><strong>What you get:</strong></p>
+  <ul>
+    <li><strong>Live observability</strong> — grep one request ID in server logs to reconstruct the full journey.</li>
+    <li><strong>Billing and analytics</strong> — token counts, cost, latency, and errors stored in <code>request_logs</code>.</li>
+    <li><strong>Optional audit capture</strong> — full request/response bodies when the org explicitly opts in.</li>
+    <li><strong>Guardrail audit trail</strong> — redacted violation records linked to the same request ID.</li>
+    <li><strong>Zero impact on latency</strong> — persistence is fire-and-forget after the response is flushed.</li>
+  </ul>
+</section>
+
+<!-- ARCHITECTURE -->
+<section id="architecture">
+  <h2>Architecture Overview</h2>
+  <p>
+    The system is deliberately split into two layers.
+    Layer 1 gives you immediate, greppable traces during the request.
+    Layer 2 gives you durable records for dashboards, billing, and compliance.
+  </p>
+
+  <pre class="flow">                    ┌─────────────────────────────────────┐
+                    │         Incoming Gateway Request       │
+                    └──────────────────┬──────────────────┘
+                                       │
+              Mint req_&lt;uuid&gt; + x-gateway-request-id header
+                                       │
+           ┌───────────────────────────┴───────────────────────────┐
+           │                                                       │
+           ▼                                                       ▼
+  Layer 1: STRUCTURED LOGS                              Layer 2: PERSISTENCE
+  (src/lib/logger.ts → stdout)                          (src/logging/*.ts → Supabase)
+           │                                                       │
+           │  Real-time, greppable trace                         │  Durable rows for
+           │  of every step, decision,                           │  billing, dashboard,
+           │  retry, fallback, error                             │  audit, compliance
+           │                                                       │
+           ▼                                                       ▼
+  Dev:  [org:…][req:…][step] INFO msg — fields…        request_logs (+ optional payloads)
+  Prod: {"level","org","req","step","msg",…}           guardrail_violations</pre>
+
+  <h3>Layer 1 — Structured Logs</h3>
+  <p>
+    Structured logs are written synchronously on the hot path throughout the request lifecycle.
+    They capture every step — auth, guardrails, routing, upstream calls, retries, fallbacks, and errors —
+    as they happen. Output goes to stdout in a format that depends on environment.
+  </p>
+  <p>
+    If structured logging fails internally, the error is swallowed. It never throws and never affects the caller's response.
+  </p>
+
+  <h3>Layer 2 — Database Logs</h3>
+  <p>
+    Database logs are written asynchronously after the client receives its response.
+    They store the outcome of each request — tokens, cost, latency, status, and metadata —
+    in Postgres for billing, analytics, and optional audit.
+  </p>
+  <p>
+    Database writes are best-effort. If Supabase is slow or unavailable, the error is logged to stdout but never returned to the client.
+  </p>
+
+  <table>
+    <tr><th>Layer</th><th>Purpose</th><th>When written</th><th>Failure behavior</th></tr>
+    <tr>
+      <td><strong>Structured logs</strong></td>
+      <td>Reconstruct the full request journey from server logs alone</td>
+      <td>Throughout the request lifecycle (sync, on the hot path)</td>
+      <td>Never throws; swallowed internally</td>
+    </tr>
+    <tr>
+      <td><strong><code>request_logs</code></strong></td>
+      <td>One analytics/billing row per terminal (or failover) outcome</td>
+      <td>After response sent — fire-and-forget via <code>logRequestInBackground</code></td>
+      <td>Best-effort; DB errors logged to stdout, never returned to client</td>
+    </tr>
+    <tr>
+      <td><strong><code>request_log_payloads</code></strong></td>
+      <td>Full request/response bodies for debugging (org opt-in)</td>
+      <td>Second insert after <code>request_logs</code> row, same background path</td>
+      <td>Best-effort; separate table so payloads can be purged independently</td>
+    </tr>
+    <tr>
+      <td><strong><code>guardrail_violations</code></strong></td>
+      <td>Audit trail of detect/warn/mask/block actions</td>
+      <td>When guardrails fire — background insert</td>
+      <td>Best-effort; redacted reasons only (no raw PII/content)</td>
+    </tr>
+  </table>
+
+  <div class="callout">
+    <strong>Core invariant:</strong> Logging never fails the user's request. This is the single intentional exception to the repo's "never swallow errors" rule.
+  </div>
+</section>
+
+<!-- REQUEST LIFECYCLE -->
+<section id="lifecycle">
+  <h2>Request Lifecycle</h2>
+  <p>
+    Every proxied request follows the same logging path from entry to persistence.
+    Structured logs are written at each step. Database rows are written only at terminal outcomes.
+  </p>
+
+  <pre class="flow">Client
+  ↓
+Generate Request ID
+  ↓
+Authentication
+  ↓
+Guardrails
+  ↓
+Routing
+  ↓
+Provider (upstream)
+  ↓
+Return Response
+  ↓
+Background Logging</pre>
+
+  <h3>Step-by-step</h3>
+
+  <h4>1. Authentication</h4>
+  <p>
+    <code>requireGatewayAuth</code> validates the caller via a gateway API key (<code>ag_live_…</code>) or Clerk session.
+    On success, it populates <code>req.gateway { orgId, userId, authType }</code>.
+    Auth rejections emit a structured <code>[auth] WARN</code> line but do not create a <code>request_logs</code> row.
+  </p>
+
+  <h4>2. Generate Request ID</h4>
+  <p>
+    At route entry, the handler mints <code>requestId = req_&lt;uuid&gt;</code> and sets the
+    <code>x-gateway-request-id</code> response header. A per-request logger is created with
+    <code>createRequestLogger({ org, req })</code> and emits <code>[request] INFO Request received</code>.
+  </p>
+
+  <h4>3. Concurrent config reads</h4>
+  <p>
+    Three non-blocking lookups are kicked off immediately (they do not delay the response):
+  </p>
+  <ul>
+    <li><code>logPayloadsPromise = getOrgLogPayloads(orgId)</code> — 60s cache, fails closed → <code>false</code></li>
+    <li><code>guardrailsPromise = getActiveGuardrails(orgId)</code></li>
+    <li><code>budgetPromise = getActiveBudget(orgId)</code></li>
+  </ul>
+  <p>
+    Caller metadata is extracted via <code>pickMetadata(body)</code> — only <code>env</code>, <code>feature</code>, and <code>customer_user_id</code> are retained.
+  </p>
+
+  <h4>4. Guardrails</h4>
+  <p>
+    Safety and usage guardrails run before any upstream call.
+    Blocks emit structured <code>[guardrail]</code> lines and a terminal <code>request_logs</code> row with zero tokens.
+    Violations are also written to <code>guardrail_violations</code> in the background.
+  </p>
+
+  <h4>5. Routing</h4>
+  <p>
+    Intelligent routing (<code>model: "auto"</code>) and cost-aware routing decisions emit structured <code>[routing]</code> and <code>[cost-routing]</code> lines.
+    Budget enforcement emits <code>[budget]</code> lines; hard-stops return 403 with a terminal log row.
+  </p>
+
+  <h4>6. Provider (upstream)</h4>
+  <p>
+    <code>executeWithFallback</code> calls the provider via <code>fetchWithRetry</code>.
+    Structured logs cover <code>[upstream]</code>, <code>[retry]</code>, <code>[fallback]</code>, <code>[rate-limit]</code>, and <code>[stream]</code> events.
+    Intermediate failover failures write a zero-token <code>request_logs</code> row immediately.
+    The terminal attempt forwards the response to the client first.
+  </p>
+
+  <h4>7. Return Response</h4>
+  <p>
+    The client always receives the response before any database write starts.
+    Cost is computed and injected into the API response (<code>usage.cost_usd</code>) before the response is sent.
+  </p>
+
+  <h4>8. Background Logging</h4>
+  <p>
+    After the response is flushed:
+  </p>
+  <ol>
+    <li><code>await logPayloadsPromise</code> — payload flag is resolved only now, never earlier</li>
+    <li><code>logRequestInBackground({ … full RequestLogEntry … })</code> — schedules the DB write</li>
+    <li><code>log.info("request", "Request completed" | "Request failed")</code> — terminal structured line</li>
+  </ol>
+  <p>
+    The background task inserts into <code>request_logs</code>, then optionally into <code>request_log_payloads</code>.
+  </p>
+
+  <div class="callout warn">
+    <strong>Ordering matters:</strong> The client always receives the response before any DB write starts. Payload flag lookup is kicked off at entry but awaited only at terminal log sites.
+  </div>
+
+  <h3>Detailed workflow (chat completions)</h3>
+  <pre class="flow">1. AUTH
+   requireGatewayAuth → req.gateway { orgId, userId, authType }
+
+2. REQUEST ENTRY (openai-proxy.route.ts)
+   t0 = Date.now()
+   requestId = req_&lt;uuid&gt;
+   res.setHeader("x-gateway-request-id", requestId)
+   log = createRequestLogger({ org, req })
+   log.info("request", "Request received", …)
+
+3. CONCURRENT CONFIG READS (non-blocking kickoff)
+   logPayloadsPromise  = getOrgLogPayloads(orgId)     ← 60s cache, fails closed → false
+   guardrailsPromise   = getActiveGuardrails(orgId)
+   budgetPromise       = getActiveBudget(orgId)
+   metadata            = pickMetadata(body)           ← env, feature, customer_user_id
+
+4. ENFORCEMENT PHASES (structured logs only until terminal)
+   Safety guardrails → Budget check → Intelligent routing → Cost-aware routing
+   Usage guardrails  → Build fallback attempt list
+
+5. UPSTREAM (executeWithFallback)
+   Structured: [upstream], [retry], [fallback], [rate-limit], [stream]
+   Intermediate failures → logRequestInBackground (zero tokens, status=error)
+   Terminal attempt → forward response to client FIRST
+
+6. TERMINAL LOG (after response flushed)
+   await logPayloadsPromise   ← only now, never delays response
+   logRequestInBackground({ … full RequestLogEntry … })
+   log.info("request", "Request completed" | "Request failed")
+
+7. BACKGROUND PERSISTENCE (runBackgroundTask)
+   logRequest() → INSERT request_logs
+              → INSERT request_log_payloads (if bodies present)</pre>
+</section>
+
+<!-- STRUCTURED LOGGING -->
+<section id="structured">
+  <h2>Structured Logging</h2>
+
+  <h3>What it is</h3>
+  <p>
+    Structured logging is Layer 1 of the system.
+    <code>src/lib/logger.ts</code> is a tiny wrapper over <code>console</code> with no external dependency.
+    Every log line includes a fixed vocabulary step tag, a message, and scalar metadata fields.
+  </p>
+
+  <h3>Why it exists</h3>
+  <p>
+    Structured logs let operators reconstruct the full request journey from server stdout alone —
+    without querying the database. In production, one JSON object per line integrates with Datadog, CloudWatch, or Loki.
+  </p>
+
+  <h3>Where it is used</h3>
+  <p>
+    Structured logs are emitted throughout the hot path: route entry, auth, guardrails, budget, routing,
+    upstream calls, retries, fallbacks, streaming, cost calculation, and background task events.
+    They are the sole trace for endpoints that do not write <code>request_logs</code> rows (for example, <code>GET /openai/v1/models</code>).
+  </p>
+
+  <h3>Logger factories</h3>
+  <p>Two factories cover the two common contexts:</p>
+  <pre><code>// Per-request (hot path): org + req bound into every line
+const log = createRequestLogger({ org: orgId, req: requestId });
+log.info("routing", "Selected route", { provider, model, goal });
+
+// Context-free (background jobs, startup, services)
+const log = createLogger();
+log.error("log", "Failed to write request_log", { error });</code></pre>
+
+  <h3>Development output</h3>
+  <p>Human-readable bracketed lines:</p>
+  <pre class="flow">[org:org_abc][req:req_xyz][upstream] INFO Provider responded — status=200 latencyMs=842</pre>
+
+  <h3>Production output</h3>
+  <p>One JSON object per line:</p>
+  <pre class="flow">{"level":"info","org":"org_abc","req":"req_xyz","step":"upstream","msg":"Provider responded","status":200,"latencyMs":842}</pre>
+
+  <h3>Guarantees</h3>
+  <ul>
+    <li><strong>Never throws</strong> — the emit path is wrapped and swallowed.</li>
+    <li><strong>Secret-safe</strong> — field names like <code>key</code>, <code>token</code>, <code>authorization</code> are dropped. Callers pass identifiers and metrics only.</li>
+    <li><strong>Scalar fields only</strong> — no nested objects in <code>fields</code>.</li>
+    <li><code>null</code> / <code>undefined</code> fields are omitted from output.</li>
+  </ul>
+
+  <h3>Step taxonomy</h3>
+  <p>Every structured log line uses one of these fixed step tags:</p>
+  <table>
+    <tr><th>Step tag</th><th>What it covers</th></tr>
+    <tr><td><code>request</code></td><td>Entry (<code>Request received</code>) and exactly one terminal line (<code>Request completed</code> / <code>Request failed</code>)</td></tr>
+    <tr><td><code>auth</code></td><td>Gateway-key / Clerk session rejections</td></tr>
+    <tr><td><code>guardrail</code></td><td>Safety, usage, output checks; mask/block outcomes</td></tr>
+    <tr><td><code>budget</code></td><td>Budget evaluation and enforcement (block, fallback)</td></tr>
+    <tr><td><code>routing</code></td><td>Intelligent routing (<code>model: "auto"</code>) decisions</td></tr>
+    <tr><td><code>cost-routing</code></td><td>Cost-aware model swap when over per-request limit</td></tr>
+    <tr><td><code>provider</code></td><td>Preflight failures (unknown model, missing key)</td></tr>
+    <tr><td><code>upstream</code></td><td>Provider HTTP call start and result</td></tr>
+    <tr><td><code>retry</code> / <code>fallback</code></td><td>HTTP retries and provider failover chain</td></tr>
+    <tr><td><code>rate-limit</code></td><td>429 / retry-after with limit/remaining snapshot</td></tr>
+    <tr><td><code>stream</code></td><td>Streaming lifecycle (truncation, mid-stream error, disconnect)</td></tr>
+    <tr><td><code>cost</code></td><td>Computed cost + token breakdown</td></tr>
+    <tr><td><code>log</code></td><td>Persistence write errors only (<code>request_logs</code>, payloads)</td></tr>
+    <tr><td><code>background</code> / <code>shutdown</code></td><td>Background task cap/drops; graceful drain on SIGTERM</td></tr>
+  </table>
+
+  <h3>Example — successful request</h3>
+  <pre class="flow">[request]  INFO Request received
+[routing]  INFO Selected route          ← only when model is "auto"
+[upstream] INFO Calling provider
+[upstream] INFO Provider responded
+[cost]     INFO Calculated cost
+[request]  INFO Request completed</pre>
+  <p>Guardrail, budget, retry, and fallback lines appear only when those features actually fire — not on every pass-through.</p>
+
+  <h3>Example — failed request</h3>
+  <p>On a pre-upstream guardrail block, you would see:</p>
+  <pre class="flow">[request]   INFO Request received
+[guardrail] WARN Guardrail blocked request
+[request]   INFO Request failed</pre>
+  <p>On an upstream timeout after retries:</p>
+  <pre class="flow">[request]   INFO Request received
+[upstream]  INFO Calling provider
+[retry]     WARN Retrying upstream call
+[upstream]  ERROR Provider timed out
+[request]   INFO Request failed</pre>
+</section>
+
+<!-- DATABASE LOGGING -->
+<section id="database-logging">
+  <h2>Database Logging</h2>
+
+  <h3>What <code>request_logs</code> is</h3>
+  <p>
+    <code>request_logs</code> is the durable analytics and billing table.
+    <code>src/logging/request-log.ts</code> writes one row per terminal (or intermediate failover) outcome.
+    The route builds a <code>RequestLogEntry</code> and calls <code>logRequestInBackground(entry)</code>.
+  </p>
+
+  <h3>When rows are written</h3>
+  <p>
+    Rows are written after the client response is flushed — never before.
+    Most paths write exactly one row. Failover chains may write additional intermediate rows (zero tokens, <code>status=error</code>) for each skipped or failed attempt.
+  </p>
+
+  <h3>Why logging happens after the response</h3>
+  <p>
+    Database inserts add latency and can fail under load.
+    By deferring all persistence until after the response is sent, the gateway guarantees that logging never blocks or breaks the AI call.
+    The payload opt-in flag (<code>getOrgLogPayloads</code>) is also awaited only at this point, so even the config lookup cannot delay the response.
+  </p>
+
+  <h3>What each row stores</h3>
+  <p>Each <code>request_logs</code> row captures the outcome across these categories:</p>
+
+  <table>
+    <tr><th>Category</th><th>Fields</th><th>Notes</th></tr>
+    <tr>
+      <td><strong>Identity</strong></td>
+      <td><code>clerk_org_id</code>, <code>clerk_user_id</code>, <code>gateway_request_id</code></td>
+      <td><code>user_id</code> is null for <code>ag_live_</code> API-key auth</td>
+    </tr>
+    <tr>
+      <td><strong>Model</strong></td>
+      <td><code>provider</code>, <code>model</code>, <code>requested_model</code></td>
+      <td>Resolved provider/model vs what the caller asked for</td>
+    </tr>
+    <tr>
+      <td><strong>Tokens</strong></td>
+      <td><code>input_tokens</code>, <code>output_tokens</code>, <code>total_tokens</code>, <code>cached_input_tokens</code>, <code>reasoning_tokens</code>, <code>cache_creation_input_tokens</code></td>
+      <td>Zero on pure error paths; reasoning is a subset of output (not double-billed)</td>
+    </tr>
+    <tr>
+      <td><strong>Cost</strong></td>
+      <td><code>cost_usd</code></td>
+      <td>See <a href="006_costCalculation.html">Cost Calculation</a>; null on pure failures with 0 tokens</td>
+    </tr>
+    <tr>
+      <td><strong>Timing</strong></td>
+      <td><code>started_at</code>, <code>latency_ms</code></td>
+      <td><code>latency_ms</code> = upstream/AI time only, not total gateway time; 0 on pre-upstream failures</td>
+    </tr>
+    <tr>
+      <td><strong>Status</strong></td>
+      <td><code>status</code> (<code>ok</code> / <code>error</code>), <code>error_message</code>, <code>error_type</code></td>
+      <td><code>error_type</code> normalized: <code>rate_limit</code>, <code>timeout</code>, <code>client_disconnect</code>, etc.</td>
+    </tr>
+    <tr>
+      <td><strong>Upstream</strong></td>
+      <td><code>provider_request_id</code>, <code>provider_status_code</code>, <code>rate_limit</code></td>
+      <td>From upstream headers; absent when no HTTP response (timeout, network)</td>
+    </tr>
+    <tr>
+      <td><strong>Attribution</strong></td>
+      <td><code>metadata</code> (JSONB)</td>
+      <td>Only <code>env</code>, <code>feature</code>, <code>customer_user_id</code> from caller's <code>metadata</code> field</td>
+    </tr>
+    <tr>
+      <td><strong>Reliability</strong></td>
+      <td><code>retry_count</code>, <code>retry_events</code></td>
+      <td>Per HTTP-level retries inside <code>fetchWithRetry</code></td>
+    </tr>
+    <tr>
+      <td><strong>Routing</strong></td>
+      <td><code>routing_goal</code>, <code>routing_reason</code></td>
+      <td>Populated when <code>model: "auto"</code> ran intelligent routing</td>
+    </tr>
+    <tr>
+      <td><strong>Budget</strong></td>
+      <td><code>budget_limit_usd</code>, <code>budget_usage_percent</code>, <code>budget_policy</code>, <code>budget_action</code></td>
+      <td>Only when cost governance is enabled for the org</td>
+    </tr>
+  </table>
+
+  <h3>Cost in the log row</h3>
+  <p>
+    The route computes <code>cost_usd</code> and injects it into the API response before sending.
+    The database stores exactly what the caller received.
+  </p>
+  <pre class="flow">Route computes cost_usd → injects into API response (usage.cost_usd)
+        │
+        ▼
+logRequestInBackground({ …, costUsd })   ← DB stores exactly what caller received
+        │
+        ▼ (if costUsd omitted — error / failover paths)
+logRequest() recalculates via calculateCostUsd() when status="ok" OR billable tokens &gt; 0</pre>
+  <p>Mid-stream errors after usage was captured still get a cost — the provider bills those tokens.</p>
+</section>
+
+<!-- REQUEST IDS -->
+<section id="request-ids">
+  <h2>Request IDs</h2>
+
+  <h3>What a Gateway Request ID is</h3>
+  <p>
+    Every proxied request receives a unique ID in the format <code>req_&lt;uuid&gt;</code>.
+    It is minted at route entry and never changes for the lifetime of that request.
+  </p>
+
+  <h3>Why it exists</h3>
+  <p>
+    The request ID is the correlation key across all logging layers.
+    Support teams, operators, and customers can use a single ID to trace a request from the API response through server logs to database rows.
+  </p>
+
+  <h3>Where it appears</h3>
+
+  <h4>Response header</h4>
+  <p>
+    Every response includes <code>x-gateway-request-id</code>, including streaming responses.
+    Customers can quote this ID when reporting issues.
+  </p>
+  <pre><code>const requestId = `req_${randomUUID()}`;
+res.setHeader("x-gateway-request-id", requestId);</code></pre>
+
+  <h4>Structured logs</h4>
+  <p>
+    Every structured log line includes the request ID —
+    as <code>[req:req_…]</code> in development or as the <code>"req"</code> JSON key in production.
+  </p>
+
+  <h4>Database</h4>
+  <p>
+    Stored as <code>request_logs.gateway_request_id</code>.
+    Guardrail violations store the same value in <code>guardrail_violations.request_id</code>.
+  </p>
+
+  <h4>Guardrail violations</h4>
+  <p>
+    Each violation row references the same request ID, so you can join guardrail audit data to billing rows.
+  </p>
+
+  <h3>Example</h3>
+  <p>Given <code>req_a1b2c3d4-e5f6-7890-abcd-ef1234567890</code>:</p>
+  <ul>
+    <li>Customer sees it in the <code>x-gateway-request-id</code> response header.</li>
+    <li>Operator runs <code>grep req_a1b2c3d4</code> over stdout to see the full step-by-step trace.</li>
+    <li>Analyst queries <code>request_logs WHERE gateway_request_id = 'req_a1b2c3d4…'</code> for tokens, cost, and latency.</li>
+  </ul>
+</section>
+
+<!-- PAYLOAD LOGGING -->
+<section id="payloads">
+  <h2>Payload Logging</h2>
+
+  <h3>Disabled by default</h3>
+  <p>
+    Full request/response body capture is off unless the org explicitly enables it.
+    When disabled, <code>requestBody</code> and <code>responseBody</code> are undefined on <code>RequestLogEntry</code>,
+    no <code>request_log_payloads</code> row is created, and there is zero extra memory or DB work.
+  </p>
+
+  <h3>How to enable</h3>
+  <p>
+    Set <code>organizations.log_payloads = true</code> in the dashboard.
+    The route reads this via <code>getOrgLogPayloads()</code> with a 60-second in-memory cache.
+    On DB error, the lookup fails closed to <code>false</code>.
+  </p>
+
+  <h3>What gets stored</h3>
+  <pre class="flow">Org flag OFF (default)
+  → requestBody / responseBody undefined on RequestLogEntry
+  → No request_log_payloads row
+  → Zero extra memory or DB work
+
+Org flag ON
+  → request_body  = original client body (incl. gateway-only envelopes for audit)
+  → response_body = shape depends on path:</pre>
+
+  <table>
+    <tr><th>Response type</th><th><code>response_body</code> shape</th></tr>
+    <tr><td>Non-streaming success</td><td>OpenAI-shaped JSON (with <code>usage.cost_usd</code> injected)</td></tr>
+    <tr><td>Streaming success</td><td><code>{ stream: true, body: "&lt;raw SSE text&gt;", truncated?: true }</code></td></tr>
+    <tr><td>Error</td><td><code>{ error: "&lt;message&gt;" }</code> or upstream error text</td></tr>
+    <tr><td>Output guardrail block</td><td><code>{ blocked: "guardrail:&lt;type&gt;" }</code></td></tr>
+  </table>
+
+  <h3>Why it is stored separately</h3>
+  <p>
+    Payloads live in <code>request_log_payloads</code>, not in <code>request_logs</code>.
+    This keeps analytics queries fast on the lean hot table and allows payloads to be purged independently without touching billing data.
+    The tables have a 1:1 relationship (<code>on delete cascade</code>).
+  </p>
+
+  <h3>Streaming truncation</h3>
+  <p>
+    Streaming capture is capped at <code>MAX_PAYLOAD_CAPTURE_CHARS</code> (2,000,000 characters) defined in <code>src/routes/proxy-shared.ts</code>.
+    Past the cap, accumulation stops and <code>truncated: true</code> is set on the stored payload.
+    A <code>[stream] WARN Response payload truncated</code> structured line is emitted.
+  </p>
+
+  <div class="callout">
+    Intermediate failover rows intentionally omit <code>request_body</code> — the same body would be duplicated across the chain (up to 25 MB per row). Only the terminal row captures the request once.
+  </div>
+</section>
+
+<!-- GUARDRAIL LOGGING -->
+<section id="guardrails">
+  <h2>Guardrail Logging</h2>
+
+  <h3>When rows are created</h3>
+  <p>
+    <code>src/logging/guardrail-violation-log.ts</code> writes to <code>guardrail_violations</code>
+    when guardrails detect, warn, mask, or block content.
+  </p>
+  <pre class="flow">applyGuardrails → violations[]
+        │
+        ▼
+logGuardrailViolationsInBackground({ orgId, requestId, model, provider, violations })
+        │
+        ▼
+INSERT one row per violation (guardrail_type, phase, action, reason)</pre>
+
+  <h3>What information is stored</h3>
+  <p>Each row captures:</p>
+  <ul>
+    <li><code>guardrail_type</code> — which guardrail fired</li>
+    <li><code>phase</code> — when it fired (input, output, etc.)</li>
+    <li><code>action</code> — detect, warn, mask, or block</li>
+    <li><code>reason</code> — redacted summary (see privacy below)</li>
+  </ul>
+  <p>
+    The same <code>requestId</code> as <code>request_logs.gateway_request_id</code> links violations to the request outcome.
+  </p>
+
+  <h3>Privacy guarantees</h3>
+  <p>
+    The <code>reason</code> field is redacted by guardrail plugins before persistence.
+    It contains counts, types, and labels only — never raw PII or blocked content.
+    Writes are best-effort and follow the same fire-and-forget pattern as request logging.
+  </p>
+</section>
+
+<!-- BACKGROUND LOGGING -->
+<section id="background">
+  <h2>Background Logging</h2>
+  <p>
+    All database writes route through <code>logRequestInBackground</code>, which delegates to
+    <code>runBackgroundTask</code> in <code>src/lib/background-tasks.ts</code>.
+    This ensures persistence never blocks the request handler.
+  </p>
+
+  <h3>Fire-and-forget</h3>
+  <p>
+    The handler returns immediately after flushing the client response.
+    The background task runs asynchronously and independently of the HTTP connection.
+  </p>
+
+  <h3>Concurrency limit</h3>
+  <p>
+    A maximum of 200 in-flight background tasks are allowed at any time.
+    Past the cap, new tasks are dropped (not queued) to prevent unbounded memory growth under DB degradation.
+    The first drop and every 100th subsequent drop emit a <code>[background] ERROR</code> structured line.
+  </p>
+
+  <h3>Shutdown drain</h3>
+  <p>
+    On SIGTERM/SIGINT, <code>drainBackgroundTasks()</code> in <code>src/index.ts</code>
+    waits for in-flight log writes to complete before the process exits.
+  </p>
+
+  <h3>Failure behaviour</h3>
+  <p>
+    <code>logRequest</code> catches Supabase errors and emits <code>[log] ERROR</code> to stdout.
+    Unexpected throws are caught by <code>.catch</code> on the background promise.
+    No error is ever returned to the client.
+  </p>
+
+  <h3>Why logging never blocks requests</h3>
+  <p>
+    Database inserts are deferred until after the response is sent.
+    They run in a bounded background pool with drop-on-overflow semantics.
+    Even payload flag resolution is awaited only at the terminal log site, not during request processing.
+  </p>
+
+  <pre class="flow">Response sent to client
+      │
+      ▼
+logRequestInBackground(entry)
+      │
+      ▼
+runBackgroundTask(() => logRequest(entry))
+      │                    │
+      │ cap &lt; 200?         ├─ INSERT request_logs → SELECT id
+      │                    └─ INSERT request_log_payloads (if bodies)
+      ▼
+  yes → run async
+  no  → drop + [background] ERROR (logged at 1st drop, then every 100th)</pre>
+
+  <div class="callout warn">
+    Under extreme DB backpressure, log rows may be dropped. This is acceptable for observability but risky if rows are treated as authoritative billing receipts without reconciliation.
+  </div>
+</section>
+
+<!-- DATABASE TABLES -->
+<section id="tables">
+  <h2>Database Tables</h2>
+  <p>
+    Four database artifacts support the logging system.
+    Each serves a distinct purpose and is designed to be queried or purged independently where possible.
+  </p>
+
+  <h3><code>request_logs</code></h3>
+  <p>
+    The lean hot analytics table — one row per logged outcome.
+    Indexed on <code>(clerk_org_id, started_at desc)</code> for dashboard range scans.
+    RLS is enabled; the service-role client bypasses it.
+    Evolved through migrations 004 → 028 (tokens, metadata, payloads split, started_at, rate_limit, retry_events, routing, budget, gateway_request_id).
+  </p>
+
+  <h3><code>request_log_payloads</code></h3>
+  <p>
+    1:1 with <code>request_logs</code> (PK = FK, <code>on delete cascade</code>).
+    Stores full request/response bodies when payload logging is enabled.
+    Separated so analytics queries on <code>request_logs</code> stay fast and payloads can be purged independently.
+  </p>
+
+  <h3><code>guardrail_violations</code></h3>
+  <p>
+    One row per (request, guardrail) hit.
+    Indexed on <code>(clerk_org_id, created_at desc)</code>.
+    Contains redacted violation reasons only.
+  </p>
+
+  <h3><code>organizations.log_payloads</code></h3>
+  <p>
+    Boolean flag on the org record (migration 011).
+    Default is off — no payload accumulation unless explicitly enabled via the dashboard.
+  </p>
+</section>
+
+<!-- ANALYTICS -->
+<section id="analytics">
+  <h2>Analytics</h2>
+  <p>
+    The dashboard does not read raw log rows in the browser.
+    The frontend calls the Supabase RPC <code>analytics_overview(p_org_id, p_from, p_to, …)</code>,
+    which aggregates <code>request_logs</code> in one Postgres round trip.
+  </p>
+
+  <h3>Summary KPIs</h3>
+  <p>Total requests, total cost, total tokens, error count, and latency percentiles over the selected range.</p>
+
+  <h3>Time series</h3>
+  <p>Requests, cost, and errors bucketed by hour or day.</p>
+
+  <h3>Cost</h3>
+  <p>
+    Aggregated from <code>cost_usd</code>.
+    Top 10 most expensive requests in range are surfaced separately.
+  </p>
+
+  <h3>Errors</h3>
+  <p>
+    Grouped by normalized <code>error_type</code>.
+    Status-code buckets include <code>no_response</code> for rows where <code>provider_status_code</code> is null (timeout, network failure).
+    Intermediate failover rows (zero tokens) count as errors — useful for reliability visibility but can inflate error rates during provider outages.
+  </p>
+
+  <h3>Latency</h3>
+  <p>Percentiles computed from <code>latency_ms</code> (upstream/AI time only, not total gateway time).</p>
+
+  <h3>Provider breakdown</h3>
+  <p>Requests, cost, and tokens grouped by <code>provider</code> and <code>model</code>.</p>
+
+  <h3>Metadata</h3>
+  <p>
+    Breakdowns by <code>metadata.env</code> and <code>metadata.feature</code> for attribution.
+    Rate-limit headroom uses the latest <code>rate_limit</code> JSONB snapshot per provider.
+  </p>
+</section>
+
+<!-- RELIABILITY GUARANTEES -->
+<section id="guarantees">
+  <h2>Reliability Guarantees</h2>
+  <p>The logging system is designed around these explicit guarantees:</p>
+  <ul>
+    <li><strong>Logging never blocks requests</strong> — all database writes happen after the client response is flushed.</li>
+    <li><strong>Structured logging never throws</strong> — emit failures are swallowed internally.</li>
+    <li><strong>Background writes are best-effort</strong> — DB errors are logged to stdout, never returned to the client.</li>
+    <li><strong>Payload logging is optional</strong> — disabled by default; orgs must explicitly opt in via <code>organizations.log_payloads</code>.</li>
+    <li><strong>Sensitive fields are never logged</strong> — structured logger drops field names like <code>key</code>, <code>token</code>, and <code>authorization</code>; guardrail reasons are redacted.</li>
+    <li><strong>Logs remain correlated using one Request ID</strong> — <code>req_…</code> appears in the response header, every structured log line, <code>request_logs</code>, and <code>guardrail_violations</code>.</li>
+    <li><strong>Core invariant</strong> — logging never fails the user's request. This is the single intentional exception to the repo's "never swallow errors" rule.</li>
+  </ul>
+</section>
+
+<!-- IMPLEMENTATION NOTES -->
+<section id="implementation">
+  <h2>Implementation Notes</h2>
+  <p>
+    This section covers advanced behaviour, edge cases, and endpoint-specific logging rules
+    that operators and contributors need to understand.
+  </p>
+
+  <h3>200-task concurrency cap</h3>
+  <p>
+    <code>runBackgroundTask</code> in <code>src/lib/background-tasks.ts</code> enforces a hard cap of 200 in-flight tasks.
+    Tasks beyond the cap are dropped immediately. This prevents unbounded memory growth when the database is degraded.
+  </p>
+
+  <h3>Payload truncation</h3>
+  <p>
+    <code>MAX_PAYLOAD_CAPTURE_CHARS = 2_000_000</code> in <code>src/routes/proxy-shared.ts</code>.
+    Streaming SSE accumulation stops at this limit; stored payload includes <code>truncated: true</code>.
+  </p>
+
+  <h3>Intermediate failover rows</h3>
+  <p>
+    During provider failover chains, each skipped or failed attempt writes a zero-token <code>request_logs</code> row with <code>status=error</code>.
+    These rows intentionally omit <code>request_body</code> to avoid duplicating the same body across the chain (up to 25 MB per row).
+    Only the terminal row captures the request once.
+    Upstream HTTP errors are deduped if already logged in the failover chain.
+  </p>
+
+  <h3>Zero-token rows</h3>
+  <p>
+    Pre-upstream failures (budget hard-stop, guardrail block, preflight errors, catch-block timeouts) write rows with zero tokens and null cost.
+    <code>latency_ms</code> is 0 when no upstream call was made.
+    <code>provider_status_code</code> stays null on catch-block errors (timeout, network, validation).
+  </p>
+
+  <h3>Cost recalculation</h3>
+  <p>
+    When <code>costUsd</code> is omitted on the <code>RequestLogEntry</code> (error or failover paths),
+    <code>logRequest()</code> recalculates via <code>calculateCostUsd()</code> when <code>status="ok"</code> OR billable tokens &gt; 0.
+    Mid-stream errors after usage was captured still get a cost — the provider bills those tokens.
+    Output guardrail blocks on non-streaming success still log <code>status=ok</code> with cost — the provider was billed.
+  </p>
+
+  <h3>Terminal log sites — chat completions</h3>
+  <p>
+    <code>openai-proxy.route.ts</code> calls <code>logRequestInBackground</code> exactly once per path (except failover chains, which add intermediate rows):
+  </p>
+  <table>
+    <tr><th>Path</th><th>status</th><th>Tokens</th><th>Notes</th></tr>
+    <tr><td>Budget hard-stop (403)</td><td>error</td><td>0</td><td>Pre-upstream; <code>errorType: invalid_request</code></td></tr>
+    <tr><td>Guardrail block (safety/usage)</td><td>error</td><td>0</td><td>Pre-upstream; no provider call</td></tr>
+    <tr><td>Preflight (unknown model / missing key)</td><td>error</td><td>0</td><td><code>latency_ms</code> may be 0</td></tr>
+    <tr><td>Intermediate failover</td><td>error</td><td>0</td><td>One row per skipped/failed attempt; request body NOT duplicated</td></tr>
+    <tr><td>Upstream HTTP error (4xx/5xx)</td><td>error</td><td>0</td><td>Deduped if already logged in failover chain</td></tr>
+    <tr><td>Streaming success</td><td>ok</td><td>from final chunk</td><td>Usage from adapter observer/translator</td></tr>
+    <tr><td>Streaming partial (client disconnect / mid-stream error)</td><td>error</td><td>if captured</td><td>Cost computed if billable tokens exist</td></tr>
+    <tr><td>Non-streaming success</td><td>ok</td><td>from adapter</td><td>Output guardrail block still logs ok + cost (provider was billed)</td></tr>
+    <tr><td>Catch block (timeout, network, validation)</td><td>error</td><td>0</td><td><code>provider_status_code</code> stays null</td></tr>
+  </table>
+
+  <h3>Terminal log sites — Responses API</h3>
+  <ul>
+    <li><strong>POST /v1/responses</strong> — same column parity as chat; no failover chain (no intermediate rows).</li>
+    <li><strong>GET / POST cancel / DELETE sub-resources</strong> — observability rows only: real status/latency/errors, but <strong>0 tokens and null cost</strong> (not billing events; avoids double-counting on polls).</li>
+  </ul>
+
+  <h3>Models listing</h3>
+  <p>
+    <code>GET /openai/v1/models</code> (<code>openai-models.route.ts</code>) writes no <code>request_logs</code> row.
+    Structured stdout logs with <code>x-gateway-request-id</code> are the sole trace.
+  </p>
+
+  <h3>What is not logged to <code>request_logs</code></h3>
+  <table>
+    <tr><th>Endpoint / path</th><th>Structured stdout</th><th><code>request_logs</code> row</th></tr>
+    <tr><td><code>GET /openai/v1/models</code></td><td>Yes</td><td>No</td></tr>
+    <tr><td>Dashboard CRUD (<code>/provider-keys</code>, <code>/api-keys</code>, etc.)</td><td>Mutations only</td><td>No</td></tr>
+    <tr><td>Auth rejections (invalid key)</td><td><code>[auth] WARN</code></td><td>No</td></tr>
+    <tr><td>Responses sub-resource reads (retrieve/cancel/delete)</td><td>Yes</td><td>Observability row (0 tokens, null cost)</td></tr>
+  </table>
+
+  <h3>Key files</h3>
+  <table>
+    <tr><th>File</th><th>Role</th></tr>
+    <tr><td><code>src/lib/logger.ts</code></td><td>Structured stdout logger (<code>createRequestLogger</code>, <code>createLogger</code>)</td></tr>
+    <tr><td><code>src/logging/request-log.ts</code></td><td><code>logRequest</code>, <code>logRequestInBackground</code>, <code>RequestLogEntry</code></td></tr>
+    <tr><td><code>src/logging/guardrail-violation-log.ts</code></td><td><code>logGuardrailViolationsInBackground</code></td></tr>
+    <tr><td><code>src/lib/background-tasks.ts</code></td><td>Bounded fire-and-forget runner + shutdown drain</td></tr>
+    <tr><td><code>src/routes/openai-proxy.route.ts</code></td><td>Chat route — mints request id, all terminal log sites</td></tr>
+    <tr><td><code>src/routes/openai-responses.route.ts</code></td><td>Responses API log sites</td></tr>
+    <tr><td><code>src/routes/proxy-shared.ts</code></td><td><code>pickMetadata</code>, payload capture cap</td></tr>
+    <tr><td><code>src/services/org-settings.service.ts</code></td><td><code>getOrgLogPayloads</code> (60s cache, fail closed)</td></tr>
+    <tr><td><code>src/lib/pricing.ts</code></td><td><code>calculateCostUsd</code> for log rows</td></tr>
+    <tr><td><code>src/index.ts</code></td><td>Graceful shutdown → <code>drainBackgroundTasks</code></td></tr>
+    <tr><td><code>documentation/06-request-logs.md</code></td><td>Domain doc — column map, edge cases</td></tr>
+    <tr><td><code>documentation/18-logging.md</code></td><td>Domain doc — structured logging taxonomy</td></tr>
+  </table>
+</section>
+
+<!-- SUMMARY -->
+<section id="summary">
+  <h2>Summary</h2>
+  <p>Here is what happens during every proxied request:</p>
+  <ol>
+    <li>The route mints a <code>req_…</code> ID and sets <code>x-gateway-request-id</code> on the response.</li>
+    <li>A per-request structured logger records every step — auth, guardrails, routing, upstream, retries, streaming, and cost — to stdout in real time.</li>
+    <li>Config lookups (payload flag, guardrails, budget) start concurrently but never delay the response.</li>
+    <li>Enforcement phases run; blocks and hard-stops write terminal <code>request_logs</code> rows with zero tokens.</li>
+    <li>The provider is called; failover chains may write intermediate zero-token rows; the terminal attempt sends the response to the client first.</li>
+    <li>After the response is flushed, the payload flag is resolved, a full <code>RequestLogEntry</code> is scheduled via <code>logRequestInBackground</code>, and a terminal structured line is emitted.</li>
+    <li>A background task inserts into <code>request_logs</code> and optionally <code>request_log_payloads</code>; guardrail violations are inserted separately.</li>
+    <li>One request ID ties together the response header, all structured logs, the billing row, and any violation records.</li>
+    <li>Logging never blocks, never throws to the client, and never fails the user's request.</li>
+  </ol>
+</section>
+
+</main>
+
+<footer>
+  AI Gateway Backend — Monitor Runtime Logging documentation. Code wins if this page drifts from implementation.
+</footer>
+
+</body>
+</html>

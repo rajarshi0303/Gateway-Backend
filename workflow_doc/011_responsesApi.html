@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Gateway — Responses API</title>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f1419; --surface: #1a2332; --surface2: #243044;
+      --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff;
+      --accent2: #3fb950; --border: #30363d; --code-bg: #161b22;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.65; font-size: 16px;
+    }
+    header {
+      background: linear-gradient(135deg, #1a2332 0%, #0d1117 100%);
+      border-bottom: 1px solid var(--border); padding: 2.5rem 2rem; text-align: center;
+    }
+    header h1 {
+      margin: 0 0 0.5rem; font-size: 2rem; font-weight: 700;
+      background: linear-gradient(90deg, var(--accent), var(--accent2));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+    }
+    header p { margin: 0; color: var(--muted); max-width: 680px; margin-inline: auto; }
+    .sticky-nav {
+      position: sticky; top: 0; z-index: 100; background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+    nav.doc-nav {
+      background: var(--surface2); border-bottom: 1px solid var(--border);
+      padding: 0.55rem 1.25rem; display: flex; flex-wrap: wrap; gap: 0.35rem 0.5rem;
+      justify-content: center; align-items: center;
+    }
+    nav.doc-nav .doc-nav-label {
+      font-size: 0.7rem; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.08em; color: var(--muted); margin-right: 0.15rem;
+    }
+    nav.doc-nav a {
+      color: var(--muted); text-decoration: none; font-size: 0.76rem; font-weight: 500;
+      padding: 0.22rem 0.5rem; border-radius: 6px; border: 1px solid transparent; white-space: nowrap;
+    }
+    nav.doc-nav a:hover { color: var(--accent); background: var(--surface); border-color: var(--border); }
+    nav.doc-nav a[aria-current="page"] {
+      color: var(--text); background: var(--surface); border-color: var(--accent); font-weight: 600;
+    }
+    nav.page-toc {
+      padding: 0.65rem 1.25rem; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; justify-content: center;
+    }
+    nav.page-toc a { color: var(--accent); text-decoration: none; font-size: 0.86rem; font-weight: 500; }
+    nav.page-toc a:hover { text-decoration: underline; }
+    main { max-width: 780px; margin: 0 auto; padding: 2rem 1.5rem 4rem; }
+    section { margin-bottom: 3rem; }
+    h2 {
+      font-size: 1.55rem; margin: 0 0 1rem; padding-bottom: 0.5rem;
+      border-bottom: 2px solid var(--accent);
+    }
+    h3 {
+      font-size: 1.1rem; margin: 2rem 0 0.6rem; color: var(--accent);
+    }
+    p { margin: 0.75rem 0; }
+    .summary {
+      background: var(--surface); border: 1px solid var(--accent2);
+      border-radius: 10px; padding: 1.25rem 1.5rem; margin: 1.5rem 0;
+      font-size: 1.05rem; line-height: 1.6;
+    }
+    .summary strong { color: var(--accent2); }
+    .flow, pre.flow {
+      background: var(--code-bg); border: 1px solid var(--border);
+      border-radius: 8px; padding: 1.1rem 1.25rem; overflow-x: auto;
+      font-family: "SF Mono", Consolas, monospace; font-size: 0.82rem;
+      line-height: 1.45; color: #c9d1d9; margin: 1rem 0;
+    }
+    .diagram {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 10px; padding: 1.25rem; margin: 1.25rem 0; overflow-x: auto;
+    }
+    .diagram .mermaid { display: flex; justify-content: center; }
+    code {
+      font-family: "SF Mono", Consolas, monospace; font-size: 0.88em;
+      background: var(--code-bg); padding: 0.12em 0.35em; border-radius: 4px; color: #79c0ff;
+    }
+    pre code { background: none; padding: 0; color: var(--text); }
+    .callout {
+      background: var(--surface); border-left: 4px solid var(--accent2);
+      padding: 0.85rem 1.15rem; margin: 1rem 0; border-radius: 0 8px 8px 0;
+      font-size: 0.93rem;
+    }
+    .callout.warn { border-left-color: #d29922; }
+    footer {
+      text-align: center; padding: 2rem; color: var(--muted);
+      font-size: 0.85rem; border-top: 1px solid var(--border);
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>AI Gateway — Responses API</h1>
+  <p>OpenAI-only passthrough for <code>POST /v1/responses</code> and stored-response sub-resources.</p>
+</header>
+
+<div class="sticky-nav">
+  <nav class="doc-nav" aria-label="Workflow documentation">
+    <span class="doc-nav-label">Docs</span>
+    <a href="001_backendFeatures.html">Features</a>
+    <a href="002_gatewayFlow.html">Gateway Flow</a>
+    <a href="003_guardrailsEngine.html">Guardrails</a>
+    <a href="004_intelligentRouting.html">Routing</a>
+    <a href="005_reliabilityEngine.html">Reliability</a>
+    <a href="006_costCalculation.html">Cost Calc</a>
+    <a href="008_costGovernance.html">Cost Gov</a>
+    <a href="009_costForecast.html">Forecast</a>
+    <a href="010_pricingSyncSystem.html">Pricing Sync</a>
+    <a href="011_responsesApi.html" aria-current="page">Responses API</a>
+    <a href="012_monitorRuntimeLogging.html">Monitor Runtime Logging</a>
+  </nav>
+  <nav class="page-toc" aria-label="Page contents">
+    <a href="#overview">Overview</a>
+    <a href="#comparison">vs Chat Completions</a>
+    <a href="#flow">Step-by-Step Flow</a>
+    <a href="#streaming">Streaming</a>
+    <a href="#sub-resources">Sub-Resources</a>
+  </nav>
+</div>
+
+<main>
+
+<section id="overview">
+  <h2>Responses API Flow (<code>POST /v1/responses</code>)</h2>
+
+  <div class="summary">
+    The Responses route is an <strong>OpenAI-only passthrough</strong>. It mirrors the chat
+    route's auth, retry, timeout, cost, and logging behaviour, with one deliberate
+    simplification: <strong>no translation</strong> (OpenAI's native SSE is exactly what the
+    Responses SDK expects).
+  </div>
+</section>
+
+<section id="comparison">
+  <h3>How it differs from <code>/v1/chat/completions</code></h3>
+  <pre class="flow">Stage                  /v1/chat/completions          /v1/responses
+──────────────────────────────────────────────────────────────────────────────
+Providers              OpenAI + Anthropic            OpenAI ONLY (others → 400)
+Request translation    yes (Anthropic)               none — pure passthrough
+Retry                  yes                           yes
+Timeout                yes (per-attempt + total)     yes (per-attempt + total)
+Cost calculation       yes (cost_usd)                yes (cost_usd)
+Request logging        yes (background)              yes (background)</pre>
+</section>
+
+<section id="flow">
+  <h3>Step-by-step flow</h3>
+  <pre class="flow">Request  (POST /v1/responses)
+↓
+Validate API Key / Clerk Session        (shared /openai auth)
+↓
+Load Organization &amp; User Context
+↓
+Parse Request &amp; Reliability Settings    (retry, timeout)
+↓
+Load Configurations                      (Logging)
+↓
+Resolve Model  (OpenAI-only)
+├─ Unknown model          → 400 unknown_model
+├─ Routes to non-OpenAI   → 400 unsupported_provider
+└─ OpenAI model → Continue
+↓
+Load Organization Provider Key  (OpenAI)
+├─ Missing → 400 missing_provider_key
+└─ Found → Continue
+↓
+Transform Request To Responses API Format   (passthrough — no translation)
+↓
+Send Provider Request
+↓
+Provider Response Received?
+├─ No
+│   ↓
+│   Retry Eligible?  (transient 429 / 5xx / network)
+│   ├─ Yes → Retry
+│   └─ No → Return Error  (504 / 502 / 499)
+└─ Yes → Continue
+↓
+Upstream OK?
+├─ No → Forward Error + Log → Return
+└─ Yes → Continue
+↓
+Parse Provider Response  (streaming SSE passthrough OR JSON)
+↓
+Extract Usage  (tokens, cache tokens, reasoning tokens)
+↓
+Calculate Actual Cost → inject cost_usd  (usage object / gateway_metadata event)
+↓
+Return Response To Client  (streaming or non-streaming)
+↓
+Background Tasks
+├─ Log Request
+├─ Store Usage &amp; Cost
+├─ Store Rate Limit Data
+└─ Update Analytics Data Source
+↓
+Request Complete</pre>
+
+  <div class="diagram">
+    <pre class="mermaid">
+sequenceDiagram
+    participant App as User App
+    participant GW as Gateway (/v1/responses)
+    participant DB as Database
+    participant OAI as OpenAI Responses API
+
+    App->>GW: POST /v1/responses + ag_live_xxx
+    GW->>GW: Auth → org context; strip reliability fields
+    GW->>GW: Resolve model (OpenAI-only; reject others → 400)
+    GW->>DB: Load + decrypt OpenAI key
+    GW->>OAI: POST /v1/responses + sk-... (passthrough · retry)
+    OAI-->>GW: Response (SSE or JSON) + usage
+    GW->>GW: Extract usage → cost
+    GW-->>App: OpenAI-shaped response + cost_usd
+    GW->>DB: Log request (background)
+    </pre>
+  </div>
+</section>
+
+<section id="streaming">
+  <div class="callout">
+    <strong>Streaming vs non-streaming:</strong> identical to the chat route. Streaming pipes
+    raw OpenAI SSE bytes through and emits the <code>gateway_metadata</code> cost event
+    <em>after</em> <code>[DONE]</code>; non-streaming injects <code>cost_usd</code> into the
+    <code>usage</code> object. See
+    <a href="006_costCalculation.html#response" style="color:var(--accent)">Cost Calculation</a>
+    for response shapes.
+  </div>
+</section>
+
+<section id="sub-resources">
+  <h3>Stateful sub-resources (retrieve / cancel / delete)</h3>
+  <p>Three companion routes proxy OpenAI's stored-response endpoints. They are
+  <strong>stateless passthroughs</strong> — resolve the org key, forward to OpenAI verbatim,
+  forward the result back, and log an <strong>observability-only</strong> row:</p>
+  <pre class="flow">GET    /v1/responses/:id          retrieve / poll  (supports ?stream=true)
+POST   /v1/responses/:id/cancel   cancel a background response
+DELETE /v1/responses/:id          delete a stored response</pre>
+  <div class="callout warn">
+    These sub-resources <strong>never bill tokens or cost</strong>. A retrieve echoes the
+    stored response's full <code>usage</code>, and clients poll repeatedly — attributing cost
+    here would double-count. Background-response token cost is therefore not captured (a
+    documented limitation); synchronous responses are billed at create time as above.
+  </div>
+</section>
+
+</main>
+
+<footer>
+  AI Gateway — Responses API &nbsp;·&nbsp;
+  <a href="002_gatewayFlow.html" style="color:var(--accent)">Backend Flow Guide</a>
+</footer>
+
+<script>
+  mermaid.initialize({
+    startOnLoad: true,
+    theme: "dark",
+    themeVariables: {
+      primaryColor: "#1a2332",
+      primaryTextColor: "#e6edf3",
+      primaryBorderColor: "#58a6ff",
+      lineColor: "#8b949e",
+      secondaryColor: "#243044",
+      tertiaryColor: "#161b22",
+      fontFamily: "-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif"
+    },
+    flowchart: { htmlLabels: true, curve: "basis" },
+    sequence: { mirrorActors: false }
+  });
+</script>
+
+</body>
+</html>

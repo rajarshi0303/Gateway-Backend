@@ -1,0 +1,576 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Gateway — Backend Flow Guide</title>
+  <style>
+    :root {
+      --bg: #0f1419; --surface: #1a2332; --surface2: #243044;
+      --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff;
+      --accent2: #3fb950; --border: #30363d; --code-bg: #161b22;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.65; font-size: 16px;
+    }
+    header {
+      background: linear-gradient(135deg, #1a2332 0%, #0d1117 100%);
+      border-bottom: 1px solid var(--border); padding: 2.5rem 2rem; text-align: center;
+    }
+    header h1 {
+      margin: 0 0 0.5rem; font-size: 2rem; font-weight: 700;
+      background: linear-gradient(90deg, var(--accent), var(--accent2));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+    }
+    header p { margin: 0; color: var(--muted); max-width: 680px; margin-inline: auto; }
+    .sticky-nav {
+      position: sticky; top: 0; z-index: 100; background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+    nav.doc-nav {
+      background: var(--surface2); border-bottom: 1px solid var(--border);
+      padding: 0.55rem 1.25rem; display: flex; flex-wrap: wrap; gap: 0.35rem 0.5rem;
+      justify-content: center; align-items: center;
+    }
+    nav.doc-nav .doc-nav-label {
+      font-size: 0.7rem; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.08em; color: var(--muted); margin-right: 0.15rem;
+    }
+    nav.doc-nav a {
+      color: var(--muted); text-decoration: none; font-size: 0.76rem; font-weight: 500;
+      padding: 0.22rem 0.5rem; border-radius: 6px; border: 1px solid transparent; white-space: nowrap;
+    }
+    nav.doc-nav a:hover { color: var(--accent); background: var(--surface); border-color: var(--border); }
+    nav.doc-nav a[aria-current="page"] {
+      color: var(--text); background: var(--surface); border-color: var(--accent); font-weight: 600;
+    }
+    nav.page-toc {
+      padding: 0.65rem 1.25rem; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; justify-content: center;
+    }
+    nav.page-toc a { color: var(--accent); text-decoration: none; font-size: 0.86rem; font-weight: 500; }
+    nav.page-toc a:hover { text-decoration: underline; }
+    main { max-width: 780px; margin: 0 auto; padding: 2rem 1.5rem 4rem; }
+    section { margin-bottom: 3rem; }
+    h2 {
+      font-size: 1.55rem; margin: 0 0 1rem; padding-bottom: 0.5rem;
+      border-bottom: 2px solid var(--accent);
+    }
+    h3 {
+      font-size: 1.1rem; margin: 2rem 0 0.6rem; color: var(--accent);
+    }
+    p { margin: 0.75rem 0; }
+    ul { margin: 0.75rem 0; padding-left: 1.4rem; }
+    li { margin: 0.3rem 0; }
+    .summary {
+      background: var(--surface); border: 1px solid var(--accent2);
+      border-radius: 10px; padding: 1.25rem 1.5rem; margin: 1.5rem 0;
+      font-size: 1.05rem; line-height: 1.6;
+    }
+    .summary strong { color: var(--accent2); }
+    .flow, pre.flow {
+      background: var(--code-bg); border: 1px solid var(--border);
+      border-radius: 8px; padding: 1.1rem 1.25rem; overflow-x: auto;
+      font-family: "SF Mono", Consolas, monospace; font-size: 0.82rem;
+      line-height: 1.45; color: #c9d1d9; margin: 1rem 0;
+    }
+    .step {
+      margin: 2rem 0; padding-bottom: 0.5rem;
+      border-bottom: 1px solid var(--border);
+    }
+    .step:last-of-type { border-bottom: none; }
+    .step-num {
+      display: inline-block; background: var(--accent); color: var(--bg);
+      font-size: 0.75rem; font-weight: 700; padding: 0.2rem 0.55rem;
+      border-radius: 4px; margin-right: 0.4rem; vertical-align: middle;
+    }
+    .step h3 { display: inline; margin: 0; font-size: 1.1rem; vertical-align: middle; }
+    code {
+      font-family: "SF Mono", Consolas, monospace; font-size: 0.88em;
+      background: var(--code-bg); padding: 0.12em 0.35em; border-radius: 4px; color: #79c0ff;
+    }
+    pre code { background: none; padding: 0; color: var(--text); }
+    pre:not(.flow) {
+      background: var(--code-bg); border: 1px solid var(--border);
+      border-radius: 8px; padding: 1rem 1.15rem; overflow-x: auto;
+      font-size: 0.84rem; line-height: 1.5; margin: 0.75rem 0;
+    }
+    .callout {
+      background: var(--surface); border-left: 4px solid var(--accent2);
+      padding: 0.85rem 1.15rem; margin: 1rem 0; border-radius: 0 8px 8px 0;
+      font-size: 0.93rem;
+    }
+    .callout.warn { border-left-color: #d29922; }
+    footer {
+      text-align: center; padding: 2rem; color: var(--muted);
+      font-size: 0.85rem; border-top: 1px solid var(--border);
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>AI Gateway — Backend Flow</h1>
+  <p>How a request travels from your app → gateway → OpenAI → back to your app.</p>
+</header>
+
+<div class="sticky-nav">
+  <nav class="doc-nav" aria-label="Workflow documentation">
+    <span class="doc-nav-label">Docs</span>
+    <a href="001_backendFeatures.html">Features</a>
+    <a href="002_gatewayFlow.html" aria-current="page">Gateway Flow</a>
+    <a href="003_guardrailsEngine.html">Guardrails</a>
+    <a href="004_intelligentRouting.html">Routing</a>
+    <a href="005_reliabilityEngine.html">Reliability</a>
+    <a href="006_costCalculation.html">Cost Calc</a>
+    <a href="008_costGovernance.html">Cost Gov</a>
+    <a href="009_costForecast.html">Forecast</a>
+    <a href="010_pricingSyncSystem.html">Pricing Sync</a>
+    <a href="011_responsesApi.html">Responses API</a>
+    <a href="012_monitorRuntimeLogging.html">Monitor Runtime Logging</a>
+  </nav>
+  <nav class="page-toc" aria-label="Page contents">
+    <a href="#summary">In One Sentence</a>
+    <a href="#high-level">High-Level Flow</a>
+    <a href="#complete-flow">Complete Flow (8 Steps)</a>
+    <a href="#full-sequence">Full Sequence</a>
+    <a href="#decision-flow">Decision Flow</a>
+    <a href="#keys">Keys Setup</a>
+    <a href="#anthropic">Anthropic Routing</a>
+    <a href="#streaming">Streaming</a>
+    <a href="#other">Other Endpoints</a>
+  </nav>
+</div>
+
+<main>
+
+<!-- ONE SENTENCE -->
+<section id="summary">
+  <h2>In One Sentence</h2>
+  <div class="summary">
+    Your AI Gateway acts as an <strong>OpenAI-compatible proxy</strong> that authenticates the
+    organization using an <code>ag_live_*</code> key, securely loads that organization's provider key,
+    forwards the request to OpenAI (or Anthropic), applies retry/reliability logic, logs usage and
+    cost, and returns an OpenAI-compatible response back to the user's application.
+  </div>
+</section>
+
+<!-- HIGH LEVEL -->
+<section id="high-level">
+  <h2>High-Level Flow</h2>
+  <p>The entire backend in 7 steps:</p>
+
+  <pre class="flow">Your App
+   │
+   │ 1. Request + ag_live API Key
+   ▼
+AI Gateway
+   │
+   │ 2. Identify Organization
+   │
+   │ 3. Find Provider (OpenAI or Anthropic)
+   │
+   │ 4. Load Org's Provider Key
+   │
+   │ 5. Call Provider
+   ▼
+OpenAI / Anthropic
+   │
+   │ 6. Response
+   ▼
+AI Gateway
+   │
+   │ 7. Log Usage &amp; Cost (background)
+   ▼
+Your App</pre>
+</section>
+
+<!-- COMPLETE 8 STEP FLOW -->
+<section id="complete-flow">
+  <h2>Complete Backend Request Flow (<code>POST /v1/chat/completions</code>)</h2>
+  <p>Walk through every step for a typical OpenAI chat request.</p>
+
+  <!-- STEP 1 -->
+  <div class="step" id="step1">
+    <span class="step-num">Step 1</span>
+    <h3>User App Sends Request</h3>
+    <p>Your customer uses the OpenAI SDK pointed at your gateway — not OpenAI directly.</p>
+    <pre><code>const client = new OpenAI({
+  baseURL: "https://gateway.com/openai/v1",
+  apiKey: "ag_live_xxx"
+});
+
+const response = await client.chat.completions.create({
+  model: "gpt-4o-mini",
+  messages: [{ role: "user", content: "Hello!" }]
+});</code></pre>
+    <pre class="flow">User App  ──OpenAI SDK──▶  AI Gateway
+         (NOT api.openai.com)</pre>
+  </div>
+
+  <!-- STEP 2 -->
+  <div class="step" id="step2">
+    <span class="step-num">Step 2</span>
+    <h3>Gateway Authenticates</h3>
+    <p>Gateway receives the request with the gateway key in the header:</p>
+    <pre><code>POST /openai/v1/chat/completions
+Authorization: Bearer ag_live_xxx</code></pre>
+    <p>It looks up the key and finds the organization:</p>
+    <pre class="flow">ag_live_xxx
+      │
+      ▼
+gateway_api_keys table
+      │
+      ▼
+organization_id
+
+→ Gateway now knows: "This request belongs to Org A"</pre>
+  </div>
+
+  <!-- STEP 3 -->
+  <div class="step" id="step3">
+    <span class="step-num">Step 3</span>
+    <h3>Route Model</h3>
+    <p>User sends a model name. Gateway picks the provider automatically:</p>
+    <pre><code>{ "model": "gpt-4o-mini" }</code></pre>
+    <pre class="flow">gpt-4o-mini
+     │
+     ▼
+Model name check:
+  gpt-*     →  OpenAI
+  claude-*  →  Anthropic
+     │
+     ▼
+OpenAI Provider</pre>
+  </div>
+
+  <!-- STEP 4 -->
+  <div class="step" id="step4">
+    <span class="step-num">Step 4</span>
+    <h3>Load Provider Key</h3>
+    <p>Gateway loads the org's real provider key from the database:</p>
+    <pre class="flow">organization_id
+       │
+       ▼
+provider_keys table
+       │
+       ▼
+encrypted OpenAI key  (e.g. sk-proj-xxxxxxxx)
+       │
+       ▼
+Decrypt in memory only
+
+→ Your customer never sees this key.</pre>
+  </div>
+
+  <!-- STEP 5 -->
+  <div class="step" id="step5">
+    <span class="step-num">Step 5</span>
+    <h3>Call OpenAI</h3>
+    <p>Gateway forwards the request to OpenAI using the org's decrypted key:</p>
+    <pre class="flow">AI Gateway
+   │
+   ▼
+POST https://api.openai.com/v1/chat/completions
+Authorization: Bearer sk-proj-xxx</pre>
+    <p>Gateway-only fields (<code>retry</code>, <code>timeout</code>, <code>metadata</code>) are stripped before forwarding. OpenAI only sees standard API fields.</p>
+  </div>
+
+  <!-- STEP 6 -->
+  <div class="step" id="step6">
+    <span class="step-num">Step 6</span>
+    <h3>Retry if Needed</h3>
+    <p>If OpenAI returns a transient error, gateway retries automatically:</p>
+    <pre class="flow">OpenAI returns:  429  /  503  /  Network Error
+                        │
+                        ▼
+                   Try #1  →  fail
+                        │
+                        ▼
+                   Try #2  →  fail
+                        │
+                        ▼
+                   Try #3  →  success
+
+→ User never sees these internal retries.</pre>
+    <p>Default: 3 attempts. Waits using <code>Retry-After</code> header or 500ms → 1.5s backoff.</p>
+  </div>
+
+  <!-- STEP 7 -->
+  <div class="step" id="step7">
+    <span class="step-num">Step 7</span>
+    <h3>Return Response</h3>
+    <p>OpenAI returns the result. Gateway forwards it unchanged to your app:</p>
+    <pre class="flow">OpenAI  →  { "choices": [...], "usage": {...} }
+              │
+              ▼
+         AI Gateway
+              │
+              ▼
+         User App</pre>
+    <p>Response shape is identical to calling OpenAI directly — your SDK parses it normally.</p>
+  </div>
+
+  <!-- STEP 8 -->
+  <div class="step" id="step8">
+    <span class="step-num">Step 8</span>
+    <h3>Background Logging</h3>
+    <p>After the response is already sent to your app, gateway logs usage in the background:</p>
+    <pre class="flow">Response sent to app
+      │
+      ▼
+Queue background log
+      │
+      ▼
+request_logs table
+
+Stores:
+  • Organization
+  • Model + Provider
+  • Tokens (input / output / cached / reasoning)
+  • Cost in USD  (same value returned to the caller)
+  • Latency
+  • Status (ok / error)
+  • Metadata tags
+
+→ Logging never blocks or delays the response.</pre>
+  </div>
+</section>
+
+<!-- FULL SEQUENCE -->
+<section id="full-sequence">
+  <h2>Full Backend Sequence</h2>
+  <p>Everything the gateway does for one request:</p>
+
+  <pre class="flow">User App
+   │
+   │  ag_live_xxx
+   ▼
+AI Gateway
+   │
+   ├── Validate Gateway Key
+   ├── Find Organization
+   ├── Parse Request (strip gateway-only fields)
+   ├── Route Model → OpenAI
+   ├── Load OpenAI Key from DB
+   ├── Decrypt Key (in memory)
+   ├── Retry Logic (up to 3 attempts)
+   └── Call OpenAI
+            │
+            ▼
+        OpenAI
+            │
+            ▼
+       Response
+            │
+            ▼
+AI Gateway
+   │
+   ├── Forward Response to App
+   ├── Calculate Tokens
+   ├── Calculate Cost
+   └── Save Request Log (background)
+            │
+            ▼
+        User App</pre>
+</section>
+
+<!-- DECISION FLOW -->
+<section id="decision-flow">
+  <h2>Complete Decision Flow (End-to-End)</h2>
+
+  <div class="summary">
+    The full <strong>request lifecycle with every decision branch</strong> — from API-key
+    validation through the provider call, response processing, and the fire-and-forget
+    background tasks. Each <code>├─ / └─</code> is a branch the gateway takes at runtime.
+  </div>
+
+  <pre class="flow">Request
+↓
+Validate API Key / Clerk Session
+↓
+Load Organization &amp; User Context
+↓
+Parse Request &amp; Reliability Settings
+(retry, timeout)
+↓
+Load Configurations (Logging)
+↓
+Resolve Model → Provider
+↓
+Load Organization Provider Key
+↓
+Transform Request To Provider Format
+↓
+Send Provider Request
+
+↓
+Provider Response Received?
+├─ No
+│   ↓
+│   Retry Eligible?
+│   ├─ Yes → Retry
+│   │
+│   └─ No → Return Error
+│
+└─ Yes → Continue
+
+↓
+Parse Provider Response
+↓
+Extract Usage
+(tokens, cache tokens, reasoning tokens)
+↓
+Calculate Actual Cost
+↓
+Return Response To Client
+(streaming or non-streaming)
+
+↓
+Background Tasks
+├─ Log Request
+├─ Store Usage &amp; Cost
+├─ Store Rate Limit Data
+└─ Update Analytics Data Source
+
+↓
+Request Complete</pre>
+
+  <div class="callout">
+    This is the master view. The numbered <a href="#complete-flow" style="color:var(--accent)">8-step
+    walkthrough</a> expands each stage. Background tasks are fire-and-forget — they run after
+    the response is flushed and never delay the client.
+  </div>
+</section>
+
+<!-- KEYS SETUP -->
+<section id="keys">
+  <h2>Keys Setup (Before First Request)</h2>
+  <p>Two keys must exist before any AI call works. Setup happens once in the dashboard.</p>
+
+  <h3>1. Provider key — org's real OpenAI/Anthropic key</h3>
+  <pre class="flow">Dashboard admin
+      │
+      ▼
+POST /provider-keys  { provider: "openai", apiKey: "sk-proj-..." }
+      │
+      ▼
+Encrypted and stored in provider_keys table</pre>
+
+  <h3>2. Gateway key — app's credential to call the gateway</h3>
+  <pre class="flow">Dashboard admin
+      │
+      ▼
+POST /api-keys  { name: "Production" }
+      │
+      ▼
+Returns ag_live_xxx  (shown once — copy immediately)
+      │
+      ▼
+App uses it as:  Authorization: Bearer ag_live_xxx</pre>
+
+  <div class="callout">
+    <strong>Two keys, two jobs:</strong>
+    <code>ag_live_*</code> = "who is this org?" &nbsp;|&nbsp;
+    <code>sk-proj-*</code> = "call OpenAI on their behalf" (never exposed to the app).
+  </div>
+</section>
+
+<!-- ANTHROPIC -->
+<section id="anthropic">
+  <h2>Anthropic Routing (Claude Models)</h2>
+  <p>Same 8-step flow — gateway auto-detects Claude models and translates the request format.</p>
+
+  <pre class="flow">User sends:  { "model": "claude-sonnet-4-6", "messages": [...] }
+                    │
+                    ▼
+              claude-* detected
+                    │
+                    ▼
+         Translate OpenAI format → Anthropic format
+                    │
+                    ▼
+         Call api.anthropic.com with org's Anthropic key
+                    │
+                    ▼
+         Translate response back → OpenAI format
+                    │
+                    ▼
+         User App receives OpenAI-shaped response (same SDK code works)</pre>
+</section>
+
+<!-- STREAMING -->
+<section id="streaming">
+  <h2>Streaming</h2>
+  <p>When <code>"stream": true</code>, text arrives in chunks as the AI generates it.</p>
+
+  <pre class="flow">User App  →  stream: true  →  Gateway  →  Provider
+                                              │
+                              chunks flow back in real time
+                                              │
+User App  ←  SSE chunks  ←  Gateway  ←  Provider
+
+OpenAI:    chunks pass through unchanged
+Anthropic: chunks translated to OpenAI SSE format
+
+When stream ends → log tokens + cost in background</pre>
+
+  <pre><code>{
+  "model": "gpt-4o-mini",
+  "stream": true,
+  "messages": [{ "role": "user", "content": "Write a haiku." }]
+}
+
+// App receives:
+// data: {"choices":[{"delta":{"content":"Soft"}}]}
+// data: {"choices":[{"delta":{"content":" rain"}}]}
+// ...
+// data: [DONE]</code></pre>
+</section>
+
+<!-- OTHER ENDPOINTS -->
+<section id="other">
+  <h2>Other Endpoints</h2>
+  <p>Same gateway key auth. Simpler flows than chat completions.</p>
+
+  <pre class="flow">POST /openai/v1/chat/completions   Main route — OpenAI + Anthropic, logged
+POST /openai/v1/responses          OpenAI only, logged  (see 011_responsesApi.html)
+GET  /openai/v1/models             OpenAI only, lists models, not logged
+
+Dashboard (browser login only):
+GET/POST/DELETE  /api-keys         Manage gateway keys (ag_live_)
+GET/POST/DELETE  /provider-keys    Manage provider keys (sk-...)
+GET              /me               Current org context
+GET              /health            Server + DB status
+
+Internal ops (PRICING_SYNC_SECRET bearer token, NOT a gateway key):
+POST             /internal/sync-pricing   Refresh model_pricing from the LiteLLM registry</pre>
+</section>
+
+<!-- LIMITS -->
+<section id="limits">
+  <h2>What the Gateway Does Not Do</h2>
+  <ul>
+    <li>Does not rate-limit your app (only observes provider limits)</li>
+    <li>Does not support Google/Gemini (OpenAI + Anthropic only)</li>
+    <li>Does not guarantee exact cost (estimates from the <code>model_pricing</code> table, synced from the LiteLLM registry)</li>
+  </ul>
+
+  <h3>Rules that always hold</h3>
+  <ul>
+    <li>Org identity always comes from the gateway key — never from the request body</li>
+    <li>Provider keys are never returned to your app after setup</li>
+    <li>Logging failure never breaks your AI response</li>
+  </ul>
+</section>
+
+</main>
+
+<footer>
+  AI Gateway — Backend Flow Guide
+</footer>
+
+</body>
+</html>

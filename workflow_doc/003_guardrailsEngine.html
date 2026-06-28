@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Guardrails — AI Gateway Documentation</title>
+  <style>
+    :root {
+      --bg: #0f1419; --surface: #1a2332; --surface2: #243044;
+      --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff;
+      --accent2: #3fb950; --border: #30363d; --code-bg: #161b22;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.65; font-size: 16px;
+    }
+    header {
+      background: linear-gradient(135deg, #1a2332 0%, #0d1117 100%);
+      border-bottom: 1px solid var(--border); padding: 2.5rem 2rem; text-align: center;
+    }
+    header h1 {
+      margin: 0 0 0.5rem; font-size: 2rem; font-weight: 700;
+      background: linear-gradient(90deg, var(--accent), var(--accent2));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+    }
+    header p { margin: 0; color: var(--muted); max-width: 720px; margin-inline: auto; }
+    .sticky-nav {
+      position: sticky; top: 0; z-index: 100; background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+    nav.doc-nav {
+      background: var(--surface2); border-bottom: 1px solid var(--border);
+      padding: 0.55rem 1.25rem; display: flex; flex-wrap: wrap; gap: 0.35rem 0.5rem;
+      justify-content: center; align-items: center;
+    }
+    nav.doc-nav .doc-nav-label {
+      font-size: 0.7rem; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.08em; color: var(--muted); margin-right: 0.15rem;
+    }
+    nav.doc-nav a {
+      color: var(--muted); text-decoration: none; font-size: 0.76rem; font-weight: 500;
+      padding: 0.22rem 0.5rem; border-radius: 6px; border: 1px solid transparent; white-space: nowrap;
+    }
+    nav.doc-nav a:hover { color: var(--accent); background: var(--surface); border-color: var(--border); }
+    nav.doc-nav a[aria-current="page"] {
+      color: var(--text); background: var(--surface); border-color: var(--accent); font-weight: 600;
+    }
+    nav.page-toc {
+      padding: 0.65rem 1.25rem; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; justify-content: center;
+    }
+    nav.page-toc a { color: var(--accent); text-decoration: none; font-size: 0.86rem; font-weight: 500; }
+    nav.page-toc a:hover { text-decoration: underline; }
+    main { max-width: 820px; margin: 0 auto; padding: 2rem 1.5rem 4rem; }
+    section { margin-bottom: 3rem; }
+    h2 {
+      font-size: 1.55rem; margin: 0 0 1rem; padding-bottom: 0.5rem;
+      border-bottom: 2px solid var(--accent);
+    }
+    h3 {
+      font-size: 1.1rem; margin: 2rem 0 0.6rem; color: var(--accent);
+    }
+    p { margin: 0.75rem 0; }
+    ul, ol { margin: 0.75rem 0; padding-left: 1.4rem; }
+    li { margin: 0.35rem 0; }
+    .summary {
+      background: var(--surface); border: 1px solid var(--accent2);
+      border-radius: 10px; padding: 1.25rem 1.5rem; margin: 1.5rem 0;
+      font-size: 1.05rem; line-height: 1.6;
+    }
+    .summary strong { color: var(--accent2); }
+    .flow, pre.flow {
+      background: var(--code-bg); border: 1px solid var(--border);
+      border-radius: 8px; padding: 1.1rem 1.25rem; overflow-x: auto;
+      font-family: "SF Mono", Consolas, monospace; font-size: 0.82rem;
+      line-height: 1.45; color: #c9d1d9; margin: 1rem 0; white-space: pre;
+    }
+    code {
+      font-family: "SF Mono", Consolas, monospace; font-size: 0.88em;
+      background: var(--code-bg); padding: 0.12em 0.35em; border-radius: 4px; color: #79c0ff;
+    }
+    .callout {
+      background: var(--surface); border-left: 4px solid var(--accent2);
+      padding: 0.85rem 1.15rem; margin: 1rem 0; border-radius: 0 8px 8px 0;
+      font-size: 0.93rem;
+    }
+    table {
+      width: 100%; border-collapse: collapse; margin: 1rem 0;
+      font-size: 0.92rem;
+    }
+    th, td {
+      border: 1px solid var(--border); padding: 0.65rem 0.85rem;
+      text-align: left; vertical-align: top;
+    }
+    th { background: var(--surface2); color: var(--accent); }
+    tr:nth-child(even) td { background: rgba(255,255,255,0.02); }
+    footer {
+      text-align: center; padding: 2rem; color: var(--muted);
+      font-size: 0.85rem; border-top: 1px solid var(--border);
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>Guardrails</h1>
+  <p>The security and governance layer of the AI Gateway — inspect requests before they reach a provider, enforce policies, and protect responses before they return to your app.</p>
+</header>
+
+<div class="sticky-nav">
+  <nav class="doc-nav" aria-label="Workflow documentation">
+    <span class="doc-nav-label">Docs</span>
+    <a href="001_backendFeatures.html">Features</a>
+    <a href="002_gatewayFlow.html">Gateway Flow</a>
+    <a href="003_guardrailsEngine.html" aria-current="page">Guardrails</a>
+    <a href="004_intelligentRouting.html">Routing</a>
+    <a href="005_reliabilityEngine.html">Reliability</a>
+    <a href="006_costCalculation.html">Cost Calc</a>
+    <a href="008_costGovernance.html">Cost Gov</a>
+    <a href="009_costForecast.html">Forecast</a>
+    <a href="010_pricingSyncSystem.html">Pricing Sync</a>
+    <a href="011_responsesApi.html">Responses API</a>
+    <a href="012_monitorRuntimeLogging.html">Monitor Runtime Logging</a>
+  </nav>
+  <nav class="page-toc" aria-label="Page contents">
+    <a href="#overview">Overview</a>
+    <a href="#design-goals">Design Goals</a>
+    <a href="#architecture">Architecture</a>
+    <a href="#engine">Engine</a>
+    <a href="#available">Available Guardrails</a>
+    <a href="#flow">Request Flow</a>
+    <a href="#checkpoints">Checkpoints</a>
+    <a href="#plugin-order">Plugin Order</a>
+    <a href="#decisions">Design Decisions</a>
+    <a href="#extend">Adding a Guardrail</a>
+    <a href="#limitations">Limitations</a>
+    <a href="#summary">Summary</a>
+  </nav>
+</div>
+
+<main>
+
+<section id="overview">
+  <h2>What are Guardrails?</h2>
+  <p>Guardrails are the <strong>security and governance layer</strong> of the AI Gateway.</p>
+  <p>Every AI request passes through Guardrails before it reaches an AI provider.</p>
+
+  <pre class="flow">Client
+   │
+   ▼
+AI Gateway
+   │
+   ▼
+Guardrails
+   │
+   ▼
+OpenAI / Anthropic</pre>
+
+  <p>Guardrails help your organization:</p>
+  <ul>
+    <li>Protect sensitive information</li>
+    <li>Block unsafe or malicious prompts</li>
+    <li>Control AI spending</li>
+    <li>Enforce organization policies automatically</li>
+  </ul>
+
+  <div class="callout">
+    If Guardrails are disabled, they add almost <strong>no performance overhead</strong>.
+  </div>
+</section>
+
+<section id="design-goals">
+  <h2>Design Goals</h2>
+  <p>The Guardrails system was designed to be:</p>
+  <ul>
+    <li>Plugin-based</li>
+    <li>Easy to extend</li>
+    <li>Fast</li>
+    <li>Reliable</li>
+    <li>Configurable per organization</li>
+  </ul>
+</section>
+
+<section id="architecture">
+  <h2>High-Level Architecture</h2>
+
+  <pre class="flow">Dashboard
+    │
+    ▼
+Database
+    │
+    ▼
+Guardrails Service
+    │
+    ▼
+Guardrails Engine
+    │
+    ▼
+Plugins
+    │
+    ▼
+AI Provider</pre>
+
+  <h3>Components</h3>
+  <table>
+    <tr><th>Component</th><th>Responsibility</th></tr>
+    <tr><td>Dashboard</td><td>Configure Guardrails</td></tr>
+    <tr><td>Database</td><td>Store Guardrail settings and violation logs</td></tr>
+    <tr><td>Guardrails Service</td><td>Load and cache organization settings</td></tr>
+    <tr><td>Guardrails Engine</td><td>Execute enabled Guardrails</td></tr>
+    <tr><td>Plugins</td><td>Perform one specific validation</td></tr>
+    <tr><td>Proxy Route</td><td>Controls the complete request flow</td></tr>
+  </table>
+
+  <h3>Database</h3>
+  <p>Two tables power the Guardrails system.</p>
+  <table>
+    <tr><th>Table</th><th>Purpose</th></tr>
+    <tr><td><code>org_guardrails</code></td><td>Stores each organization's Guardrail configuration</td></tr>
+    <tr><td><code>guardrail_violations</code></td><td>Stores every detected violation for auditing</td></tr>
+  </table>
+</section>
+
+<section id="engine">
+  <h2>How the Guardrails Engine Works</h2>
+  <p>The Guardrails Engine is responsible for running every enabled Guardrail.</p>
+  <p>The engine is <strong>pure</strong>, meaning it:</p>
+  <ul>
+    <li>does not access the database</li>
+    <li>does not call AI providers</li>
+    <li>does not handle HTTP requests</li>
+  </ul>
+  <p>Its only job is to execute Guardrail plugins.</p>
+
+  <pre class="flow">Engine
+   │
+   ▼
+Run Plugin
+   │
+   ▼
+Plugin Enabled?
+   │
+ ┌─┴───────┐
+ │          │
+No         Yes
+ │          │
+Skip    Inspect Request
+            │
+            ▼
+      Problem Found?
+        │       │
+       No      Yes
+        │       ▼
+      Pass  Create Violation
+                │
+                ▼
+      Decide Action
+ Detect • Warn • Mask • Block
+                │
+                ▼
+         Return Result</pre>
+
+  <p>Every plugin follows exactly the same process:</p>
+  <ol>
+    <li>Check whether it is enabled.</li>
+    <li>Inspect the request or response.</li>
+    <li>Detect any problems.</li>
+    <li>Decide what action to take.</li>
+    <li>Return the result.</li>
+  </ol>
+
+  <div class="callout">
+    Because every plugin returns the same result format, adding a new Guardrail only requires creating a new plugin.
+  </div>
+</section>
+
+<section id="available">
+  <h2>Available Guardrails</h2>
+  <table>
+    <tr><th>Guardrail</th><th>Purpose</th><th>Available Actions</th></tr>
+    <tr><td>PII Input</td><td>Detect sensitive information in requests</td><td>Detect, Mask, Block</td></tr>
+    <tr><td>Prompt Injection</td><td>Detect jailbreak or prompt injection attempts</td><td>Warn, Block</td></tr>
+    <tr><td>Keyword Blocking</td><td>Block forbidden words or phrases</td><td>Warn, Block</td></tr>
+    <tr><td>Max Input Tokens</td><td>Reject overly large prompts</td><td>Block</td></tr>
+    <tr><td>Max Cost Per Request</td><td>Prevent expensive requests</td><td>Block</td></tr>
+    <tr><td>PII Output</td><td>Detect sensitive information in AI responses</td><td>Detect, Mask, Block*</td></tr>
+  </table>
+  <p><em>*Streaming responses support Detect only.</em></p>
+</section>
+
+<section id="flow">
+  <h2>Request Flow</h2>
+  <p>Every request passes through <strong>three Guardrail checkpoints</strong>.</p>
+
+  <pre class="flow">Client Request
+      │
+      ▼
+Authentication
+      │
+      ▼
+Normalize Request
+      │
+      ▼
+Load Guardrail Configuration
+      │
+      ▼
+──────────────
+1. Safety Check
+──────────────
+
+• PII Input
+• Prompt Injection
+• Keyword Blocking
+• Max Input Tokens
+
+If blocked:
+✓ No AI request
+✓ $0 AI cost
+
+      │
+      ▼
+Budget Governance
+      │
+      ▼
+Intelligent Routing
+      │
+      ▼
+Retry / Fallback
+      │
+      ▼
+──────────────
+2. Usage Check
+──────────────
+
+• Max Cost Per Request
+
+If blocked:
+✓ No AI request
+✓ $0 AI cost
+
+      │
+      ▼
+Call AI Provider
+      │
+      ▼
+──────────────
+3. Output Check
+──────────────
+
+• PII Output
+
+Actions:
+Detect
+Mask
+Block
+
+      │
+      ▼
+Log Violations
+      │
+      ▼
+Return Response</pre>
+</section>
+
+<section id="checkpoints">
+  <h2>Why Three Checkpoints?</h2>
+  <p>Each Guardrail runs where it has the information it needs.</p>
+  <table>
+    <tr><th>Checkpoint</th><th>Guardrails</th><th>Why Here?</th></tr>
+    <tr>
+      <td>Safety Check</td>
+      <td>PII Input, Prompt Injection, Keyword Blocking, Max Input Tokens</td>
+      <td>These only need the user's request, so unsafe requests can be blocked before any AI cost is incurred.</td>
+    </tr>
+    <tr>
+      <td>Usage Check</td>
+      <td>Max Cost Per Request</td>
+      <td>Requires the selected model and pricing to estimate request cost.</td>
+    </tr>
+    <tr>
+      <td>Output Check</td>
+      <td>PII Output</td>
+      <td>Requires the AI response before it can inspect or mask sensitive information.</td>
+    </tr>
+  </table>
+</section>
+
+<section id="plugin-order">
+  <h2>Plugin Execution Order</h2>
+  <p>Guardrails always run in this order:</p>
+  <ol>
+    <li>PII Input</li>
+    <li>Prompt Injection</li>
+    <li>Keyword Blocking</li>
+    <li>Max Input Tokens</li>
+    <li>Max Cost Per Request</li>
+    <li>PII Output</li>
+  </ol>
+  <p>This order is important because earlier Guardrails may modify the request (for example, masking sensitive data) before later Guardrails inspect it.</p>
+</section>
+
+<section id="decisions">
+  <h2>Design Decisions</h2>
+  <p>The Guardrails system uses several design principles:</p>
+  <ul>
+    <li>Plugin-based architecture</li>
+    <li>Pure execution engine</li>
+    <li>Shared plugin interface</li>
+    <li>60-second configuration cache</li>
+    <li>Fail-open if configuration cannot be loaded</li>
+    <li>Background violation logging</li>
+    <li>Near-zero overhead when disabled</li>
+  </ul>
+</section>
+
+<section id="extend">
+  <h2>Adding a New Guardrail</h2>
+  <p>Adding a new Guardrail is straightforward:</p>
+  <ol>
+    <li>Add the configuration schema.</li>
+    <li>Create a plugin that implements the Guardrail interface.</li>
+    <li>Register the plugin.</li>
+    <li>Add dashboard controls.</li>
+    <li>Add frontend validation.</li>
+    <li>Write tests.</li>
+  </ol>
+  <div class="callout">
+    No changes to the Guardrails Engine are required.
+  </div>
+</section>
+
+<section id="limitations">
+  <h2>Current Limitations</h2>
+  <ul>
+    <li>PII detection currently uses regular expressions.</li>
+    <li>Streaming responses support <strong>Detect</strong> only.</li>
+    <li>Token and cost calculations are estimates.</li>
+    <li>Requests blocked before reaching an AI provider are not stored in <code>request_logs</code> (only in <code>guardrail_violations</code>).</li>
+  </ul>
+</section>
+
+<section id="summary">
+  <h2>Summary</h2>
+  <div class="summary">
+    Guardrails provide a centralized security and governance layer for every AI request.
+    They inspect requests before they reach an AI provider, enforce organization policies,
+    protect sensitive data, control costs, and inspect AI responses before they are returned to users.
+    The plugin-based architecture makes Guardrails easy to extend, while the three-checkpoint
+    design ensures each Guardrail runs at the right stage with minimal overhead.
+  </div>
+</section>
+
+</main>
+
+<footer>
+  AI Gateway — Guardrails Documentation
+</footer>
+
+</body>
+</html>

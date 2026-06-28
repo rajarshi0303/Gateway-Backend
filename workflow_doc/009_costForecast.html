@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cost Forecast — AI Gateway Documentation</title>
+  <style>
+    :root {
+      --bg: #0f1419; --surface: #1a2332; --surface2: #243044;
+      --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff;
+      --accent2: #3fb950; --border: #30363d; --code-bg: #161b22;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.65; font-size: 16px;
+    }
+    header {
+      background: linear-gradient(135deg, #1a2332 0%, #0d1117 100%);
+      border-bottom: 1px solid var(--border); padding: 2.5rem 2rem; text-align: center;
+    }
+    header h1 {
+      margin: 0 0 0.5rem; font-size: 2rem; font-weight: 700;
+      background: linear-gradient(90deg, var(--accent), var(--accent2));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+    }
+    header p { margin: 0; color: var(--muted); max-width: 720px; margin-inline: auto; }
+    .sticky-nav {
+      position: sticky; top: 0; z-index: 100; background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+    nav.doc-nav {
+      background: var(--surface2); border-bottom: 1px solid var(--border);
+      padding: 0.55rem 1.25rem; display: flex; flex-wrap: wrap; gap: 0.35rem 0.5rem;
+      justify-content: center; align-items: center;
+    }
+    nav.doc-nav .doc-nav-label {
+      font-size: 0.7rem; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.08em; color: var(--muted); margin-right: 0.15rem;
+    }
+    nav.doc-nav a {
+      color: var(--muted); text-decoration: none; font-size: 0.76rem; font-weight: 500;
+      padding: 0.22rem 0.5rem; border-radius: 6px; border: 1px solid transparent; white-space: nowrap;
+    }
+    nav.doc-nav a:hover { color: var(--accent); background: var(--surface); border-color: var(--border); }
+    nav.doc-nav a[aria-current="page"] {
+      color: var(--text); background: var(--surface); border-color: var(--accent); font-weight: 600;
+    }
+    nav.page-toc {
+      padding: 0.65rem 1.25rem; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; justify-content: center;
+    }
+    nav.page-toc a { color: var(--accent); text-decoration: none; font-size: 0.86rem; font-weight: 500; }
+    nav.page-toc a:hover { text-decoration: underline; }
+    main { max-width: 820px; margin: 0 auto; padding: 2rem 1.5rem 4rem; }
+    section { margin-bottom: 3rem; }
+    h2 {
+      font-size: 1.55rem; margin: 0 0 1rem; padding-bottom: 0.5rem;
+      border-bottom: 2px solid var(--accent);
+    }
+    h3 {
+      font-size: 1.1rem; margin: 2rem 0 0.6rem; color: var(--accent);
+    }
+    p { margin: 0.75rem 0; }
+    ul, ol { margin: 0.75rem 0; padding-left: 1.4rem; }
+    li { margin: 0.35rem 0; }
+    .summary {
+      background: var(--surface); border: 1px solid var(--accent2);
+      border-radius: 10px; padding: 1.25rem 1.5rem; margin: 1.5rem 0;
+      font-size: 1.05rem; line-height: 1.6;
+    }
+    .summary strong { color: var(--accent2); }
+    .flow, pre.flow {
+      background: var(--code-bg); border: 1px solid var(--border);
+      border-radius: 8px; padding: 1.1rem 1.25rem; overflow-x: auto;
+      font-family: "SF Mono", Consolas, monospace; font-size: 0.82rem;
+      line-height: 1.45; color: #c9d1d9; margin: 1rem 0; white-space: pre;
+    }
+    code {
+      font-family: "SF Mono", Consolas, monospace; font-size: 0.88em;
+      background: var(--code-bg); padding: 0.12em 0.35em; border-radius: 4px; color: #79c0ff;
+    }
+    .callout {
+      background: var(--surface); border-left: 4px solid var(--accent2);
+      padding: 0.85rem 1.15rem; margin: 1rem 0; border-radius: 0 8px 8px 0;
+      font-size: 0.93rem;
+    }
+    .callout-warn {
+      background: var(--surface); border-left: 4px solid #d29922;
+      padding: 0.85rem 1.15rem; margin: 1rem 0; border-radius: 0 8px 8px 0;
+      font-size: 0.93rem;
+    }
+    table {
+      width: 100%; border-collapse: collapse; margin: 1rem 0;
+      font-size: 0.92rem;
+    }
+    th, td {
+      border: 1px solid var(--border); padding: 0.65rem 0.85rem;
+      text-align: left; vertical-align: top;
+    }
+    th { background: var(--surface2); color: var(--accent); }
+    tr:nth-child(even) td { background: rgba(255,255,255,0.02); }
+    footer {
+      text-align: center; padding: 2rem; color: var(--muted);
+      font-size: 0.85rem; border-top: 1px solid var(--border);
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>Cost Forecast</h1>
+  <p>Predicts month-end AI spend from historical usage and warns admins before a budget is exceeded — without adding latency to gateway requests.</p>
+</header>
+
+<div class="sticky-nav">
+  <nav class="doc-nav" aria-label="Workflow documentation">
+    <span class="doc-nav-label">Docs</span>
+    <a href="001_backendFeatures.html">Features</a>
+    <a href="002_gatewayFlow.html">Gateway Flow</a>
+    <a href="003_guardrailsEngine.html">Guardrails</a>
+    <a href="004_intelligentRouting.html">Routing</a>
+    <a href="005_reliabilityEngine.html">Reliability</a>
+    <a href="006_costCalculation.html">Cost Calc</a>
+    <a href="008_costGovernance.html">Cost Gov</a>
+    <a href="009_costForecast.html" aria-current="page">Forecast</a>
+    <a href="010_pricingSyncSystem.html">Pricing Sync</a>
+    <a href="011_responsesApi.html">Responses API</a>
+    <a href="012_monitorRuntimeLogging.html">Monitor Runtime Logging</a>
+  </nav>
+  <nav class="page-toc" aria-label="Page contents">
+    <a href="#overview">Overview</a>
+    <a href="#why">Why It Exists</a>
+    <a href="#architecture">Architecture</a>
+    <a href="#flow">Runtime Flow</a>
+    <a href="#predictions">Predictions</a>
+    <a href="#components">Alerts</a>
+    <a href="#how-it-works">How It Works</a>
+    <a href="#summary">Summary</a>
+  </nav>
+</div>
+
+<main>
+
+<section id="overview">
+  <h2>Overview</h2>
+  <p>Cost Forecast is the forward-looking companion to <a href="008_costGovernance.html" style="color:var(--accent)">Cost Governance</a>. Governance reacts to spend already booked; Forecast projects where the month will land and sends early warnings.</p>
+  <div class="summary">
+    <p><strong>Cost Governance:</strong> <em>"How much have we spent?"</em> (present, reactive, on every request)</p>
+    <p><strong>Cost Forecast:</strong> <em>"How much will we probably spend by month-end?"</em> (future, predictive, daily batch)</p>
+  </div>
+  <p>Principle: <strong>compute once, read many.</strong> The dashboard reads the latest row from <code>cost_forecasts</code> — it never recalculates.</p>
+</section>
+
+<section id="why">
+  <h2>Why This Feature Exists</h2>
+  <p>By mid-month, actual spend can look fine while run-rate still points to an overage on day 28. Forecasting gives admins time to adjust usage, models, or budgets before enforcement kicks in.</p>
+
+  <table>
+    <tr><th>Aspect</th><th>Cost Governance</th><th>Cost Forecast</th></tr>
+    <tr><td>When it runs</td><td>Every AI request (inline)</td><td>Once daily (background cron)</td></tr>
+    <tr><td>Data source</td><td><code>budget_periods.spend_usd</code></td><td><code>request_logs</code> (full history)</td></tr>
+    <tr><td>Purpose</td><td>Enforce budget (block / fallback / alert)</td><td>Project month-end spend + early warning</td></tr>
+    <tr><td>Config</td><td><code>org_budgets</code></td><td>Same <code>org_budgets</code> — no separate table</td></tr>
+    <tr><td>Request latency</td><td>Inline check on hot path</td><td><strong>Zero</strong> — advisory only</td></tr>
+  </table>
+</section>
+
+<section id="architecture">
+  <h2>Architecture Overview</h2>
+  <pre class="flow">AI Requests
+      │
+      ▼
+request_logs                    ← spending history (source of truth)
+      │
+      ▼
+Every Day (6 AM UTC)
+Background Forecast Job         ← node-cron, zero request latency
+      │
+      ├─ cost_forecast() SQL     ← run-rate + trend regression
+      │
+      ▼
+Save into cost_forecasts        ← daily snapshot (cache)
+      │
+      ├─► Dashboard reads latest snapshot
+      │
+      └─► Email admins if projected to cross thresholds</pre>
+
+  <div class="callout">
+    <strong>Shared config.</strong> Forecast reuses <code>org_budgets</code> — <code>monthly_limit_usd</code> as the comparison target and <code>alert_thresholds</code> for proactive alerts. Configure on the Cost Governance page.
+  </div>
+  <p>Unlike the budget check on every request, the sweep runs once per UTC day with no user waiting. That is why Forecast adds no gateway latency.</p>
+</section>
+
+<section id="flow">
+  <h2>Runtime Flow</h2>
+  <pre class="flow">1. AI requests → request_logs (cost per request)
+        ↓
+2. Daily sweep (default 06:00 UTC)
+        ↓
+3. cost_forecast(org, period_start, lookback)  →  run-rate + trend
+        ↓
+4. Compare projection to org_budgets target
+        ↓
+5. UPSERT cost_forecasts (one row / org / UTC day)
+        ↓
+6. If projected ≥ threshold and not yet alerted:
+     forecast_alert audit row + admin email (best-effort)
+        ↓
+7. Dashboard: GET /api/budgets/forecast → latest snapshot (no recompute)</pre>
+
+  <h3>Example projection</h3>
+  <pre class="flow">Day 15 of 30 — spend to date = $250
+Run-rate projection  = $500
+Trend projection     = $520  ← chosen (enough history)
+Budget = $500 → projected usage 104%, overage $20
+Alert if projected crosses 80%, 90%, or 100% (each once per period)</pre>
+</section>
+
+<section id="predictions">
+  <h2>How Cost Forecast Predicts Future Spend</h2>
+  <p>The system calculates <strong>two predictions</strong> and chooses the one that is most reliable. Both are computed in SQL (<code>cost_forecast()</code>) — no machine learning.</p>
+
+  <h3>1. Run-rate (Simple Prediction)</h3>
+  <p><strong>Idea:</strong> <em>"If you keep spending at the same average rate, how much will you spend by the end of the month?"</em></p>
+
+  <p><strong>Formula</strong></p>
+  <pre class="flow">Daily Average        = Spend So Far ÷ Days Elapsed
+Month-End Prediction = Daily Average × Days in Month</pre>
+
+  <p><strong>Example</strong></p>
+  <pre class="flow">Day 15 of a 30-day month
+Spend so far = $300
+Daily Average = $300 ÷ 15 = $20/day
+
+Prediction = $20 × 30 = $600</pre>
+
+  <p><strong>Assumption:</strong> Your spending stays the same every day.</p>
+  <p><strong>Why it's used:</strong> Very simple. Works even on day 1. Always available. Used as the fallback prediction.</p>
+
+  <h3>2. Trend (Smart Prediction)</h3>
+  <p><strong>Idea:</strong> <em>"Instead of assuming spending stays the same, look at whether spending is increasing or decreasing."</em></p>
+  <p>The system looks at your recent daily spending (default: last 30 days; quiet days count as $0) and fits a least-squares trend line using Postgres <code>regr_slope</code>, <code>regr_intercept</code>, and <code>regr_r2</code>. It sums predicted spend for each remaining day of the month, clamped so the result never falls below spend so far.</p>
+
+  <p><strong>Example</strong></p>
+  <pre class="flow">Day 1   $10
+Day 2   $15
+Day 3   $20
+Day 4   $30
+        ↓
+Spending is increasing → prediction higher than run-rate
+
+Run-rate  → $600
+Trend     → $750</pre>
+
+  <p><strong>Why it's used:</strong> It can detect growing usage, falling usage, traffic spikes, and seasonal changes — making the prediction more accurate when enough history exists.</p>
+
+  <h3>Confidence Level</h3>
+  <p>The system also tells you how reliable the prediction is. This confidence is shown on the dashboard.</p>
+  <table>
+    <tr><th>Confidence</th><th>Meaning</th><th>Technical criteria</th></tr>
+    <tr><td><strong>High</strong></td><td>Plenty of historical data; prediction is reliable.</td><td>≥ 14 days with spend AND r² ≥ 0.5</td></tr>
+    <tr><td><strong>Medium</strong></td><td>Enough data to estimate reasonably well.</td><td>≥ 7 days with spend</td></tr>
+    <tr><td><strong>Low</strong></td><td>Very little history; prediction may not be accurate.</td><td>Sparse history, or day 1 of month</td></tr>
+  </table>
+
+  <h3>Which Prediction Is Used?</h3>
+  <p>The system always calculates both predictions, then chooses one:</p>
+  <ul>
+    <li><strong>Use Trend</strong> when at least 7 days of spending history exists (medium or high confidence), a regression slope was fitted, and more than 1 day has elapsed in the month.</li>
+    <li><strong>Otherwise use Run-rate</strong> — the dependable floor.</li>
+  </ul>
+
+  <table>
+    <tr><th>Situation</th><th>Method used</th></tr>
+    <tr><td>Day 1</td><td>Run-rate</td></tr>
+    <tr><td>Day 2–6</td><td>Run-rate</td></tr>
+    <tr><td>Day 7+ with enough history</td><td>Trend</td></tr>
+    <tr><td>Stable usage with good data (r² ≥ 0.5, 14+ days)</td><td>Trend (high confidence)</td></tr>
+    <tr><td>Too little or unreliable data</td><td>Run-rate</td></tr>
+  </table>
+
+  <h3>What Is Stored?</h3>
+  <p>Every forecast saves three values in <code>cost_forecasts</code>:</p>
+  <table>
+    <tr><th>Value</th><th>Column</th><th>Role</th></tr>
+    <tr><td>Run-rate prediction</td><td><code>projected_eom_runrate</code></td><td>Simple average-based estimate</td></tr>
+    <tr><td>Trend prediction</td><td><code>projected_eom_trend</code></td><td>Pattern-based estimate</td></tr>
+    <tr><td>Chosen prediction</td><td><code>projected_eom_chosen</code></td><td>The one shown on the dashboard and used for alerts (<code>method</code> = <code>runrate</code> or <code>trend</code>)</td></tr>
+  </table>
+
+  <div class="summary">
+    <p><strong>One-line summary</strong></p>
+    <p><strong>Run-rate</strong> = "Keep spending at today's average."</p>
+    <p><strong>Trend</strong> = "Predict based on whether spending is increasing or decreasing."</p>
+    <p><strong>Decision</strong> = Use Trend only when there is enough reliable data; otherwise use Run-rate.</p>
+  </div>
+</section>
+
+<section id="components">
+  <h2>Forecast vs Actual-Spend Alerts</h2>
+
+  <h3>Two separate alert systems</h3>
+  <table>
+    <tr><th></th><th>Actual-spend alerts</th><th>Forecast alerts</th></tr>
+    <tr><td>Trigger</td><td>After each request (<code>increment_org_spend</code>)</td><td>Daily sweep projection</td></tr>
+    <tr><td>Action</td><td><code>alert_sent</code></td><td><code>forecast_alert</code></td></tr>
+    <tr><td>Dedup</td><td><code>budget_periods.alerts_sent</code></td><td><code>budget_periods.forecast_alerts_sent</code></td></tr>
+    <tr><td>When</td><td>Spend <strong>already crossed</strong> threshold</td><td><strong>Projected</strong> to cross threshold</td></tr>
+  </table>
+
+  <pre class="flow">projected % of budget ≥ threshold T   AND   T ∉ forecast_alerts_sent
+     │
+     ├─ append T to forecast_alerts_sent       (each threshold once/period)
+     ├─ INSERT budget_actions (forecast_alert)  (Recent Alerts widget)
+     └─ email org admins once                   "projected to reach 90% by Jun 27"</pre>
+
+  <p><strong>Threshold cross dates</strong> — run-rate estimate per threshold, stored in <code>forecast_cross_dates</code> as <code>{ "80": "2026-06-20", "100": "2026-06-28" }</code>.</p>
+</section>
+
+<section id="how-it-works">
+  <h2>How It Works</h2>
+
+  <h3>Why request_logs?</h3>
+  <p>Forecasting needs daily spending history.</p>
+  <ul>
+    <li><strong><code>budget_periods</code></strong> → Only stores the current total spend.</li>
+    <li><strong><code>request_logs</code></strong> → Stores every request, making it possible to predict future spending.</li>
+  </ul>
+
+  <h3>Why cost_forecasts?</h3>
+  <p>The forecast is calculated once per day and saved.</p>
+  <p>This makes the dashboard fast because it simply reads the latest snapshot instead of recalculating everything.</p>
+
+  <h3>Daily Forecast Flow</h3>
+  <p>Every day, for each organization, the system:</p>
+  <ol>
+    <li>Reads spending history.</li>
+    <li>Predicts month-end spend.</li>
+    <li>Compares it with the budget.</li>
+    <li>Saves the forecast.</li>
+    <li>Sends alert emails if thresholds are projected to be exceeded.</li>
+  </ol>
+
+  <h3>Provider &amp; Model Breakdown</h3>
+  <p>The forecast also estimates spending by provider and model, ensuring all breakdowns add up to the total forecast.</p>
+
+  <div class="callout-warn">
+    <strong>Single Instance Only.</strong> The forecast job should run on only one backend instance to avoid sending duplicate alert emails.
+  </div>
+</section>
+
+<section id="summary">
+  <h2>Summary</h2>
+  <pre class="flow">AI Request  →  request_logs  →  Daily Job (6 AM)  →  cost_forecasts  →  Dashboard + Alerts
+
+Cost Governance  =  "How much have we spent?"     (Present — reactive)
+Cost Forecast    =  "How much will we spend?"       (Future — predictive)</pre>
+  <div class="summary">
+    <p>Cost Forecast is a <strong>daily batch pipeline</strong>: read <code>request_logs</code>, project month-end spend via SQL regression/run-rate, save one row to <code>cost_forecasts</code>, optionally warn admins early. It shares all budget configuration with Cost Governance, adds no request-path overhead, and surfaces honest confidence when data is thin.</p>
+  </div>
+  <p>Related: <a href="008_costGovernance.html" style="color:var(--accent)">Cost Governance</a> · <code>documentation/17-cost-forecast.md</code></p>
+</section>
+
+</main>
+
+<footer>
+  AI Gateway — Cost Forecast &nbsp;·&nbsp;
+  <a href="008_costGovernance.html" style="color:var(--accent)">Cost Governance</a>
+</footer>
+
+</body>
+</html>

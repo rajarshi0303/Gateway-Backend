@@ -1,0 +1,927 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Reliability Engine — AI Gateway Documentation</title>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f1419; --surface: #1a2332; --surface2: #243044;
+      --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff;
+      --accent2: #3fb950; --border: #30363d; --code-bg: #161b22;
+      --warn: #d29922;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.65; font-size: 16px;
+    }
+    header {
+      background: linear-gradient(135deg, #1a2332 0%, #0d1117 100%);
+      border-bottom: 1px solid var(--border); padding: 2.5rem 2rem; text-align: center;
+    }
+    header h1 {
+      margin: 0 0 0.5rem; font-size: 2rem; font-weight: 700;
+      background: linear-gradient(90deg, var(--accent), var(--accent2));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+    }
+    header p { margin: 0; color: var(--muted); max-width: 720px; margin-inline: auto; }
+    .sticky-nav {
+      position: sticky; top: 0; z-index: 100; background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+    nav.doc-nav {
+      background: var(--surface2); border-bottom: 1px solid var(--border);
+      padding: 0.55rem 1.25rem; display: flex; flex-wrap: wrap; gap: 0.35rem 0.5rem;
+      justify-content: center; align-items: center;
+    }
+    nav.doc-nav .doc-nav-label {
+      font-size: 0.7rem; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.08em; color: var(--muted); margin-right: 0.15rem;
+    }
+    nav.doc-nav a {
+      color: var(--muted); text-decoration: none; font-size: 0.76rem; font-weight: 500;
+      padding: 0.22rem 0.5rem; border-radius: 6px; border: 1px solid transparent; white-space: nowrap;
+    }
+    nav.doc-nav a:hover { color: var(--accent); background: var(--surface); border-color: var(--border); }
+    nav.doc-nav a[aria-current="page"] {
+      color: var(--text); background: var(--surface); border-color: var(--accent); font-weight: 600;
+    }
+    nav.page-toc {
+      padding: 0.65rem 1.25rem; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; justify-content: center;
+    }
+    nav.page-toc a { color: var(--accent); text-decoration: none; font-size: 0.86rem; font-weight: 500; }
+    nav.page-toc a:hover { text-decoration: underline; }
+    main { max-width: 820px; margin: 0 auto; padding: 2rem 1.5rem 4rem; }
+    section { margin-bottom: 3rem; }
+    h2 {
+      font-size: 1.55rem; margin: 0 0 1rem; padding-bottom: 0.5rem;
+      border-bottom: 2px solid var(--accent);
+    }
+    h3 {
+      font-size: 1.1rem; margin: 2rem 0 0.6rem; color: var(--accent);
+    }
+    h4 { font-size: 1rem; margin: 1.5rem 0 0.5rem; color: var(--muted); }
+    p { margin: 0.75rem 0; }
+    ul, ol { margin: 0.75rem 0; padding-left: 1.4rem; }
+    li { margin: 0.35rem 0; }
+    .summary {
+      background: var(--surface); border: 1px solid var(--accent2);
+      border-radius: 10px; padding: 1.25rem 1.5rem; margin: 1.5rem 0;
+      font-size: 1.05rem; line-height: 1.6;
+    }
+    .summary strong { color: var(--accent2); }
+    .flow, pre.flow {
+      background: var(--code-bg); border: 1px solid var(--border);
+      border-radius: 8px; padding: 1.1rem 1.25rem; overflow-x: auto;
+      font-family: "SF Mono", Consolas, monospace; font-size: 0.82rem;
+      line-height: 1.45; color: #c9d1d9; margin: 1rem 0; white-space: pre;
+    }
+    .diagram {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 10px; padding: 1.25rem; margin: 1.25rem 0; overflow-x: auto;
+    }
+    .diagram .mermaid { display: flex; justify-content: center; }
+    .pillar {
+      margin: 2rem 0; padding: 1.25rem 1.5rem;
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+    .pillar h3 { margin-top: 0; }
+    .pillar .question { color: var(--accent); font-weight: 600; margin-bottom: 0.25rem; }
+    .pillar .answer { color: var(--accent2); font-weight: 600; margin-bottom: 0.75rem; }
+    code {
+      font-family: "SF Mono", Consolas, monospace; font-size: 0.88em;
+      background: var(--code-bg); padding: 0.12em 0.35em; border-radius: 4px; color: #79c0ff;
+    }
+    pre:not(.flow) {
+      background: var(--code-bg); border: 1px solid var(--border);
+      border-radius: 8px; padding: 1rem 1.15rem; overflow-x: auto;
+      font-size: 0.84rem; line-height: 1.5; margin: 0.75rem 0;
+    }
+    pre code { background: none; padding: 0; color: #c9d1d9; }
+    .callout {
+      background: var(--surface); border-left: 4px solid var(--accent2);
+      padding: 0.85rem 1.15rem; margin: 1rem 0; border-radius: 0 8px 8px 0;
+      font-size: 0.93rem;
+    }
+    .callout.warn { border-left-color: var(--warn); }
+    table {
+      width: 100%; border-collapse: collapse; margin: 1rem 0;
+      font-size: 0.92rem;
+    }
+    th, td {
+      border: 1px solid var(--border); padding: 0.65rem 0.85rem;
+      text-align: left; vertical-align: top;
+    }
+    th { background: var(--surface2); color: var(--accent); }
+    tr:nth-child(even) td { background: rgba(255,255,255,0.02); }
+    .cheat-table th:first-child { width: 28%; }
+    footer {
+      text-align: center; padding: 2rem; color: var(--muted);
+      font-size: 0.85rem; border-top: 1px solid var(--border);
+    }
+    .file-ref { color: var(--muted); font-size: 0.85rem; font-family: monospace; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>Reliability Engine</h1>
+  <p>How the AI Gateway keeps requests alive — retry, fallback, circuit breaker, timeouts, and provider rate-limit handling — before your app ever sees an error.</p>
+</header>
+
+<div class="sticky-nav">
+  <nav class="doc-nav" aria-label="Workflow documentation">
+    <span class="doc-nav-label">Docs</span>
+    <a href="001_backendFeatures.html">Features</a>
+    <a href="002_gatewayFlow.html">Gateway Flow</a>
+    <a href="003_guardrailsEngine.html">Guardrails</a>
+    <a href="004_intelligentRouting.html">Routing</a>
+    <a href="005_reliabilityEngine.html" aria-current="page">Reliability</a>
+    <a href="006_costCalculation.html">Cost Calc</a>
+    <a href="008_costGovernance.html">Cost Gov</a>
+    <a href="009_costForecast.html">Forecast</a>
+    <a href="010_pricingSyncSystem.html">Pricing Sync</a>
+    <a href="011_responsesApi.html">Responses API</a>
+    <a href="012_monitorRuntimeLogging.html">Monitor Runtime Logging</a>
+  </nav>
+  <nav class="page-toc" aria-label="Page contents">
+    <a href="#goal">The Goal</a>
+    <a href="#summary">One-Line Summary</a>
+    <a href="#pillars">Four Pillars</a>
+    <a href="#retry">Retry</a>
+    <a href="#fallback">Fallback</a>
+    <a href="#circuit-breaker">Circuit Breaker</a>
+    <a href="#timeouts">Timeouts</a>
+    <a href="#rate-limits">Rate Limits</a>
+    <a href="#complete-flow">Complete Flow</a>
+    <a href="#layers">How They Stack</a>
+    <a href="#config">Configuration</a>
+    <a href="#lifecycle">Request Lifecycle</a>
+    <a href="#logging">Logging</a>
+    <a href="#rules">Important Rules</a>
+    <a href="#architecture">Architecture</a>
+    <a href="#gaps">Known Gaps</a>
+  </nav>
+</div>
+
+<main>
+
+<!-- GOAL -->
+<section id="goal">
+  <h2>The Goal</h2>
+  <p>The gateway makes AI requests <strong>more reliable</strong>. If one provider has a problem, it automatically tries to recover before returning an error to your application.</p>
+  <p>All of this is <strong>opt-in per request</strong>. You add <code>retry</code>, <code>fallback</code>, and <code>timeout</code> fields to the request body. The gateway strips them before forwarding to OpenAI or Anthropic — providers never see these fields.</p>
+  <div class="summary">
+    <strong>Key idea:</strong> Many internal attempts (retries, provider switches) become <strong>one clean response</strong> for your app. The dashboard logs every attempt in the background.
+  </div>
+</section>
+
+<!-- ONE LINE -->
+<section id="summary">
+  <h2>One-Line Summary</h2>
+  <div class="summary">
+    <strong>Retry</strong> fixes temporary failures on the same provider.
+    <strong>Fallback</strong> switches to a different provider.
+    <strong>Circuit Breaker</strong> avoids providers that are known to be unhealthy.
+    <strong>Timeouts</strong> prevent requests from hanging forever.
+  </div>
+
+  <table class="cheat-table">
+    <tr><th>Feature</th><th>Purpose</th></tr>
+    <tr><td><strong>Retry</strong></td><td>Try the <strong>same provider again</strong> when it hiccups.</td></tr>
+    <tr><td><strong>Fallback</strong></td><td>Try a <strong>different provider</strong> when retries are exhausted.</td></tr>
+    <tr><td><strong>Circuit Breaker</strong></td><td>Skip providers that are <strong>known to be unhealthy</strong> for 5 minutes.</td></tr>
+    <tr><td><strong>Timeout</strong></td><td>Stop requests that take <strong>too long</strong>.</td></tr>
+    <tr><td><strong>Rate-limit handling</strong></td><td><strong>Retry, forward headers, and observe</strong> provider 429s — never enforce inbound limits.</td></tr>
+  </table>
+</section>
+
+<!-- FOUR PILLARS -->
+<section id="pillars">
+  <h2>The Four Pillars</h2>
+  <p>Each pillar answers a different failure scenario. Together they form the Reliability Engine.</p>
+
+  <div class="diagram">
+    <pre class="mermaid">
+flowchart LR
+    R[Retry] --> F[Fallback]
+    F --> C[Circuit Breaker]
+    C --> T[Timeouts]
+    style R fill:#1a2332,stroke:#58a6ff,color:#e6edf3
+    style F fill:#1a2332,stroke:#3fb950,color:#e6edf3
+    style C fill:#1a2332,stroke:#d29922,color:#e6edf3
+    style T fill:#1a2332,stroke:#8b949e,color:#e6edf3
+    </pre>
+  </div>
+</section>
+
+<!-- RETRY -->
+<section id="retry">
+  <h2>1. Retry</h2>
+
+  <div class="pillar">
+    <p class="question">Question: "What if OpenAI temporarily fails?"</p>
+    <p class="answer">Answer: Try the same provider again.</p>
+
+    <pre class="flow">OpenAI → 503 Error
+      ↓
+Retry #1
+      ↓
+Retry #2
+      ↓
+Retry #3
+      ↓
+Success or give up</pre>
+  </div>
+
+  <h3>What triggers a retry?</h3>
+  <table>
+    <tr><th>Condition</th><th>Retried?</th></tr>
+    <tr><td><strong>429</strong> — rate limited</td><td>Yes</td></tr>
+    <tr><td><strong>5xx</strong> — server error (except 501)</td><td>Yes</td></tr>
+    <tr><td>Network errors (connection reset, timeout)</td><td>Yes</td></tr>
+    <tr><td><strong>4xx</strong> — bad request, auth errors</td><td>No</td></tr>
+    <tr><td><strong>501</strong> — not implemented</td><td>No</td></tr>
+    <tr><td>Timeout or client disconnect (abort)</td><td>No — stops immediately</td></tr>
+  </table>
+
+  <h3>Defaults and backoff</h3>
+  <ul>
+    <li><strong>Default:</strong> 3 attempts (configurable 1–5 via <code>retry.maxAttempts</code>)</li>
+    <li><strong>Backoff:</strong> Uses provider <code>Retry-After</code> header when present; otherwise <strong>500ms → 1500ms → ×2</strong>, capped at 8s, plus 0–30% jitter</li>
+    <li>Your app never sees internal retries — only the final result</li>
+  </ul>
+
+  <p class="file-ref">Implementation: src/lib/fetch-retry.ts</p>
+</section>
+
+<!-- FALLBACK -->
+<section id="fallback">
+  <h2>2. Fallback</h2>
+
+  <div class="pillar">
+    <p class="question">Question: "What if OpenAI still doesn't work after all retries?"</p>
+    <p class="answer">Answer: Switch to another provider.</p>
+
+    <pre class="flow">Primary:   gpt-4o (OpenAI)     → 503 after 3 retries
+                │
+                ▼
+Fallback:  claude-sonnet-4-6     → 200 success
+                │
+                ▼
+User App gets one clean response (from Claude, in OpenAI format)
+
+Dashboard shows both attempts logged.</pre>
+  </div>
+
+  <h3>Enable per request</h3>
+  <pre><code>{
+  "model": "gpt-4o",
+  "messages": [...],
+  "fallback": {
+    "enabled": true,
+    "targets": [
+      { "provider": "anthropic", "model": "claude-sonnet-4-6" }
+    ]
+  }
+}</code></pre>
+
+  <h3>What triggers failover?</h3>
+  <table>
+    <tr><th>Condition</th><th>Failover?</th></tr>
+    <tr><td><strong>429</strong> or <strong>5xx</strong> (≠ 501) after retries</td><td>Yes</td></tr>
+    <tr><td>Network error or per-attempt timeout</td><td>Yes</td></tr>
+    <tr><td><strong>401 / 403</strong> — bad or revoked API key</td><td><strong>No</strong> — config error, not an outage</td></tr>
+    <tr><td>Other <strong>4xx</strong> — client error</td><td>No</td></tr>
+  </table>
+
+  <h3>Attempt list</h3>
+  <p>The gateway builds an ordered list: <code>[primary, fallback1, fallback2, …]</code>. Maximum <strong>5</strong> fallback targets. Malformed entries are dropped.</p>
+
+  <div class="callout warn">
+    <strong>Pre-first-byte only.</strong> Fallback only happens <em>before the first response byte</em> reaches your app. Once streaming starts, the gateway stays on that provider.
+  </div>
+
+  <div class="callout">
+    <strong>Not the same as Cost Governance fallback.</strong> Budget enforcement can swap to a cheaper model when spend is exceeded (<code>fallback_model</code> policy). That is a separate feature. The reliability <code>fallback.targets</code> chain is for <em>provider outages</em>, not budget limits.
+  </div>
+
+  <p class="file-ref">Implementation: src/lib/fallback.ts → executeWithFallback()</p>
+</section>
+
+<!-- CIRCUIT BREAKER -->
+<section id="circuit-breaker">
+  <h2>3. Circuit Breaker</h2>
+
+  <div class="pillar">
+    <p class="question">Question: "What if OpenAI keeps failing for everyone?"</p>
+    <p class="answer">Answer: Stop sending requests to it for 5 minutes.</p>
+
+    <pre class="flow">OpenAI keeps returning 503
+      ↓
+Gateway marks it unhealthy (breaker OPEN)
+      ↓
+Next requests skip OpenAI instantly
+      ↓
+Go directly to Anthropic
+      ↓
+After 5 min OR a success → breaker resets (CLOSED)</pre>
+  </div>
+
+  <h3>When does the breaker trip?</h3>
+  <table>
+    <tr><th>Failure type</th><th>Trips breaker?</th></tr>
+    <tr><td><strong>5xx</strong> server errors</td><td>Yes</td></tr>
+    <tr><td>Per-attempt <strong>timeout</strong></td><td>Yes</td></tr>
+    <tr><td><strong>Network</strong> errors</td><td>Yes</td></tr>
+    <tr><td><strong>429</strong> rate limit</td><td><strong>No</strong> — provider is up, just busy</td></tr>
+    <tr><td><strong>4xx</strong> client errors</td><td>No</td></tr>
+  </table>
+
+  <h3>Behavior while open</h3>
+  <ul>
+    <li>Provider is skipped immediately — <code>error_type = circuit_open</code>, <code>latency_ms = 0</code></li>
+    <li>Logged as an intermediate row; chain moves to the next fallback target</li>
+    <li>State is <strong>in-memory per process</strong> — a deploy restart clears all breakers</li>
+    <li>Breaker is <strong>per-provider</strong> (not per-org): if OpenAI is down, it's down for all orgs on that gateway instance</li>
+  </ul>
+
+  <h3>Probe-through exception</h3>
+  <p>If the breaker is open but this is the <strong>last target</strong> in the chain (no fallback left), the request is still sent. There is no alternative — better to try than guarantee failure. A successful response clears the breaker.</p>
+
+  <p class="file-ref">Implementation: src/lib/circuit-breaker.ts</p>
+</section>
+
+<!-- TIMEOUTS -->
+<section id="timeouts">
+  <h2>4. Timeouts</h2>
+
+  <h3>How timeouts work</h3>
+  <p>The gateway uses two timeout limits:</p>
+  <table>
+    <tr><th>Setting</th><th>Purpose</th></tr>
+    <tr><td><code>totalMs</code></td><td>Maximum time allowed for the <strong>entire request</strong>.</td></tr>
+    <tr><td><code>perAttemptMs</code></td><td>Maximum time allowed for <strong>one provider attempt</strong> before trying another provider.</td></tr>
+  </table>
+
+  <p>For example:</p>
+  <pre><code>{
+  "timeout": {
+    "perAttemptMs": 90000,
+    "totalMs": 240000
+  }
+}</code></pre>
+  <ul>
+    <li><code>totalMs: 240000</code> (4 minutes) → The entire request must finish within 4 minutes.</li>
+    <li><code>perAttemptMs: 90000</code> (90 seconds) → Each provider has 90 seconds to start responding (return response headers).</li>
+  </ul>
+
+  <h3>Example</h3>
+  <pre class="flow">Request Starts (240s total limit)
+│
+├── OpenAI (90s max)
+│      ├── Success → Return response
+│      └── Timeout → Try Anthropic
+│
+└── Anthropic (90s max)
+       ├── Success → Return response
+       └── Timeout → Return 504 Timeout</pre>
+
+  <h3>Important notes</h3>
+  <ul>
+    <li><code>perAttemptMs</code> applies to <strong>one provider attempt</strong>.</li>
+    <li><code>totalMs</code> applies to the <strong>entire request</strong>, including retries, fallback, and streaming.</li>
+    <li>Once response headers are received, the per-attempt timer <strong>stops</strong>, and only <code>totalMs</code> continues.</li>
+    <li>If the entire request exceeds <code>totalMs</code>, the gateway returns <strong>504 Timeout</strong>.</li>
+  </ul>
+
+  <div class="summary">
+    <strong>In short:</strong>
+    <code>perAttemptMs</code> = How long one provider gets to start responding.
+    <code>totalMs</code> = How long the entire request is allowed to run.
+  </div>
+
+  <div class="pillar">
+    <p class="question">Question: "What if a request never finishes?"</p>
+    <p class="answer">Answer: Cancel it after a time limit.</p>
+
+    <pre class="flow">Request started
+      ↓
+Waiting...
+      ↓
+300 seconds reached (global timeout)
+      ↓
+Stop request → 504 Timeout</pre>
+  </div>
+
+  <h3>Four timeout layers</h3>
+  <table>
+    <tr><th>Layer</th><th>Default</th><th>What it bounds</th><th>Configurable?</th></tr>
+    <tr>
+      <td><strong>Global</strong> (<code>timeout.totalMs</code>)</td>
+      <td>300s (5 min)</td>
+      <td>Entire request: all providers + retries + streaming</td>
+      <td>Yes — 1s to 600s</td>
+    </tr>
+    <tr>
+      <td><strong>Per-attempt</strong> (<code>timeout.perAttemptMs</code>)</td>
+      <td>150s if fallback active; else = total</td>
+      <td>One provider attempt (before headers arrive)</td>
+      <td>Yes — 1s to totalMs</td>
+    </tr>
+    <tr>
+      <td><strong>Server headersTimeout</strong></td>
+      <td>60s</td>
+      <td>How long the client may take to send headers</td>
+      <td>No</td>
+    </tr>
+    <tr>
+      <td><strong>Server requestTimeout</strong></td>
+      <td>300s</td>
+      <td>How long the client may take to send the full body</td>
+      <td>No</td>
+    </tr>
+  </table>
+
+  <h3>How global and per-attempt work together</h3>
+  <ul>
+    <li>One <strong>global AbortController</strong> per request — covers everything</li>
+    <li>Each provider attempt gets a <strong>child deadline</strong> linked to the global one</li>
+    <li>Per-attempt timer <strong>stops when response headers arrive</strong> — long streaming bodies are only bounded by the global 300s timer</li>
+    <li><strong>No fallback?</strong> Per-attempt = full 300s so slow reasoning models (o1/o3) are not cut early</li>
+  </ul>
+
+  <h3>Error codes</h3>
+  <table>
+    <tr><th>Situation</th><th>HTTP status</th><th>error_type</th></tr>
+    <tr><td>Global timeout (whole request exceeded)</td><td><strong>504</strong></td><td>timeout</td></tr>
+    <tr><td>Per-attempt timeout (no fallback left)</td><td><strong>504</strong></td><td>timeout</td></tr>
+    <tr><td>Client disconnected</td><td><strong>499</strong></td><td>client_disconnect</td></tr>
+    <tr><td>Network failure (no HTTP response)</td><td><strong>502</strong></td><td>network_error</td></tr>
+  </table>
+
+  <p class="file-ref">Implementation: src/routes/proxy-shared.ts + openai-proxy.route.ts</p>
+</section>
+
+<!-- RATE LIMITS -->
+<section id="rate-limits">
+  <h2>5. Rate Limits &amp; Provider Throttling</h2>
+
+  <p>When an AI provider returns a <strong>429 (Rate Limited)</strong> response, the gateway tries to recover automatically before returning an error.</p>
+
+  <h3>How the gateway handles 429</h3>
+
+  <h4>1. Retry the same provider</h4>
+  <p>The gateway first retries the request on the <strong>same provider</strong>.</p>
+  <ul>
+    <li>Uses the provider's <code>Retry-After</code> header when available.</li>
+    <li>Otherwise uses exponential backoff (500ms → 1500ms → ×2, capped at 8s, plus jitter).</li>
+    <li>Stops retrying immediately if the request times out or the client disconnects.</li>
+  </ul>
+
+  <h4>2. Switch to another provider (optional)</h4>
+  <p>If all retries still return 429 and <strong>fallback is enabled</strong>:</p>
+  <ul>
+    <li>The gateway automatically switches to the next provider.</li>
+    <li>If no fallback provider is configured, the 429 error is returned to your application.</li>
+  </ul>
+
+  <h4>3. Circuit breaker stays closed</h4>
+  <p>A 429 means the provider is <strong>busy, not down</strong>. For this reason, the circuit breaker does <strong>not</strong> open.</p>
+
+  <h4>4. Forward rate-limit information</h4>
+  <p>The gateway forwards the provider's rate-limit headers to your application, including:</p>
+  <ul>
+    <li><code>Retry-After</code></li>
+    <li>OpenAI <code>x-ratelimit-*</code> headers</li>
+    <li>Anthropic <code>anthropic-ratelimit-*</code> headers</li>
+  </ul>
+  <p>This allows SDKs and applications to slow down future requests if needed.</p>
+
+  <h4>5. Log everything</h4>
+  <p>The gateway records every rate-limited request, including:</p>
+  <ul>
+    <li>The original 429 status code</li>
+    <li>The reason (<code>rate_limit</code> or <code>quota_exceeded</code>)</li>
+    <li>Rate-limit information (limits, remaining requests, and reset time)</li>
+  </ul>
+  <p>This data is available in the dashboard for monitoring and analytics.</p>
+
+  <h3>In short</h3>
+  <pre class="flow">Provider returns 429
+        │
+        ▼
+Retry the same provider
+        │
+        ▼
+Still 429?
+        │
+        ├── Fallback enabled → Switch provider
+        │
+        └── No fallback → Return 429
+        │
+        ▼
+Forward rate-limit headers
+        │
+        ▼
+Log rate-limit information</pre>
+
+  <div class="pillar">
+    <p class="question">Question: "What happens when OpenAI or Anthropic says we're sending too fast?"</p>
+    <p class="answer">Answer: Retry with backoff, optionally fail over — and record what the provider told us.</p>
+
+    <pre class="flow">Provider returns 429 + rate-limit headers
+      ↓
+fetchWithRetry waits (Retry-After or exponential backoff)
+      ↓
+Still 429 after retries?
+      ├── Fallback enabled → switch provider (429 is failover-eligible)
+      └── No fallback left  → return 429 to client
+      ↓
+Headers forwarded to your SDK + snapshot stored in request_logs</pre>
+  </div>
+
+  <div class="callout warn">
+    <strong>Awareness, not enforcement.</strong> The gateway does <em>not</em> block inbound requests based on provider headroom, and it does <em>not</em> enforce per-org or per-API-key rate limits. Providers remain the source of truth — the gateway observes, reacts, and logs.
+  </div>
+
+  <h3>Three reliability behaviors for 429</h3>
+  <table>
+    <tr><th>Behavior</th><th>What it does</th><th>Where</th></tr>
+    <tr>
+      <td><strong>Header forwarding</strong></td>
+      <td>Passes <code>retry-after</code>, <code>x-ratelimit-*</code> (OpenAI), and <code>anthropic-ratelimit-*</code> headers verbatim to the client so SDKs can self-throttle</td>
+      <td><code>forwardObservabilityHeaders()</code></td>
+    </tr>
+    <tr>
+      <td><strong>Retry with backoff</strong></td>
+      <td>429 is retried like 5xx — honors <code>Retry-After</code> when present, otherwise 500ms → 1500ms → ×2 (capped at 8s) with jitter</td>
+      <td><code>fetchWithRetry()</code></td>
+    </tr>
+    <tr>
+      <td><strong>Failover</strong></td>
+      <td>After retries are exhausted, 429 triggers provider switch when <code>fallback.enabled</code> — same eligibility as transient 5xx</td>
+      <td><code>executeWithFallback()</code></td>
+    </tr>
+  </table>
+
+  <h3>429 vs quota exhaustion</h3>
+  <p>Not every 429 is a throughput limit. OpenAI also returns 429 for billing exhaustion (<code>insufficient_quota</code>). The gateway classifies these separately:</p>
+  <table>
+    <tr><th>Upstream signal</th><th><code>error_type</code></th><th>Failover?</th><th>Trips circuit breaker?</th></tr>
+    <tr>
+      <td>429 — RPM/TPM/ITPM/OTPM limit</td>
+      <td><code>rate_limit</code></td>
+      <td>Yes (after retries)</td>
+      <td><strong>No</strong> — provider is up, just busy</td>
+    </tr>
+    <tr>
+      <td>429 — OpenAI <code>insufficient_quota</code></td>
+      <td><code>quota_exceeded</code></td>
+      <td>Yes (after retries)</td>
+      <td><strong>No</strong></td>
+    </tr>
+    <tr>
+      <td>429 — Anthropic acceleration / fast-mode</td>
+      <td><code>rate_limit</code> (v1)</td>
+      <td>Yes (after retries)</td>
+      <td><strong>No</strong></td>
+    </tr>
+  </table>
+
+  <h3>Normalized rate-limit snapshot</h3>
+  <p>After every upstream response, <code>extractRateLimitSnapshot()</code> normalizes provider-specific headers into one uniform JSON shape stored on <code>request_logs.rate_limit</code>:</p>
+
+  <pre><code>{
+  "requests":   { "limit": 60, "remaining": 59, "resetAt": "2025-06-27T12:01:00.000Z" },
+  "tokens":     { "limit": 150000, "remaining": 149000, "resetAt": "2025-06-27T12:06:00.000Z" },
+  "inputTokens":  { ... },   // Anthropic only
+  "outputTokens": { ... },   // Anthropic only
+  "retryAfterSeconds": 30    // from retry-after header (mainly on 429)
+}</code></pre>
+
+  <h4>Provider header families</h4>
+  <table>
+    <tr><th>Provider</th><th>Headers</th><th>Reset format</th></tr>
+    <tr>
+      <td><strong>OpenAI</strong></td>
+      <td><code>x-ratelimit-limit/remaining/reset-{requests,tokens}</code></td>
+      <td>Go-style durations (<code>"6m0s"</code>, <code>"500ms"</code>) → converted to absolute ISO <code>resetAt</code></td>
+    </tr>
+    <tr>
+      <td><strong>Anthropic</strong></td>
+      <td><code>anthropic-ratelimit-{requests,tokens,input-tokens,output-tokens}-{limit,remaining,reset}</code></td>
+      <td>RFC 3339 timestamps → passed through as <code>resetAt</code></td>
+    </tr>
+  </table>
+
+  <p>Empty sub-objects are omitted. Returns <code>null</code> when no recognized headers are present. The module never throws — bad or missing headers are silently skipped.</p>
+
+  <h3>How rate limits interact with the four pillars</h3>
+  <ul>
+    <li><strong>Retry</strong> — first line of defense; waits out the provider's window using <code>Retry-After</code> when available</li>
+    <li><strong>Fallback</strong> — if the same provider keeps returning 429 after all retries, switch to the next target in the chain</li>
+    <li><strong>Circuit breaker</strong> — deliberately <em>does not</em> trip on 429. Rate-limiting means the provider is reachable; skipping it for 5 minutes would be wrong</li>
+    <li><strong>Timeouts</strong> — retry backoff sleeps respect the global <code>AbortSignal</code>; a timeout or client disconnect aborts the retry loop immediately</li>
+  </ul>
+
+  <h3>Logging &amp; dashboard analytics</h3>
+  <table>
+    <tr><th>Field</th><th>Stored on</th><th>Purpose</th></tr>
+    <tr><td><code>provider_status_code</code></td><td><code>request_logs</code></td><td>Raw upstream HTTP status (429, 503, …) — enables direct 429 aggregation</td></tr>
+    <tr><td><code>error_type</code></td><td><code>request_logs</code></td><td>Normalized classification (<code>rate_limit</code>, <code>quota_exceeded</code>, …)</td></tr>
+    <tr><td><code>rate_limit</code></td><td><code>request_logs</code> (jsonb)</td><td>Normalized header snapshot — powers headroom warnings</td></tr>
+    <tr><td><code>[rate-limit]</code> trace</td><td>Server logs</td><td>Warn-level line with remaining/limit scalars when 429 or <code>retry-after</code> is seen</td></tr>
+  </table>
+
+  <p>Dashboard analytics use these fields for:</p>
+  <ul>
+    <li><strong><code>rate_limited</code></strong> — total 429 count and breakdown by provider over the selected date range</li>
+    <li><strong><code>timeseries[].rate_limited</code></strong> — 429 count per time bucket</li>
+    <li><strong><code>headroom</code></strong> — latest snapshot per provider in the last hour (range-independent), e.g. "Remaining TPM: 5%" pre-limit warnings</li>
+    <li><strong><code>status_codes</code></strong> — includes <code>rate_limited(429)</code> alongside client/server error counts</li>
+  </ul>
+
+  <div class="callout">
+    <strong>Failover double-counting guard.</strong> When a 429 triggers failover and the fallback chain later exhausts on skips, the intermediate row carries <code>rate_limit</code> + <code>error_type</code>. The resurfaced terminal row sets <code>alreadyLoggedTerminalFailure</code> so the same failure isn't counted twice in rate-limit dashboards.
+  </div>
+
+  <h3>What the gateway does NOT do</h3>
+  <ul>
+    <li><strong>No proactive throttling</strong> — the gateway does not block requests before sending them; it sends even when the last snapshot showed <code>remaining: 0</code> and absorbs the 429 rather than queuing or rejecting early</li>
+    <li><strong>No inbound rate limiting</strong> — no per-org or per-<code>ag_live_</code> key request caps at the gateway edge</li>
+    <li><strong>No cross-instance headroom sharing</strong> — snapshots are per-request observations, not a shared token bucket across gateway replicas</li>
+  </ul>
+  <p>Providers remain the source of truth for rate limiting.</p>
+
+  <p class="file-ref">Implementation: src/lib/rate-limit.ts, src/routes/proxy-shared.ts (RATE_LIMIT_HEADERS) · See also: documentation/13-rate-limiting.md</p>
+</section>
+
+<!-- COMPLETE FLOW -->
+<section id="complete-flow">
+  <h2>Complete Flow</h2>
+  <p>End-to-end decision tree for one chat completion request with fallback enabled:</p>
+
+  <pre class="flow">Client
+   │
+   ▼
+Primary Provider (e.g. OpenAI)
+   │
+   ├── Success ✅
+   │      ↓
+   │   Return response to client
+   │
+   └── Failed
+          │
+          ▼
+      Retry (up to 3 times on same provider)
+          │
+          ├── Success ✅
+          │      ↓
+          │   Return response to client
+          │
+          └── Still Failed
+                  │
+                  ▼
+          Circuit breaker open?
+          ├── Yes + more targets → Skip, try next
+          └── No (or last target) → Continue
+                  │
+                  ▼
+          Fallback to next provider (e.g. Anthropic)
+                  │
+                  ├── Success ✅
+                  │      ↓
+                  │   Return response to client
+                  │
+                  └── Failed ❌
+                         │
+                         ▼
+                    More fallback targets?
+                    ├── Yes → repeat loop
+                    └── No  → Return error to client</pre>
+</section>
+
+<!-- HOW THEY STACK -->
+<section id="layers">
+  <h2>How the Four Pillars Stack</h2>
+  <p>Think of reliability as <strong>nested layers</strong>. Outer layers wrap inner ones:</p>
+
+  <pre class="flow">Request
+  └── Global timeout (300s max for everything)
+        └── Fallback loop (primary → backup1 → backup2)
+              └── Circuit breaker check (skip unhealthy providers)
+                    └── Per-attempt timeout (150s per provider, if fallback on)
+                          └── Retry loop (up to 3 HTTP tries per provider)
+                                └── Single fetch() call to provider</pre>
+
+  <h3>Worked example</h3>
+  <ol>
+    <li>Primary <strong>OpenAI</strong> returns 503 → retry #1 fails → retry #2 fails → retry #3 fails</li>
+    <li>Retries exhausted → circuit breaker records OpenAI as unhealthy</li>
+    <li>Failover to <strong>Anthropic</strong> → succeeds on first try</li>
+    <li>Client receives one Claude response in OpenAI format</li>
+    <li>Dashboard shows two <code>request_logs</code> rows (failed OpenAI + successful Anthropic)</li>
+  </ol>
+</section>
+
+<!-- CONFIGURATION -->
+<section id="config">
+  <h2>Configuration</h2>
+  <p>All reliability settings are <strong>per request</strong> on <code>POST /openai/v1/chat/completions</code>. Nothing is enabled by default except built-in retry (3 attempts) and default timeouts.</p>
+
+  <h3>Full example (OpenAI SDK)</h3>
+  <pre><code>import OpenAI from "openai";
+
+const openai = new OpenAI({
+  baseURL: process.env.AI_GATE_API_URL,
+  apiKey: process.env.AI_GATE_API_KEY,
+});
+
+await openai.chat.completions.create({
+  model: "gpt-4o",
+  messages: [{ role: "user", content: "Summarize this incident report." }],
+  retry: { maxAttempts: 4 },
+  fallback: {
+    enabled: true,
+    targets: [{ provider: "anthropic", model: "claude-sonnet-4-6" }],
+  },
+  timeout: { perAttemptMs: 90_000, totalMs: 240_000 },
+} as Parameters&lt;typeof openai.chat.completions.create&gt;[0]);</code></pre>
+
+  <h3>Field reference</h3>
+  <table>
+    <tr><th>Field</th><th>Default</th><th>Range / limits</th></tr>
+    <tr><td><code>retry.maxAttempts</code></td><td>3</td><td>1 – 5</td></tr>
+    <tr><td><code>timeout.totalMs</code></td><td>300,000 (5 min)</td><td>1,000 – 600,000</td></tr>
+    <tr><td><code>timeout.perAttemptMs</code></td><td>150,000 if fallback; else = total</td><td>1,000 – totalMs</td></tr>
+    <tr><td><code>fallback.enabled</code></td><td>false</td><td>Must be <code>true</code> to use targets</td></tr>
+    <tr><td><code>fallback.targets</code></td><td>none</td><td>Max 5 targets; each needs <code>provider</code> + <code>model</code></td></tr>
+  </table>
+
+  <h3>Supported providers in fallback targets</h3>
+  <p>Any provider registered in the gateway adapter registry (currently <strong>openai</strong> and <strong>anthropic</strong>). The org must have an API key configured for each fallback provider.</p>
+
+  <div class="callout warn">
+  <strong>Responses API note:</strong> <code>POST /openai/v1/responses</code> supports <code>retry</code> and <code>timeout</code> but <strong>no fallback chain</strong> — a single upstream attempt only.
+  </div>
+</section>
+
+<!-- LIFECYCLE -->
+<section id="lifecycle">
+  <h2>Request Lifecycle in the Gateway</h2>
+  <p>Where reliability fits inside the full chat completions route:</p>
+
+  <pre class="flow">1. Authenticate (ag_live_ key or Clerk session)
+        ↓
+2. Strip gateway-only fields
+   (routing, fallback, retry, timeout)
+        ↓
+3. Guardrails (if enabled)
+        ↓
+4. Cost governance / budget check (if enabled)
+        ↓
+5. Intelligent routing (if model = "auto")
+        ↓
+6. Build attempt list [primary + fallback targets]
+        ↓
+7. Resolve timeouts (totalMs, perAttemptMs)
+        ↓
+8. Start global AbortController + timer
+        ↓
+9. executeWithFallback()  ← RELIABILITY ENGINE RUNS HERE
+        ↓
+10. Stream or return JSON to client
+        ↓
+11. Log request + cost in background (non-blocking)</pre>
+
+  <p>Reliability runs <strong>after</strong> routing resolves the concrete provider/model, and <strong>before</strong> any bytes are written to the client.</p>
+</section>
+
+<!-- LOGGING -->
+<section id="logging">
+  <h2>Logging &amp; Dashboard</h2>
+  <p>Every reliability event is recorded for observability — without blocking the client response.</p>
+
+  <h3>What gets logged</h3>
+  <table>
+    <tr><th>Event</th><th>Log row</th></tr>
+    <tr><td>Successful response</td><td>One terminal <code>request_logs</code> row (status: ok)</td></tr>
+    <tr><td>Failed-over attempt</td><td>Intermediate row per failed provider</td></tr>
+    <tr><td>Circuit breaker skip</td><td>Intermediate row — <code>error_type = circuit_open</code></td></tr>
+    <tr><td>Skipped target (missing key, unknown model)</td><td>Intermediate row with skip reason</td></tr>
+    <tr><td>HTTP retries</td><td><code>retry_count</code> + <code>retry_events</code> on the attempt's log row</td></tr>
+    <tr><td>429 / rate-limited attempt</td><td><code>provider_status_code = 429</code>, <code>error_type = rate_limit | quota_exceeded</code>, <code>rate_limit</code> jsonb snapshot</td></tr>
+    <tr><td>Successful response with headers</td><td><code>rate_limit</code> snapshot captured when provider sends limit headers (even on 200)</td></tr>
+  </table>
+
+  <h3>Background writes</h3>
+  <ul>
+    <li>Log writes run <strong>after</strong> the response is sent — never delay the client</li>
+    <li>Max <strong>200</strong> concurrent background tasks; excess dropped under DB stress (best-effort)</li>
+    <li>On deploy (<code>SIGTERM</code>), the server drains in-flight log writes for up to <strong>5 seconds</strong></li>
+  </ul>
+
+  <p class="file-ref">Implementation: src/lib/background-tasks.ts, src/logging/request-log.ts</p>
+</section>
+
+<!-- RULES -->
+<section id="rules">
+  <h2>Important Rules</h2>
+
+  <table>
+    <tr><th>Rule</th><th>Why it matters</th></tr>
+    <tr>
+      <td><strong>Pre-first-byte only</strong></td>
+      <td>Once streaming starts, no provider switch. Failover must complete before any response bytes reach the client.</td>
+    </tr>
+    <tr>
+      <td><strong>401 / 403 never failover</strong></td>
+      <td>A bad API key is a configuration error. Failing over would hide a broken key from the operator.</td>
+    </tr>
+    <tr>
+      <td><strong>429 does failover but does NOT trip the circuit breaker</strong></td>
+      <td>The provider is reachable — it's just rate-limiting. Skipping it for 5 minutes would be wrong.</td>
+    </tr>
+    <tr>
+      <td><strong>Duplicate billing risk</strong></td>
+      <td>If the provider processed the request but the socket dropped, a retry or fallback might bill twice. Accepted tradeoff for v1; no idempotency key is sent upstream.</td>
+    </tr>
+    <tr>
+      <td><strong>Gateway fields stripped upstream</strong></td>
+      <td><code>fallback</code>, <code>retry</code>, <code>timeout</code> never reach OpenAI or Anthropic.</td>
+    </tr>
+    <tr>
+      <td><strong>Not enabled by default</strong></td>
+      <td>Fallback must be added to each request. Retry defaults to 3 attempts on every request.</td>
+    </tr>
+  </table>
+</section>
+
+<!-- ARCHITECTURE -->
+<section id="architecture">
+  <h2>Architecture &amp; Key Files</h2>
+
+  <pre class="flow">openai-proxy.route.ts
+        │
+        ├── extractReliabilityConfig()   strip gateway fields
+        ├── buildAttemptList()           primary + fallback targets
+        ├── resolveTotalTimeoutMs()
+        ├── resolvePerAttemptTimeoutMs()
+        │
+        └── executeWithFallback()        src/lib/fallback.ts
+                  │
+                  ├── circuit-breaker.ts   skip unhealthy providers
+                  ├── fetch-retry.ts       per-attempt HTTP retries (429 + 5xx)
+                  ├── rate-limit.ts        snapshot + classify upstream 429s
+                  ├── proxy-shared.ts      per-attempt deadlines + header forwarding
+                  └── provider-keys.service  load org API keys</pre>
+
+  <table>
+    <tr><th>File</th><th>Responsibility</th></tr>
+    <tr><td><code>src/lib/fetch-retry.ts</code></td><td>Retry one HTTP call (429, 5xx, network)</td></tr>
+    <tr><td><code>src/lib/fallback.ts</code></td><td>Multi-provider failover orchestrator</td></tr>
+    <tr><td><code>src/lib/circuit-breaker.ts</code></td><td>Per-provider health tracking (5 min window)</td></tr>
+    <tr><td><code>src/routes/proxy-shared.ts</code></td><td>Timeout resolution + per-attempt deadlines</td></tr>
+    <tr><td><code>src/routes/openai-proxy.route.ts</code></td><td>Wires reliability into the chat route</td></tr>
+    <tr><td><code>src/lib/background-tasks.ts</code></td><td>Non-blocking log writes + shutdown drain</td></tr>
+    <tr><td><code>src/lib/rate-limit.ts</code></td><td>Header normalization, error classification, rate-limit snapshots</td></tr>
+    <tr><td><code>documentation/05-reliability.md</code></td><td>Engineering reference — retry, fallback, circuit breaker, timeouts</td></tr>
+    <tr><td><code>documentation/13-rate-limiting.md</code></td><td>Engineering reference — rate-limit intelligence &amp; analytics</td></tr>
+  </table>
+
+  <div class="callout">
+    <strong>Hard invariant:</strong> <code>fallback.ts</code> never writes to the Express response. Only the route does. This guarantees failover can only happen before the first byte.
+  </div>
+</section>
+
+<!-- GAPS -->
+<section id="gaps">
+  <h2>Known Gaps</h2>
+  <p>Current limitations documented in the engineering spec:</p>
+  <ul>
+    <li><strong>No org-level default fallback</strong> — must configure per request (or wrap in your SDK)</li>
+    <li><strong>No inbound rate limiting</strong> per org or API key at the gateway — and no proactive throttling when provider headroom is near zero (the gateway sends anyway and absorbs the 429)</li>
+    <li><strong>No mid-stream idle timeout</strong> — a stalled stream is only bounded by the 300s global timer</li>
+    <li><strong>Circuit breaker is per-process</strong> — not shared across multiple gateway instances</li>
+    <li><strong>Silent log drops</strong> under DB stress — no dead-letter or replay queue</li>
+    <li><strong>No idempotency key</strong> sent upstream — duplicate billing possible on socket drops</li>
+  </ul>
+</section>
+
+</main>
+
+<footer>
+  Reliability Engine — AI Gateway Backend &nbsp;·&nbsp;
+  See also: <code>documentation/05-reliability.md</code>, <code>documentation/13-rate-limiting.md</code>, and <code>002_gatewayFlow.html</code>
+</footer>
+
+<script>
+  mermaid.initialize({ startOnLoad: true, theme: 'dark', securityLevel: 'loose' });
+</script>
+</body>
+</html>
