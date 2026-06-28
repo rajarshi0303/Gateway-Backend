@@ -272,7 +272,6 @@
     }
 
     .section-divider-icon.features { background: var(--accent-subtle); color: var(--accent); }
-    .section-divider-icon.capabilities { background: var(--purple-subtle); color: var(--purple); }
 
     .section-divider h2 {
       font-size: 24px;
@@ -648,28 +647,21 @@
         <a class="nav-link" href="#provider-keys">Provider Keys</a>
         <a class="nav-link" href="#gateway-keys">Gateway Access Keys</a>
         <a class="nav-link" href="#org-settings">Organization Settings</a>
+        <a class="nav-link" href="#security">Security</a>
         <a class="nav-link" href="#intelligent-routing">Intelligent Routing</a>
         <a class="nav-link" href="#proxy-gateway">OpenAI-SDK Proxy</a>
+        <a class="nav-link" href="#providers-adapters">Providers &amp; Adapters</a>
         <a class="nav-link" href="#chat-completions">Chat Completions</a>
         <a class="nav-link" href="#responses-api">Responses API</a>
         <a class="nav-link" href="#model-listing">Model Listing</a>
+        <a class="nav-link" href="#reliability">Reliability &amp; Resilience</a>
         <a class="nav-link" href="#logging">Logging</a>
         <a class="nav-link" href="#guardrails">Guardrails</a>
         <a class="nav-link" href="#cost-governance">Cost Governance</a>
         <a class="nav-link" href="#cost-forecast">Cost Forecast</a>
         <a class="nav-link" href="#pricing-sync">Pricing Sync</a>
         <a class="nav-link" href="#dashboard-analytics">Dashboard Analytics</a>
-      </div>
-
-      <div class="nav-group">
-        <div class="nav-group-title">Capabilities</div>
-        <a class="nav-link" href="#security">Security</a>
-        <a class="nav-link" href="#reliability">Reliability &amp; Resilience</a>
-        <a class="nav-link" href="#routing-engine">Routing Engine</a>
-        <a class="nav-link" href="#guardrails-engine">Guardrails Engine</a>
-        <a class="nav-link" href="#billing-engine">Cost &amp; Billing Engine</a>
-        <a class="nav-link" href="#observability">Observability</a>
-        <a class="nav-link" href="#performance">Performance &amp; Caching</a>
+        <a class="nav-link" href="#performance">Performance</a>
         <a class="nav-link" href="#system-ops">System / Operations</a>
       </div>
     </nav>
@@ -681,18 +673,12 @@
       <section class="hero" id="top">
         <div class="hero-eyebrow">
           <svg width="14" height="14" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/></svg>
-          Production Ready
+          Developer Reference
         </div>
-        <h1>Backend Features &amp; Capabilities</h1>
+        <h1>Backend Features</h1>
         <p class="hero-desc">
-          Complete reference for the AI API Gateway backend — product functionality users invoke, configure, or consume, plus the engineering behaviors that power them.
+          A guide for developers integrating with the AI API Gateway. Covers authentication, proxy APIs, routing, guardrails, billing, and logging.
         </p>
-        <div class="tech-stack">
-          <span class="badge badge-tech">Node.js + TypeScript</span>
-          <span class="badge badge-tech">Express 5</span>
-          <span class="badge badge-tech">Clerk Auth</span>
-          <span class="badge badge-tech">Supabase</span>
-        </div>
       </section>
 
       <!-- ═══════════ FEATURES ═══════════ -->
@@ -704,7 +690,7 @@
         </div>
         <div>
           <h2>Features</h2>
-          <p>Product functionality users invoke, configure, or consume</p>
+          <p>What the AI API Gateway backend can do</p>
         </div>
       </div>
 
@@ -716,36 +702,18 @@
           </div>
           <div>
             <h3 class="section-title">Authentication</h3>
-            <p class="section-subtitle">Identity, organizations, and account management via Clerk</p>
+            <p class="section-subtitle">Sign-in and organization management with Clerk</p>
           </div>
         </div>
-        <p class="feature-summary">Users sign in through Clerk (hosted auth). The backend verifies identity and active organization, then exposes <strong>GET /me</strong> so the dashboard knows who is calling.</p>
-        <div class="card-grid">
-          <div class="card">
-            <div class="card-title"><span class="dot"></span>Core Auth</div>
-            <ul class="feature-list">
-              <li>Org Creation <span style="color:var(--text-muted);font-size:12px">(Clerk-hosted — not backend routes)</span></li>
-              <li>User Sign-In / Sign-Up <span style="color:var(--text-muted);font-size:12px">(Clerk-hosted)</span></li>
-              <li>Account management <span style="color:var(--text-muted);font-size:12px">(Clerk-hosted)</span></li>
-              <li>Invite Users <span style="color:var(--text-muted);font-size:12px">(Clerk-hosted)</span></li>
-              <li>Forgot Password <span style="color:var(--text-muted);font-size:12px">(Clerk-hosted)</span></li>
-            </ul>
-          </div>
-          <div class="card">
-            <div class="card-title"><span class="dot"></span>Social Providers</div>
-            <ul class="feature-list">
-              <li>Google Sign-Up / Sign-In</li>
-              <li>Microsoft Sign-Up / Sign-In</li>
-              <li>GitHub Sign-Up / Sign-In</li>
-            </ul>
-          </div>
-          <div class="card">
-            <div class="card-title"><span class="dot"></span>Profile API</div>
-            <ul class="feature-list">
-              <li>User + Org profile endpoint</li>
-              <li><span class="badge badge-endpoint">GET /me</span> — returns <strong>authType</strong>, <strong>orgId</strong>, <strong>userId</strong></li>
-            </ul>
-          </div>
+        <p class="feature-summary">Users sign in with Clerk. Dashboard routes require an active organization.</p>
+        <div class="subsection">
+          <h4 class="subsection-title">Capabilities</h4>
+          <ul class="feature-list">
+            <li>Sign-up, sign-in, organization creation, invites, password reset, and account management</li>
+            <li>Social sign-in: Google, Microsoft, GitHub</li>
+            <li>Dashboard routes require an active organization: account, provider keys, gateway keys, routing rules, guardrails, and budgets</li>
+            <li>Current session exposes <strong>authType</strong>, <strong>orgId</strong>, and <strong>userId</strong> to the dashboard</li>
+          </ul>
         </div>
       </section>
 
@@ -757,20 +725,16 @@
           </div>
           <div>
             <h3 class="section-title">Provider Keys</h3>
-            <p class="section-subtitle">Bring Your Own Key — connect upstream AI providers per organization</p>
+            <p class="section-subtitle">Your own OpenAI and Anthropic API keys, per organization</p>
           </div>
         </div>
-        <p class="feature-summary">Each organization stores its own OpenAI and Anthropic API keys (BYOK). Keys are encrypted in the database and swapped in when the gateway forwards requests — you pay providers directly.</p>
-        <div class="panel">
+        <p class="feature-summary">Each organization stores its own OpenAI and Anthropic keys. Keys are encrypted at rest. The gateway uses them when forwarding requests.</p>
+        <div class="subsection">
+          <h4 class="subsection-title">Capabilities</h4>
           <ul class="feature-list">
-            <li>Connect OpenAI</li>
-            <li>Connect Anthropic</li>
-            <li>Delete Provider Key</li>
-            <li>Key Preview Display (masked)</li>
-            <li>Provider key upsert — one key per provider per org</li>
-            <li>List keys <span class="badge badge-endpoint">GET /provider-keys</span></li>
-            <li>Upsert key <span class="badge badge-endpoint">POST /provider-keys</span> (min 20-char validation)</li>
-            <li>Delete key <span class="badge badge-endpoint">DELETE /provider-keys/:provider</span></li>
+            <li>Connect OpenAI and Anthropic — one key per provider per organization</li>
+            <li>Masked key preview in the dashboard</li>
+            <li>Minimum key length validation (20 characters)</li>
           </ul>
         </div>
       </section>
@@ -783,25 +747,18 @@
           </div>
           <div>
             <h3 class="section-title">Gateway Access Keys</h3>
-            <p class="section-subtitle">Programmatic API access for your gateway</p>
+            <p class="section-subtitle">API keys for calling the gateway from your apps</p>
           </div>
         </div>
-        <p class="feature-summary">Create <code>ag_live_…</code> API keys for apps and scripts to call the gateway. Raw keys are shown once at creation; only a secure hash is stored. Revoke anytime.</p>
-        <div class="card-grid">
-          <div class="card">
-            <ul class="feature-list">
-              <li>Generate Gateway Access Key</li>
-              <li>List Gateway Keys</li>
-              <li>Revoke Gateway Key</li>
-              <li><strong>last_used_at</strong> tracking</li>
-            </ul>
-          </div>
-          <div class="card">
-            <ul class="feature-list">
-              <li>Create Gateway Key <span class="badge badge-endpoint">POST /api-keys</span> with custom name (1–64 chars)</li>
-              <li>Key prefix + last4 display (UI listing)</li>
-            </ul>
-          </div>
+        <p class="feature-summary">Create <code>ag_live_…</code> keys for apps and scripts. You see the full key once at creation. Only a hash is stored.</p>
+        <div class="subsection">
+          <h4 class="subsection-title">Capabilities</h4>
+          <ul class="feature-list">
+            <li>Custom key name (1–64 characters); listings show prefix and last four characters</li>
+            <li>Revoke keys at any time</li>
+            <li><strong>last_used_at</strong> tracking</li>
+            <li><strong>created_by</strong> attribution</li>
+          </ul>
         </div>
       </section>
 
@@ -813,15 +770,46 @@
           </div>
           <div>
             <h3 class="section-title">Organization Settings</h3>
-            <p class="section-subtitle">Per-org configuration and controls</p>
+            <p class="section-subtitle">Settings that apply to each organization</p>
           </div>
         </div>
-        <p class="feature-summary">Org-level options the backend reads on each request — for example, whether to save full request/response bodies in logs, and which providers have keys configured for routing.</p>
-        <div class="panel">
+        <p class="feature-summary">The gateway reads organization settings on every request. This includes payload logging and which providers can be used for routing.</p>
+        <div class="subsection">
+          <h4 class="subsection-title">Capabilities</h4>
           <ul class="feature-list">
-            <li>Payload Logging Control (<strong>organizations.log_payloads</strong> — toggled via frontend/Supabase; no dedicated backend REST route)</li>
-            <li>Configured-provider discovery — routing engine reads which providers have keys (60s cache; fails open to full catalog on DB error)</li>
-            <li><strong>prompt_templates</strong> table (migration 017) — Playground snapshots; frontend/Supabase RLS only (no backend REST API)</li>
+            <li>Payload logging toggle — when enabled, full request and response bodies are stored in logs; configured via the dashboard (no dedicated backend route)</li>
+            <li>Routing considers only providers that have keys configured for the organization</li>
+            <li>Organization membership mirrored from Clerk (<span class="tag">admin</span> / <span class="tag">member</span> roles)</li>
+            <li>Playground prompt templates — stored for the dashboard; no backend REST API</li>
+          </ul>
+        </div>
+        <div class="subsection">
+          <h4 class="subsection-title">Notes</h4>
+          <ul class="feature-list">
+            <li>If the payload logging setting cannot be confirmed, request and response bodies are not stored</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- Security -->
+      <section class="section" id="security">
+        <div class="section-header">
+          <div class="section-icon" style="color:#b91c1c;background:#fef2f2;border-color:#fecaca">
+            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
+          </div>
+          <div>
+            <h3 class="section-title">Security</h3>
+            <p class="section-subtitle">Encryption, keys, and data isolation</p>
+          </div>
+        </div>
+        <p class="feature-summary">All data is scoped to one organization. Gateway requests accept an <code>ag_live_</code> bearer token or a Clerk session.</p>
+        <div class="subsection">
+          <h4 class="subsection-title">Capabilities</h4>
+          <ul class="feature-list">
+            <li>Multi-tenant isolation — <strong>orgId</strong> always comes from authentication, never from client input</li>
+            <li>Dual authentication on the OpenAI-compatible proxy — gateway API key or Clerk session</li>
+            <li>Provider keys encrypted at rest; plaintext keys are never persisted or logged</li>
+            <li>Gateway keys stored as hashes only; raw value shown once at creation</li>
           </ul>
         </div>
       </section>
@@ -834,50 +822,29 @@
           </div>
           <div>
             <h3 class="section-title">Intelligent Routing</h3>
-            <p class="section-subtitle">Automatic model selection with configurable goals and rules</p>
+            <p class="section-subtitle">Automatic model selection by goal or custom rules</p>
           </div>
         </div>
-        <p class="feature-summary">Send <code>model: "auto"</code> and the gateway picks the best model for you — cheapest, fastest, highest quality, or balanced. Add custom rules to override by task or prompt size.</p>
-        <div class="panel">
-          <div class="panel-header">
-            <span class="panel-title">Routing Goals</span>
-            <span class="badge badge-routing">model: "auto"</span>
-          </div>
-          <div class="tag-row">
-            <span class="tag">cheapest</span>
-            <span class="tag">fastest</span>
-            <span class="tag">best_quality</span>
-            <span class="tag">balanced</span>
-          </div>
+        <p class="feature-summary">Set <code>model: "auto"</code> on chat completions and the gateway picks a model based on your goal or rules. Chat completions only—not the Responses API.</p>
+        <div class="subsection">
+          <h4 class="subsection-title">Capabilities</h4>
+          <ul class="feature-list">
+            <li>Routing goals: <span class="tag">cheapest</span> <span class="tag">fastest</span> <span class="tag">best_quality</span> <span class="tag">balanced</span></li>
+            <li>Optional <strong>routing.task</strong> label for rule matching</li>
+            <li>Custom rules by task or estimated prompt size, with priority ordering, enable/disable toggle, and optional provider override</li>
+            <li>Cost-aware selection when balancing goals; over-budget models may be swapped for cheaper alternatives</li>
+            <li>Capability-aware selection — vision, tools, and context window requirements</li>
+            <li>Considers only providers with keys configured for the organization</li>
+            <li>Decision priority: organization rule → request goal → system default</li>
+            <li>Routing metadata in responses: <strong>requested_model</strong>, <strong>resolved_provider</strong>, <strong>resolved_model</strong>, <strong>goal</strong>, <strong>reason</strong></li>
+            <li>Model catalog with relative cost scores for rule configuration</li>
+          </ul>
         </div>
-        <div class="card-grid">
-          <div class="card">
-            <div class="card-title"><span class="dot"></span>Configuration</div>
-            <ul class="feature-list">
-              <li>Optional <strong>routing.task</strong> label</li>
-              <li>Routing rule conditions (task, prompt_tokens)</li>
-              <li>Cost-aware routing candidate list configuration</li>
-              <li>Rule priority ordering + enabled/disabled toggle</li>
-              <li>Rule action provider override (provider derived from catalog if omitted)</li>
-            </ul>
-          </div>
-          <div class="card">
-            <div class="card-title"><span class="dot"></span>API Endpoints</div>
-            <ul class="feature-list">
-              <li>Routing Rules API <span class="badge badge-endpoint">GET / POST / DELETE /routing-rules</span> (create + delete; no update endpoint)</li>
-              <li><strong>prompt_tokens</strong> rule conditions use <strong>estimatePromptTokens</strong> pre-flight</li>
-              <li>Model Catalog <span class="badge badge-endpoint">GET /routing-rules/catalog</span> with relative cost scores</li>
-            </ul>
-          </div>
-          <div class="card">
-            <div class="card-title"><span class="dot"></span>Response Metadata</div>
-            <ul class="feature-list">
-              <li>Routing decision surfaced in response (<strong>routing</strong> object):</li>
-            </ul>
-            <div class="meta-block" style="margin-top:12px">
-              requested_model, resolved_provider, resolved_model, goal, reason
-            </div>
-          </div>
+        <div class="subsection">
+          <h4 class="subsection-title">Notes</h4>
+          <ul class="feature-list">
+            <li>Routing rules can be created and deleted; there is no update endpoint</li>
+          </ul>
         </div>
       </section>
 
@@ -888,27 +855,48 @@
             <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
           </div>
           <div>
-            <h3 class="section-title">OpenAI-SDK Proxy Gateway</h3>
-            <p class="section-subtitle">Drop-in OpenAI SDK compatibility with gateway superpowers</p>
+            <h3 class="section-title">OpenAI-SDK Proxy</h3>
+            <p class="section-subtitle">Works with the OpenAI SDK</p>
           </div>
         </div>
-        <p class="feature-summary">Use the OpenAI SDK against this gateway instead of OpenAI directly. Same request/response shape, plus multi-provider routing, your own keys, and built-in logging.</p>
-        <div class="card-grid">
-          <div class="card">
-            <div class="card-title"><span class="dot"></span>Auth &amp; Keys</div>
-            <ul class="feature-list">
-              <li>Bring Your Own Key</li>
-              <li>Gateway Auth — Clerk Session and Gateway API key</li>
-            </ul>
+        <p class="feature-summary">Point the OpenAI SDK at this gateway. Requests and responses use the same shape. You get multi-provider support, your own keys, and built-in logging.</p>
+        <div class="subsection">
+          <h4 class="subsection-title">Capabilities</h4>
+          <ul class="feature-list">
+            <li>Select provider via <code>provider/model</code> prefix or a <strong>provider_options</strong> envelope</li>
+            <li>Authenticate with a gateway API key (<code>ag_live_…</code>) or a Clerk session</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- Providers & Adapters -->
+      <section class="section" id="providers-adapters">
+        <div class="section-header">
+          <div class="section-icon">
+            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg>
           </div>
-          <div class="card">
-            <div class="card-title"><span class="dot"></span>Multi-Model Routing</div>
-            <ul class="feature-list">
-              <li><strong>provider_options</strong> envelope for provider selection</li>
-              <li>OpenAI routing</li>
-              <li>Anthropic routing</li>
-            </ul>
+          <div>
+            <h3 class="section-title">Providers &amp; Adapters</h3>
+            <p class="section-subtitle">Multiple providers, one API shape</p>
           </div>
+        </div>
+        <p class="feature-summary">The gateway picks the right provider from the model you request. OpenAI and Anthropic are supported.</p>
+        <div class="subsection">
+          <h4 class="subsection-title">Capabilities</h4>
+          <ul class="feature-list">
+            <li>Provider selection order: explicit <code>provider/model</code> prefix → <strong>provider_options</strong> envelope → model name (<code>gpt-*</code>, <code>o*</code>, <code>claude-*</code>)</li>
+            <li><strong>OpenAI</strong> — streaming responses pass through in native OpenAI format; usage is captured from the final chunk</li>
+            <li><strong>Anthropic</strong> — requests and streaming responses are converted to OpenAI format (system messages, tools, vision, extended thinking, prompt caching)</li>
+            <li>Streaming requests to OpenAI automatically include usage in the final chunk when not already set</li>
+            <li><strong>gateway_metadata</strong> SSE event appended after <code>[DONE]</code> for OpenAI, before <code>[DONE]</code> for Anthropic</li>
+            <li>Gateway-only fields stripped before upstream: <strong>routing</strong>, <strong>fallback</strong>, <strong>retry</strong>, <strong>timeout</strong> (chat completions). Responses API requests keep <code>metadata</code> — OpenAI supports it natively</li>
+          </ul>
+        </div>
+        <div class="subsection">
+          <h4 class="subsection-title">Notes</h4>
+          <ul class="feature-list">
+            <li>Non-Anthropic fields such as <code>metadata</code> are removed from chat completion requests sent to Anthropic</li>
+          </ul>
         </div>
       </section>
 
@@ -920,63 +908,45 @@
           </div>
           <div>
             <h3 class="section-title">Chat Completions</h3>
-            <p class="section-subtitle">Full-featured chat API with guardrails, routing, and reliability</p>
+            <p class="section-subtitle">The main AI endpoint</p>
           </div>
         </div>
-        <p class="feature-summary">The main AI endpoint. Send chat messages to OpenAI or Anthropic through one API — with streaming, tools, vision, guardrails, routing, budgets, and automatic failover.</p>
-
-        <div class="panel">
-          <div class="panel-header">
-            <span class="panel-title">Shared Capabilities</span>
-          </div>
+        <p class="feature-summary">Chat completions in OpenAI format, via OpenAI or Anthropic. Supports streaming, tools, vision, intelligent routing, monthly budgets, and multi-provider fallback.</p>
+        <div class="subsection">
+          <h4 class="subsection-title">Capabilities</h4>
           <ul class="feature-list">
-            <li>Multi-model Routing Support (OpenAI and Anthropic)</li>
-            <li>Intelligent Routing Engine</li>
-            <li>Guardrails — PII detection, Prompt injection protection, Keyword blocking, Max input tokens, Max cost per request</li>
-            <li>Cost-Aware Routing</li>
-            <li>Cost Governance</li>
-            <li>Per-request reliability config (fallback, retry, timeout in body)</li>
-            <li><strong>gateway_metadata</strong> SSE event on streaming — cost, usage, and routing (injected before <code>[DONE]</code> for translate/Anthropic; after <code>[DONE]</code> for OpenAI passthrough)</li>
+            <li>Standard generation parameters (temperature, top_p, max_tokens), streaming, response format, and tool calls</li>
+            <li>Vision and image input</li>
+            <li>Intelligent routing with <code>model: "auto"</code></li>
+            <li>Monthly budget enforcement (<strong>hard_stop</strong>, <strong>fallback_model</strong>)</li>
+            <li>Per-request reliability config (<strong>fallback</strong>, <strong>retry</strong>, <strong>timeout</strong>) — see Reliability</li>
+            <li><strong>gateway_metadata</strong> SSE event with cost, usage, and routing details</li>
             <li><strong>x-gateway-request-id</strong> response header on every proxied request</li>
+            <li>Upstream rate-limit headers forwarded to clients</li>
+            <li>Request metadata tagging — <strong>env</strong>, <strong>feature</strong>, <strong>customer_user_id</strong></li>
           </ul>
         </div>
-
         <div class="subsection" id="openai-provider">
-          <h4 class="subsection-title">
-            <span class="badge badge-api">OpenAI</span>
-            Provider Support
-          </h4>
-          <div class="card">
-            <ul class="feature-list">
-              <li>Temperature, Max Tokens, Top-P Settings</li>
-              <li>Streaming</li>
-              <li>Response Format</li>
-              <li>Tool Call</li>
-              <li>Reliability — Retry, Timeout, Fallback, Rate limit</li>
-              <li>Meta Tag</li>
-              <li>Vision / Image Input Support</li>
-            </ul>
-          </div>
+          <h4 class="subsection-title"><span class="badge badge-api">OpenAI</span> Provider support</h4>
+          <ul class="feature-list">
+            <li>Native OpenAI request and response format</li>
+            <li>Reliability: retry, timeout, fallback chain, rate-limit header forwarding</li>
+          </ul>
         </div>
-
         <div class="subsection" id="anthropic-provider">
-          <h4 class="subsection-title">
-            <span class="badge badge-api">Anthropic</span>
-            Provider Support
-          </h4>
-          <div class="card">
-            <ul class="feature-list">
-              <li>Temperature, Max Tokens, Top-P Settings</li>
-              <li>Streaming</li>
-              <li>Response Format</li>
-              <li>Tool Call</li>
-              <li>Reliability — Retry, Timeout, Fallback, Rate limit</li>
-              <li>Meta Tag</li>
-              <li>Provider Options — Extended Thinking, Top K, Service Tier</li>
-              <li>Provider Options — cache_control, metadata</li>
-              <li>Vision / Image Input Support</li>
-            </ul>
-          </div>
+          <h4 class="subsection-title"><span class="badge badge-api">Anthropic</span> Provider support</h4>
+          <ul class="feature-list">
+            <li>Converted to OpenAI format automatically</li>
+            <li>Provider options: extended thinking, top_k, service tier, cache_control</li>
+            <li>Reliability: retry, timeout, fallback chain, rate-limit header forwarding</li>
+          </ul>
+        </div>
+        <div class="subsection">
+          <h4 class="subsection-title">Notes</h4>
+          <ul class="feature-list">
+            <li>Upstream streaming failures emit synthetic SSE <code>event: error</code> chunks</li>
+            <li>Intelligent routing, budgets, and multi-provider fallback apply here only — not on the Responses API</li>
+          </ul>
         </div>
       </section>
 
@@ -988,40 +958,31 @@
           </div>
           <div>
             <h3 class="section-title">Responses API</h3>
-            <p class="section-subtitle">OpenAI Responses API proxy with gateway enhancements</p>
+            <p class="section-subtitle">Proxy for OpenAI's Responses API</p>
           </div>
         </div>
-        <p class="feature-summary">Proxy for OpenAI's Responses API. Create, stream, retrieve, cancel, and delete responses — with gateway guardrails and cost metadata added on top.</p>
-        <div class="card-grid">
-          <div class="card">
-            <div class="card-title"><span class="dot"></span>Core Features</div>
-            <ul class="feature-list">
-              <li>Temperature, Max Tokens, Top-P Settings</li>
-              <li>Streaming</li>
-              <li>Response Format</li>
-              <li>Tool Call</li>
-              <li>Reliability — Retry, Timeout, Rate limit</li>
-              <li>Meta Tag</li>
-            </ul>
-          </div>
-          <div class="card">
-            <div class="card-title"><span class="dot"></span>Lifecycle Endpoints</div>
-            <ul class="feature-list">
-              <li>Retrieve Response <span class="badge badge-endpoint">GET /v1/responses/:id</span></li>
-              <li>Cancel Background Response <span class="badge badge-endpoint">POST /v1/responses/:id/cancel</span></li>
-              <li>Delete Stored Response <span class="badge badge-endpoint">DELETE /v1/responses/:id</span></li>
-              <li>Stream Resume <span class="badge badge-endpoint">?stream=true&amp;starting_after=N</span></li>
-            </ul>
-          </div>
-          <div class="card">
-            <div class="card-title"><span class="dot"></span>Gateway Enhancements</div>
-            <ul class="feature-list">
-              <li><strong>gateway_metadata</strong> SSE Event (streaming cost + usage)</li>
-              <li>Guardrails — PII detection, Prompt injection protection, Keyword blocking, Max input tokens, Max cost per request</li>
-              <li>OpenAI-only restriction (no Anthropic)</li>
-              <li>Retrieve/poll/cancel/delete subresources are observability-only — no token billing (avoids double-counting stored responses)</li>
-            </ul>
-          </div>
+        <p class="feature-summary">Proxies the OpenAI Responses API. Guardrails run on the <code>input</code> field. OpenAI models only. Retry and timeout are supported. No intelligent routing, budgets, or fallback chain.</p>
+        <div class="subsection">
+          <h4 class="subsection-title">Capabilities</h4>
+          <ul class="feature-list">
+            <li>Standard generation parameters (temperature, top_p, max_tokens), streaming, response format, and tool calls</li>
+            <li>Reliability: retry and timeout only (no fallback)</li>
+            <li><code>metadata</code> forwarded to OpenAI (not stripped)</li>
+            <li>Three-phase guardrails on create and stream (safety → usage → output)</li>
+            <li><strong>gateway_metadata</strong> SSE event with <code>cost_usd</code>, <code>input_tokens</code>, and <code>output_tokens</code></li>
+            <li>Stream resume via <code>?stream=true&amp;starting_after=N</code></li>
+            <li>Lifecycle support: create, retrieve, cancel background responses, and delete stored responses</li>
+          </ul>
+        </div>
+        <div class="subsection">
+          <h4 class="subsection-title">Notes</h4>
+          <ul class="feature-list">
+            <li>Retry and timeout honored; per-attempt timeout defaults to the full request timeout (single target)</li>
+            <li>Non-OpenAI models return <strong>400</strong> <code>unsupported_provider</code></li>
+            <li>Guardrails apply to create and stream only — retrieve, cancel, and delete are not guardrailed</li>
+            <li>Retrieve, cancel, and delete are observability-only passthrough with zero token billing</li>
+            <li><strong>Background-mode billing gap:</strong> async create returns <code>queued</code> with no usage; polling or canceling background responses may log zero tokens and null cost</li>
+          </ul>
         </div>
       </section>
 
@@ -1033,315 +994,18 @@
           </div>
           <div>
             <h3 class="section-title">Model Listing</h3>
-            <p class="section-subtitle">Model discovery and passthrough routing</p>
+            <p class="section-subtitle">List models for OpenAI SDK clients</p>
           </div>
         </div>
-        <p class="feature-summary">List available OpenAI models through the gateway so SDK model-discovery calls keep working. Passthrough to OpenAI — no usage logged for this call.</p>
-        <div class="panel">
+        <p class="feature-summary">List OpenAI models through the gateway so SDK discovery keeps working. OpenAI only. This request is not logged.</p>
+        <div class="subsection">
+          <h4 class="subsection-title">Capabilities</h4>
           <ul class="feature-list">
-            <li>List Models passthrough <span class="badge badge-endpoint">GET /openai/v1/models</span> — OpenAI-only, no request_logs write</li>
-            <li>Explicit provider/model prefix routing (e.g. <code style="font-family:'JetBrains Mono',monospace;font-size:12px;background:var(--bg-subtle);padding:2px 6px;border-radius:4px">anthropic/claude-…</code>)</li>
-            <li>Cost in API Response — <strong>cost_usd</strong> in usage object</li>
-            <li>Forward Upstream Headers — x-request-id, openai-organization, openai-project, openai-beta</li>
-            <li>Forward Rate-Limit Headers to Client</li>
-          </ul>
-        </div>
-      </section>
-
-      <!-- Logging -->
-      <section class="section" id="logging">
-        <div class="section-header">
-          <div class="section-icon">
-            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-          </div>
-          <div>
-            <h3 class="section-title">Logging</h3>
-            <p class="section-subtitle">Data captured per request</p>
-          </div>
-        </div>
-        <p class="feature-summary">Every AI request writes a row to <strong>request_logs</strong> with tokens, cost, latency, errors, and routing info. Optionally store full bodies when payload logging is enabled.</p>
-        <div class="card-grid">
-          <div class="card">
-            <div class="card-title"><span class="dot"></span>Identity &amp; Timing</div>
-            <ul class="feature-list">
-              <li><strong>clerk_org_id</strong> / <strong>clerk_user_id</strong> on every log row</li>
-              <li><strong>started_at</strong> timestamp</li>
-              <li>Request and Response Body logging</li>
-            </ul>
-          </div>
-          <div class="card">
-            <div class="card-title"><span class="dot"></span>Usage &amp; Cost</div>
-            <ul class="feature-list">
-              <li>Provider, Model, Latency, Rate limit</li>
-              <li>Input Token, Output Token, Total Token, Cost USD</li>
-              <li>Cached Input Token, Reasoning Token</li>
-              <li><strong>cache_creation_input_tokens</strong></li>
-            </ul>
-          </div>
-          <div class="card">
-            <div class="card-title"><span class="dot"></span>Status &amp; Errors</div>
-            <ul class="feature-list">
-              <li>Request Status, Error Message, Error Type</li>
-              <li>Provider Status Code, Provider Request ID</li>
-              <li><strong>x-gateway-request-id</strong> / gateway_request_id</li>
-            </ul>
-          </div>
-          <div class="card">
-            <div class="card-title"><span class="dot"></span>Routing &amp; Reliability</div>
-            <ul class="feature-list">
-              <li><strong>requested_model</strong>, <strong>routing_goal</strong>, <strong>routing_reason</strong></li>
-              <li><strong>retry_count</strong>, <strong>retry_events</strong></li>
-            </ul>
-          </div>
-        </div>
-        <div class="panel" style="margin-top:16px">
-          <div class="card-title"><span class="dot"></span>Metadata Object</div>
-          <p class="feature-summary">Clients may send any OpenAI-style <code>metadata</code> object (the request never fails on unsupported keys), but only these three keys are persisted and exposed in the dashboard:</p>
-          <div class="meta-block">
-{<br>
-&nbsp;&nbsp;env: "development" | "staging" | "production";<br>
-&nbsp;&nbsp;feature: "chat" | "search" | "summarize";<br>
-&nbsp;&nbsp;customer_user_id: "usr_8a92c4f1"; // customer's own stable user ID (DB ID, UUID, Clerk/Auth0/Firebase ID)<br>
-}
-          </div>
-          <p class="feature-summary"><strong>customer_user_id</strong> should be a stable, unique identifier — not a name or email (those change and may contain PII). All other metadata keys are accepted but ignored for storage.</p>
-        </div>
-      </section>
-
-      <!-- Guardrails -->
-      <section class="section" id="guardrails">
-        <div class="section-header">
-          <div class="section-icon">
-            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-          </div>
-          <div>
-            <h3 class="section-title">Guardrails</h3>
-            <p class="section-subtitle">Safety, compliance, and content policy enforcement</p>
-          </div>
-        </div>
-        <p class="feature-summary">Safety rules that scan requests and responses for PII, prompt injection, blocked keywords, and usage limits. Block bad requests before they reach the provider — saving tokens and cost.</p>
-        <div class="card-grid">
-          <div class="card">
-            <div class="card-title"><span class="dot"></span>API</div>
-            <ul class="feature-list">
-              <li>Guardrails settings <span class="badge badge-endpoint">GET/PUT /guardrails</span></li>
-              <li>Guardrails violations <span class="badge badge-endpoint">GET /guardrails/violations</span></li>
-              <li>Master enable/disable toggle per org</li>
-              <li>Guardrail violation audit log</li>
-            </ul>
-          </div>
-          <div class="card">
-            <div class="card-title"><span class="dot"></span>PII Detection</div>
-            <ul class="feature-list">
-              <li>PII mask action</li>
-              <li>PII block action on input (distinct from mask/detect)</li>
-              <li>Detector types: email, phone, SSN, credit card (Luhn), IP</li>
-            </ul>
-          </div>
-          <div class="card">
-            <div class="card-title"><span class="dot"></span>Content Safety</div>
-            <ul class="feature-list">
-              <li>Warn actions (prompt injection, keyword blocking)</li>
-              <li>Prompt injection block action (403)</li>
-              <li>Guardrail blocks return HTTP 403 with typed error body (pre-upstream — zero tokens/cost)</li>
-            </ul>
-          </div>
-        </div>
-      </section>
-
-      <!-- Cost Governance -->
-      <section class="section" id="cost-governance">
-        <div class="section-header">
-          <div class="section-icon">
-            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-          </div>
-          <div>
-            <h3 class="section-title">Cost Governance</h3>
-            <p class="section-subtitle">Budget controls and spend enforcement per organization</p>
-          </div>
-        </div>
-        <p class="feature-summary">Set a monthly spending cap per organization. Get email alerts at thresholds, and optionally block requests or switch to a cheaper fallback model when the budget is exceeded.</p>
-        <div class="panel">
-          <ul class="feature-list">
-            <li>Budget dashboard API <span class="badge badge-endpoint">GET /budgets</span> — settings, live status, 10 recent actions</li>
-            <li>Budget config write <span class="badge badge-endpoint">PUT /budgets</span> — monthly limit, policy, thresholds, fallback model (catalog-validated)</li>
-            <li>Monthly org budget configuration</li>
-            <li>Enforcement policies — <span class="tag">notify_only</span> <span class="tag">hard_stop</span> <span class="tag">fallback_model</span></li>
-            <li>Configurable alert thresholds</li>
-            <li>Live <strong>overBudget</strong> on status (computed vs current limit; self-heals when limit changes)</li>
-            <li>Atomic spend recording via <strong>increment_org_spend</strong> SQL RPC</li>
-            <li>Threshold alert emails (Resend → org admins via Clerk)</li>
-            <li>Budget actions audit trail — <span class="tag">alert_sent</span> <span class="tag">fallback_applied</span> <span class="tag">request_blocked</span> <span class="tag">forecast_alert</span></li>
-            <li>Budget fields on request logs</li>
-          </ul>
-        </div>
-      </section>
-
-      <!-- Cost Forecast -->
-      <section class="section" id="cost-forecast">
-        <div class="section-header">
-          <div class="section-icon">
-            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z"/></svg>
-          </div>
-          <div>
-            <h3 class="section-title">Cost Forecast</h3>
-            <p class="section-subtitle">Predictive spend analytics and overage alerts</p>
-          </div>
-        </div>
-        <p class="feature-summary">Predicts where monthly spend will land based on recent usage trends. Runs a daily background job and emails admins if projected spend will cross budget thresholds.</p>
-        <div class="card-grid">
-          <div class="card">
-            <ul class="feature-list">
-              <li>Spend prediction (run-rate + trend)</li>
-              <li>Daily forecast snapshots</li>
-              <li>Projected overage alerts</li>
-              <li>Scheduled forecast sweep cron</li>
-            </ul>
-          </div>
-          <div class="card">
-            <ul class="feature-list">
-              <li>Forecast confidence levels — <strong>high</strong> / <strong>medium</strong> / <strong>low</strong> (based on data days + r²)</li>
-              <li>Provider/model breakdown of projection</li>
-              <li>Threshold crossing-date estimates (<strong>forecast_cross_dates</strong>)</li>
-              <li>Forecast snapshots in <strong>cost_forecasts</strong> — frontend reads via Supabase (no backend HTTP route; sweep writes daily)</li>
-              <li><strong>forecast_alert</strong> budget action + email when projected spend crosses thresholds (deduped per period)</li>
-            </ul>
-          </div>
-        </div>
-      </section>
-
-      <!-- Pricing Sync -->
-      <section class="section" id="pricing-sync">
-        <div class="section-header">
-          <div class="section-icon">
-            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
-          </div>
-          <div>
-            <h3 class="section-title">Automated Model Pricing Sync</h3>
-            <p class="section-subtitle">Keep model pricing current from upstream registries</p>
-          </div>
-        </div>
-        <p class="feature-summary">Pulls the latest per-model token prices from LiteLLM's public registry and updates the database. Keeps cost calculations accurate as providers change pricing.</p>
-        <div class="panel">
-          <ul class="feature-list">
-            <li>LiteLLM registry sync</li>
-            <li>Internal sync endpoint <span class="badge badge-endpoint">POST /internal/sync-pricing</span> (Bearer <strong>PRICING_SYNC_SECRET</strong>)</li>
-            <li>Pricing sync audit log</li>
-            <li>High-change pricing alerts (&gt;20%)</li>
-          </ul>
-        </div>
-      </section>
-
-      <!-- Dashboard Analytics -->
-      <section class="section" id="dashboard-analytics">
-        <div class="section-header">
-          <div class="section-icon">
-            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 3.055A9.001 9.001 0 1020.945 13H11V3.055z"/><path stroke-linecap="round" stroke-linejoin="round" d="M20.488 9H15V3.512A9.025 9.025 0 0120.488 9z"/></svg>
-          </div>
-          <div>
-            <h3 class="section-title">Dashboard Analytics</h3>
-            <p class="section-subtitle">Supabase SQL RPC consumed by the frontend (not a backend HTTP route)</p>
-          </div>
-        </div>
-        <p class="feature-summary">A Supabase SQL function that turns <strong>request_logs</strong> into dashboard charts — cost over time, error rates, latency percentiles, and more. The frontend calls it directly; there is no backend HTTP route.</p>
-
-        <div class="analytics-grid">
-          <div class="analytics-item">
-            <h4>Overview</h4>
-            <ul>
-              <li>Total cost, Total requests, Error rate</li>
-              <li>Avg latency, Total tokens</li>
-              <li>Date range filtering</li>
-            </ul>
-          </div>
-          <div class="analytics-item">
-            <h4>Cost</h4>
-            <ul>
-              <li>Cost over time</li>
-              <li>Cost by feature, environment, model, provider</li>
-            </ul>
-          </div>
-          <div class="analytics-item">
-            <h4>Requests</h4>
-            <ul>
-              <li>Requests by feature, environment, model, provider</li>
-              <li>Requests over time</li>
-              <li>Most expensive requests</li>
-            </ul>
-          </div>
-          <div class="analytics-item">
-            <h4>Failures</h4>
-            <ul>
-              <li>Failures by Type</li>
-              <li>Failures by Status Code</li>
-              <li>Failures by Model</li>
-            </ul>
-          </div>
-          <div class="analytics-item">
-            <h4>Latency</h4>
-            <ul>
-              <li>Latency trend</li>
-              <li>Percentiles — p50 / p95 / p99 (successful requests only)</li>
-            </ul>
-          </div>
-          <div class="analytics-item">
-            <h4>Rate Limits</h4>
-            <ul>
-              <li>Rate-limited requests (total + by provider)</li>
-              <li>Headroom (latest rate-limit snapshot per provider)</li>
-              <li>Rate limits by provider</li>
-            </ul>
-          </div>
-        </div>
-
-        <div class="panel" style="margin-top:20px">
-          <div class="card-title"><span class="dot"></span>Advanced Analytics</div>
-          <ul class="feature-list">
-            <li>Period-over-period comparison (<strong>summary_prev</strong> deltas vs preceding equal window)</li>
-            <li>Dimension filtering / facets (provider, model, environment, feature)</li>
-            <li>Dense gap-filled timeseries (empty buckets render as 0 / null)</li>
-            <li>Model-level error attribution (failures by model)</li>
-            <li><strong>analytics_overview()</strong> Supabase RPC — single call returns all dashboard widgets</li>
-            <li><strong>circuit_open</strong> error type in failure breakdown (provider skipped by circuit breaker)</li>
-          </ul>
-        </div>
-      </section>
-
-      <!-- ═══════════ CAPABILITIES ═══════════ -->
-      <div class="section-divider" id="capabilities">
-        <div class="section-divider-icon capabilities">
-          <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z"/>
-          </svg>
-        </div>
-        <div>
-          <h2>Capabilities</h2>
-          <p>Engineering / non-functional behaviors that power the features</p>
-        </div>
-      </div>
-
-      <!-- Security -->
-      <section class="section" id="security">
-        <div class="section-header">
-          <div class="section-icon" style="color:#b91c1c;background:#fef2f2;border-color:#fecaca">
-            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
-          </div>
-          <div>
-            <h3 class="section-title">Security</h3>
-            <p class="section-subtitle">Encryption, key handling, and multi-tenancy</p>
-          </div>
-        </div>
-        <p class="feature-summary">Provider keys are encrypted at rest; gateway keys are stored as hashes only. Every query is scoped to one organization — tenants never see each other's data.</p>
-        <div class="panel">
-          <ul class="feature-list">
-            <li><span class="badge badge-security">AES-256-GCM</span> Encrypted Key Storage (provider keys)</li>
-            <li>Provider keys decrypted only in-memory at request time (plaintext never persisted/logged)</li>
-            <li>Minimum key-length validation (&gt;= 20 chars)</li>
-            <li>Gateway keys: SHA-256 hash-only storage (raw key never persisted)</li>
-            <li>Gateway key raw value shown only once at creation</li>
-            <li><strong>created_by</strong> tracking on gateway keys (on delete set null)</li>
-            <li>Multi-tenancy — <strong>orgId</strong> tenant boundary on all resources</li>
-            <li>Dual-auth fallback — Gateway API key falls back to Clerk session when no bearer token present</li>
+            <li>Passthrough to OpenAI model list</li>
+            <li>Explicit <code>provider/model</code> prefix routing for chat requests (e.g. <code>anthropic/claude-…</code>)</li>
+            <li><strong>cost_usd</strong> included in the usage object on completion responses</li>
+            <li>Upstream headers forwarded: <code>x-request-id</code>, <code>openai-organization</code>, <code>openai-project</code>, <code>openai-beta</code></li>
+            <li>Rate-limit headers forwarded: OpenAI <code>x-ratelimit-*</code> and Anthropic <code>anthropic-ratelimit-*</code> families, plus <code>retry-after</code></li>
           </ul>
         </div>
       </section>
@@ -1354,139 +1018,270 @@
           </div>
           <div>
             <h3 class="section-title">Reliability &amp; Resilience</h3>
-            <p class="section-subtitle">Fault tolerance, retries, and graceful degradation</p>
+            <p class="section-subtitle">Retries, fallback, and recovery when providers fail</p>
           </div>
         </div>
-        <p class="feature-summary">Keeps AI requests working when providers hiccup. Automatically retries transient failures, falls back to alternate models/providers, and stops calling unhealthy providers for a cooldown period.</p>
-        <div class="card-grid">
-          <div class="card">
-            <div class="card-title"><span class="dot"></span>Circuit Breaker</div>
-            <ul class="feature-list">
-              <li>Per-provider 5-min open window</li>
-              <li>Trips on 5xx / timeout / network — not 429 / 4xx</li>
-              <li>Skipped targets logged as <strong>error_type = circuit_open</strong></li>
-            </ul>
-          </div>
-          <div class="card">
-            <div class="card-title"><span class="dot"></span>Fallback &amp; Retry</div>
-            <ul class="feature-list">
-              <li>Multi-provider fallback chain (up to 5 targets)</li>
-              <li>Fallback skip on unknown model / missing key (chain continues; real error re-surfaced)</li>
-              <li>Retry backoff: jittered exponential (500ms → 1.5s, capped 8s) + Retry-After honored</li>
-            </ul>
-          </div>
-          <div class="card">
-            <div class="card-title"><span class="dot"></span>Timeouts &amp; Disconnects</div>
-            <ul class="feature-list">
-              <li>Global vs per-attempt timeout budgets (per-attempt clamped &lt;= global)</li>
-              <li>Client disconnect handling (499 — aborts upstream, no spend recorded)</li>
-              <li>Mid-stream translate error → synthetic SSE event: error chunks</li>
-            </ul>
-          </div>
-        </div>
-      </section>
-
-      <!-- Routing Engine -->
-      <section class="section" id="routing-engine">
-        <div class="section-header">
-          <div class="section-icon" style="color:#6d28d9;background:var(--purple-subtle);border-color:#ddd6fe">
-            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7"/></svg>
-          </div>
-          <div>
-            <h3 class="section-title">Routing Engine</h3>
-            <p class="section-subtitle">Internal decisioning for intelligent model selection</p>
-          </div>
-        </div>
-        <p class="feature-summary">The brain behind <code>model: "auto"</code>. Scores available models by cost, speed, and quality, respects your rules and org's configured providers, then picks the best match for each request.</p>
-        <div class="panel">
+        <p class="feature-summary">When a provider fails, the gateway retries, can fall back to another provider or model (chat completions only), and temporarily stops using unhealthy providers.</p>
+        <div class="subsection">
+          <h4 class="subsection-title">Capabilities</h4>
           <ul class="feature-list">
-            <li>Capability-aware routing (vision, tools, context window)</li>
-            <li>Model Catalog as routing source of truth (avgLatency, qualityScore, contextWindow, capabilities)</li>
-            <li>Candidate set = org's configured providers (falls back to full catalog if no keys configured)</li>
-            <li>Priority chain: org rule &gt; request goal &gt; system default</li>
-            <li>Cost-aware weighted scoring (quality 0.60 / cost 0.25 / latency 0.15) with over-budget model swap</li>
-            <li>Pre-flight cost estimation (<strong>estimateRequestCostUsd</strong>) shared by guardrails + cost-aware routing (fails open when unpriced)</li>
+            <li>Per-request <strong>retry</strong>, <strong>timeout</strong>, and <strong>fallback</strong> config in the request body (chat completions)</li>
+            <li>Multi-provider fallback chain — up to 5 targets; chat completions only (Responses API is retry-only)</li>
+            <li>Retry with jittered exponential backoff (500ms → 1.5s, cap 8s); honors <code>retry-after</code></li>
+            <li>Global and per-attempt timeout budgets (per-attempt clamped to global)</li>
+            <li>Circuit breaker — pauses a provider for 5 minutes after repeated 5xx, timeout, or network errors (not 429 or other 4xx)</li>
+            <li>Circuit-breaker skips recorded as <strong>circuit_open</strong> in request logs</li>
+            <li>Client disconnect → <strong>499</strong>; aborts upstream with no spend recorded</li>
+            <li>Mid-stream translation errors → synthetic SSE error chunks</li>
+          </ul>
+        </div>
+        <div class="subsection">
+          <h4 class="subsection-title">Notes</h4>
+          <ul class="feature-list">
+            <li><strong>400</strong> — validation, preflight, or usage guardrail (<code>guardrail_limit_exceeded</code>)</li>
+            <li><strong>403</strong> — safety guardrail block or budget <strong>hard_stop</strong></li>
+            <li><strong>499</strong> — client disconnect · <strong>502</strong> — upstream or network error</li>
+            <li><strong>504</strong> — timeout · <strong>503</strong> — non-proxy route handler timeout</li>
           </ul>
         </div>
       </section>
 
-      <!-- Guardrails Engine -->
-      <section class="section" id="guardrails-engine">
+      <!-- Logging -->
+      <section class="section" id="logging">
+        <div class="section-header">
+          <div class="section-icon">
+            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+          </div>
+          <div>
+            <h3 class="section-title">Logging</h3>
+            <p class="section-subtitle">What gets recorded for each request</p>
+          </div>
+        </div>
+        <p class="feature-summary">Every AI request is logged with tokens, cost, latency, errors, and routing details. You can optionally store full request and response bodies when payload logging is on.</p>
+        <div class="subsection">
+          <h4 class="subsection-title">Capabilities</h4>
+          <ul class="feature-list">
+            <li>Identity: organization, user, and <strong>x-gateway-request-id</strong></li>
+            <li>Timing: <strong>started_at</strong> and latency</li>
+            <li>Usage and cost: provider, model, input/output/total tokens, cached input tokens, reasoning tokens, cache creation tokens, <strong>cost_usd</strong></li>
+            <li>Status and errors: request status, error message, error type, provider status code, provider request ID</li>
+            <li>Routing and reliability: requested model, routing goal/reason, retry count and events, budget snapshot fields</li>
+            <li>Rate-limit classification: <strong>quota_exceeded</strong> vs <strong>rate_limit</strong></li>
+            <li>Optional full request and response body capture (truncated at 2 MB)</li>
+            <li>Non-blocking logging — never delays the client response</li>
+          </ul>
+        </div>
+        <div class="subsection">
+          <h4 class="subsection-title">Notes</h4>
+          <p class="feature-summary" style="margin:0 0 12px 0;background:none;border:none;padding:0">You can send any OpenAI-style <code>metadata</code> object. Only these keys are saved and shown in the dashboard:</p>
+          <div class="meta-block">
+{<br>
+&nbsp;&nbsp;env: "development" | "staging" | "production";<br>
+&nbsp;&nbsp;feature: "chat" | "search" | "summarize";<br>
+&nbsp;&nbsp;customer_user_id: "usr_8a92c4f1";<br>
+}
+          </div>
+          <ul class="feature-list" style="margin-top:12px">
+            <li><strong>customer_user_id</strong> should be a stable unique identifier — not a name or email. Other metadata keys are accepted but not stored.</li>
+            <li>OpenAI and Anthropic rate-limit headers are forwarded to clients; <code>retry-after</code> is honored on retry</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- Guardrails -->
+      <section class="section" id="guardrails">
         <div class="section-header">
           <div class="section-icon">
             <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
           </div>
           <div>
-            <h3 class="section-title">Guardrails Engine</h3>
-            <p class="section-subtitle">Enforcement behavior across the request lifecycle</p>
+            <h3 class="section-title">Guardrails</h3>
+            <p class="section-subtitle">Safety checks and usage limits</p>
           </div>
         </div>
-        <p class="feature-summary">Runs safety checks in three passes: on the incoming prompt, after a model is chosen (usage limits), and on the response. Blocks run before any provider call — so blocked requests cost nothing.</p>
-        <div class="panel">
-          <div class="tag-row" style="margin-bottom:16px">
-            <span class="tag">Phase 1: Safety (pre-routing)</span>
-            <span class="tag">Phase 2: Usage (post-routing)</span>
-            <span class="tag">Phase 3: Output (post-response)</span>
-          </div>
+        <p class="feature-summary">Rules scan requests and responses for PII, prompt injection, blocked keywords, and usage limits. When guardrails are off, they are skipped entirely.</p>
+        <div class="subsection">
+          <h4 class="subsection-title">Capabilities</h4>
           <ul class="feature-list">
-            <li>Three-phase enforcement: Safety (pre-routing) / Usage (post-routing) / Output (post-response)</li>
-            <li>Pre-upstream blocks skip the provider call entirely (zero tokens/cost)</li>
-            <li>Streaming output PII detect-only</li>
+            <li>Master enable/disable toggle per organization</li>
+            <li>PII detection (email, phone, SSN, credit card, IP) — actions: <span class="tag">detect</span> <span class="tag">mask</span> <span class="tag">block</span></li>
+            <li>Prompt injection detection — warn or block</li>
+            <li>Keyword blocking — configurable list; warn or block</li>
+            <li>Usage limits: <strong>max_input_tokens</strong> (pre-routing) and <strong>max_cost_per_request</strong> (post-routing)</li>
+            <li>Cost-aware routing on max-cost violations — opt-in with <code>model: "auto"</code>; swaps to a cheaper model before blocking; optional candidate list</li>
+            <li>Violation audit log</li>
+            <li>Three enforcement phases: safety (pre-routing) → usage (post-routing) → output (post-response)</li>
+            <li>Violation history with filters by date range, type, and limit</li>
+          </ul>
+        </div>
+        <div class="subsection">
+          <h4 class="subsection-title">Notes</h4>
+          <ul class="feature-list">
+            <li>Enforced on chat completions and Responses API create/stream; retrieve, cancel, and delete are not guardrailed</li>
+            <li>Pre-upstream blocks skip the provider call (zero tokens and cost)</li>
+            <li>Safety blocks → <strong>403</strong> <code>guardrail_blocked</code> · usage blocks → <strong>400</strong> <code>guardrail_limit_exceeded</code></li>
+            <li>Streaming output: PII detect-only</li>
+            <li>Non-streaming output blocks still record provider cost when the upstream call completed</li>
           </ul>
         </div>
       </section>
 
-      <!-- Billing Engine -->
-      <section class="section" id="billing-engine">
+      <!-- Cost Governance -->
+      <section class="section" id="cost-governance">
         <div class="section-header">
-          <div class="section-icon" style="color:#b45309;background:var(--warning-subtle);border-color:#fde68a">
-            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>
+          <div class="section-icon">
+            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
           </div>
           <div>
-            <h3 class="section-title">Cost &amp; Billing Engine</h3>
-            <p class="section-subtitle">Token-based cost calculation and provider-specific billing rules</p>
+            <h3 class="section-title">Cost Governance</h3>
+            <p class="section-subtitle">Monthly spend limits per organization</p>
           </div>
         </div>
-        <p class="feature-summary">Turns token counts into dollar amounts using per-model rates. Handles cache discounts, reasoning tokens, and Anthropic cache-write billing — or returns null when a model has no price on file.</p>
-        <div class="code-block">
-<span class="comment">// Total Cost = Normal Input Cost + Cached Input Cost + Output Cost</span>
+        <p class="feature-summary">Set a monthly spend limit per organization. Get email alerts and optional enforcement. Chat completions only.</p>
+        <div class="subsection">
+          <h4 class="subsection-title">Capabilities</h4>
+          <ul class="feature-list">
+            <li>Monthly limit, alert thresholds, and enforcement policy</li>
+            <li>Enforcement policies: <span class="tag">notify_only</span> <span class="tag">hard_stop</span> <span class="tag">fallback_model</span></li>
+            <li><strong>hard_stop</strong> blocks requests with <strong>403</strong> when over budget</li>
+            <li><strong>fallback_model</strong> routes to a cheaper provider and model (both required)</li>
+            <li>Live over-budget status in the dashboard</li>
+            <li>Threshold alert emails to organization admins (requires Resend configuration)</li>
+            <li>Budget action audit: alert sent, fallback applied, request blocked, forecast alert</li>
+            <li>Per-request budget fields recorded in request logs</li>
+            <li>Budget dashboard: settings, live status, and 10 recent actions</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- Cost Forecast -->
+      <section class="section" id="cost-forecast">
+        <div class="section-header">
+          <div class="section-icon">
+            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z"/></svg>
+          </div>
+          <div>
+            <h3 class="section-title">Cost Forecast</h3>
+            <p class="section-subtitle">Estimated monthly spend and overage warnings</p>
+          </div>
+        </div>
+        <p class="feature-summary">Estimates end-of-month spend from recent usage. Emails admins when projected spend crosses thresholds.</p>
+        <div class="subsection">
+          <h4 class="subsection-title">Capabilities</h4>
+          <ul class="feature-list">
+            <li>Spend prediction using run-rate and trend analysis</li>
+            <li>Daily forecast snapshots with confidence level (<strong>high</strong> / <strong>medium</strong> / <strong>low</strong>)</li>
+            <li>Provider and model breakdown; projected date spend crosses the budget</li>
+            <li>Projected overage alerts (deduplicated per billing period)</li>
+            <li>Dashboard reads snapshots via Supabase (no backend HTTP route)</li>
+          </ul>
+        </div>
+        <div class="subsection">
+          <h4 class="subsection-title">Notes</h4>
+          <ul class="feature-list">
+            <li>Daily forecast job is off by default; configurable via environment variables</li>
+            <li>Alert emails require Resend configuration</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- Pricing Sync -->
+      <section class="section" id="pricing-sync">
+        <div class="section-header">
+          <div class="section-icon">
+            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+          </div>
+          <div>
+            <h3 class="section-title">Model Pricing</h3>
+            <p class="section-subtitle">Per-model token prices</p>
+          </div>
+        </div>
+        <p class="feature-summary">Cost is calculated from token usage and per-model rates. Includes cache discounts, reasoning tokens, and Anthropic cache-write billing.</p>
+        <div class="subsection">
+          <h4 class="subsection-title">Capabilities</h4>
+          <ul class="feature-list">
+            <li>Per-model input, cached-input, and output rates (per 1,000 tokens)</li>
+            <li>OpenAI cached-input discount (50%) vs Anthropic (10%)</li>
+            <li>Anthropic cache-write billing (5-minute and 1-hour TTL)</li>
+            <li>Reasoning tokens billed at the output rate</li>
+            <li><strong>cost_usd</strong> is null when the model has no pricing data</li>
+            <li>Automated pricing sync from upstream registry with audit log and high-change alerts (&gt;20%)</li>
+          </ul>
+        </div>
+        <div class="subsection">
+          <h4 class="subsection-title">Notes</h4>
+          <div class="code-block">
+<span class="comment">// cost = uncached input + cached input + output (per 1k token rates)</span>
 
 uncachedInput = inputTokens - cachedInputTokens
-
 cost = (uncachedInput / <span class="number">1000</span>) × input_rate
      + (cachedTokens  / <span class="number">1000</span>) × cached_rate
      + (outputTokens  / <span class="number">1000</span>) × output_rate
-        </div>
-        <div class="panel">
-          <ul class="feature-list">
-            <li>Anthropic cache-write token billing (5m / 1h TTL)</li>
-            <li>OpenAI cached-input discount (50%) vs Anthropic (10%)</li>
-            <li>Reasoning-token billing (subset of output, billed at output rate)</li>
-            <li>Unknown Model Handling — <strong>cost_usd = null</strong> when model not in pricing table</li>
-          </ul>
+          </div>
         </div>
       </section>
 
-      <!-- Observability -->
-      <section class="section" id="observability">
+      <!-- Dashboard Analytics -->
+      <section class="section" id="dashboard-analytics">
         <div class="section-header">
           <div class="section-icon">
-            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 3.055A9.001 9.001 0 1020.945 13H11V3.055z"/><path stroke-linecap="round" stroke-linejoin="round" d="M20.488 9H15V3.512A9.025 9.025 0 0120.488 9z"/></svg>
           </div>
           <div>
-            <h3 class="section-title">Observability &amp; Logging Mechanics</h3>
-            <p class="section-subtitle">Operational logging infrastructure</p>
+            <h3 class="section-title">Dashboard Analytics</h3>
+            <p class="section-subtitle">Charts for usage and cost in the dashboard</p>
           </div>
         </div>
-        <p class="feature-summary">How the backend records and classifies what happens in production — structured logs, non-blocking request writes, failover attempt tracking, and rate-limit error typing.</p>
-        <div class="panel">
-          <ul class="feature-list">
-            <li>Structured operational logging — dev bracketed format / prod JSON; secret redaction</li>
-            <li>Fire-and-Forget Background Logging (non-blocking)</li>
-            <li>Intermediate failover attempt logging</li>
-            <li>Payload capture truncation (2 MB)</li>
-            <li>Normalized rate-limit snapshot on logs</li>
-            <li><strong>quota_exceeded</strong> vs <strong>rate_limit</strong> classification</li>
+        <p class="feature-summary">The dashboard turns request logs into charts for cost, usage, errors, latency, and rate limits. Data comes from the database directly. There is no backend HTTP route.</p>
+        <div class="subsection">
+          <h4 class="subsection-title">Capabilities</h4>
+          <div class="analytics-grid">
+            <div class="analytics-item">
+              <h4>Overview</h4>
+              <ul>
+                <li>Total cost, requests, error rate, avg latency, total tokens</li>
+                <li>Date range filtering and period-over-period comparison</li>
+              </ul>
+            </div>
+            <div class="analytics-item">
+              <h4>Cost</h4>
+              <ul>
+                <li>Cost over time</li>
+                <li>Cost by feature, environment, model, and provider</li>
+              </ul>
+            </div>
+            <div class="analytics-item">
+              <h4>Requests</h4>
+              <ul>
+                <li>Requests over time and by feature, environment, model, provider</li>
+                <li>Most expensive requests</li>
+              </ul>
+            </div>
+            <div class="analytics-item">
+              <h4>Failures</h4>
+              <ul>
+                <li>Failures by type, status code, and model</li>
+                <li>Circuit-breaker skips included</li>
+              </ul>
+            </div>
+            <div class="analytics-item">
+              <h4>Latency</h4>
+              <ul>
+                <li>Latency trend</li>
+                <li>Percentiles p50, p95, p99 (successful requests)</li>
+              </ul>
+            </div>
+            <div class="analytics-item">
+              <h4>Rate Limits</h4>
+              <ul>
+                <li>Rate-limited requests by provider</li>
+                <li>Headroom from latest rate-limit snapshot</li>
+              </ul>
+            </div>
+          </div>
+          <ul class="feature-list" style="margin-top:16px">
+            <li>Filter and facet by provider, model, environment, and feature</li>
+            <li>Gap-filled time series — empty buckets render as zero or null</li>
           </ul>
         </div>
       </section>
@@ -1498,22 +1293,17 @@ cost = (uncachedInput / <span class="number">1000</span>) × input_rate
             <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
           </div>
           <div>
-            <h3 class="section-title">Performance &amp; Caching</h3>
-            <p class="section-subtitle">Config and pricing caches for low-latency requests</p>
+            <h3 class="section-title">Performance</h3>
+            <p class="section-subtitle">Fast gateway responses</p>
           </div>
         </div>
-        <p class="feature-summary">Keeps the hot request path fast by caching org settings and model pricing in memory for ~60 seconds, with safe fallbacks if the database is slow or unavailable.</p>
-        <div class="card-grid">
-          <div class="card">
-            <ul class="feature-list">
-              <li>60s config cache (guardrails / budget / org-settings), fails open on DB error</li>
-            </ul>
-          </div>
-          <div class="card">
-            <ul class="feature-list">
-              <li>Pricing cache preloaded at startup (per-request DB fallback)</li>
-            </ul>
-          </div>
+        <p class="feature-summary">Organization settings, guardrails, budgets, and model pricing are cached briefly to keep requests fast.</p>
+        <div class="subsection">
+          <h4 class="subsection-title">Capabilities</h4>
+          <ul class="feature-list">
+            <li>Request logging runs in the background and does not block responses</li>
+            <li>Model pricing loaded at startup for fast cost calculation</li>
+          </ul>
         </div>
       </section>
 
@@ -1525,37 +1315,22 @@ cost = (uncachedInput / <span class="number">1000</span>) × input_rate
           </div>
           <div>
             <h3 class="section-title">System / Operations</h3>
-            <p class="section-subtitle">Health, lifecycle, and server hardening</p>
+            <p class="section-subtitle">Health checks, limits, and server setup</p>
           </div>
         </div>
-        <p class="feature-summary">Production-ready server plumbing — health checks, graceful shutdown, request timeouts, CORS, and socket hardening so the service runs safely behind a load balancer.</p>
-        <div class="card-grid">
-          <div class="card">
-            <div class="card-title"><span class="dot"></span>Endpoints</div>
-            <ul class="feature-list">
-              <li>Health check <span class="badge badge-endpoint">GET /health</span> — DB connectivity</li>
-              <li>Service status <span class="badge badge-endpoint">GET /</span></li>
-              <li>Unsupported OpenAI paths <span class="badge badge-endpoint">501</span> catch-all on <code>/openai/*</code></li>
-            </ul>
-          </div>
-          <div class="card">
-            <div class="card-title"><span class="dot"></span>Lifecycle</div>
-            <ul class="feature-list">
-              <li>Graceful shutdown (SIGTERM/SIGINT → drain background tasks, 5s window)</li>
-              <li>Background task concurrency cap (200; excess dropped + counted)</li>
-            </ul>
-          </div>
-          <div class="card">
-            <div class="card-title"><span class="dot"></span>Server Config</div>
-            <ul class="feature-list">
-              <li>Socket hardening — headersTimeout 60s, requestTimeout 300s, keepAliveTimeout 65s</li>
-              <li>JSON body limit 25 MB (to accommodate base64 vision images)</li>
-              <li>CORS enabled globally</li>
-              <li>Non-<code>/openai</code> route timeout — 15s handler bound → 503; aborts in-flight Supabase via <strong>abortSignal</strong></li>
-              <li>Zod-validated environment config — process exits on invalid <code>process.env</code></li>
-              <li>Global error handler — 500 JSON; respects <code>headersSent</code></li>
-            </ul>
-          </div>
+        <p class="feature-summary">Health checks, graceful shutdown, request size limits, and timeouts for production.</p>
+        <div class="subsection">
+          <h4 class="subsection-title">Capabilities</h4>
+          <ul class="feature-list">
+            <li>Health check with database connectivity probe</li>
+            <li>Service status endpoint</li>
+            <li>Unsupported OpenAI paths return <strong>501</strong></li>
+            <li>Graceful shutdown on SIGTERM/SIGINT</li>
+            <li>JSON request body limit: 25 MB</li>
+            <li>CORS enabled globally</li>
+            <li>Non-proxy dashboard routes: 15s handler timeout → <strong>503</strong></li>
+            <li>Upstream proxy timeout: up to 300s (sized for reasoning models)</li>
+          </ul>
         </div>
       </section>
 
