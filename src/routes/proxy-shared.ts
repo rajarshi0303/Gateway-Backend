@@ -280,3 +280,38 @@ export function pickMetadata(body: OpenAIShapedRequest): Record<string, string> 
   }
   return Object.keys(out).length > 0 ? out : undefined;
 }
+
+// Remove the gateway-only metadata keys (env, feature, customer_user_id) from
+// the body before it's forwarded upstream. These are consumed by the gateway for
+// its own observability — persisted to request_logs via pickMetadata — and are
+// never sent to a provider. Stripping them keeps OpenAI's Chat Completions API
+// from rejecting the request ("The 'metadata' parameter is only allowed when
+// 'store' is enabled") while still honoring any user-defined metadata keys the
+// caller wants forwarded (they remain on the body; the caller is responsible for
+// also setting `store: true` if the provider requires it — the gateway never
+// sets it implicitly).
+//
+// Returns a new body (and a new metadata object) so the caller's original body —
+// audited verbatim in request_logs payloads — is left untouched. When no
+// user-defined keys remain, the `metadata` field is dropped entirely. A
+// non-object metadata value (string/array/null) is forwarded as-is; pickMetadata
+// already ignores it for persistence and the provider will reject it on its own.
+export function stripGatewayMetadata(body: OpenAIShapedRequest): OpenAIShapedRequest {
+  const raw = body.metadata;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return body;
+  const source = raw as Record<string, unknown>;
+
+  const forwarded: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(source)) {
+    if ((SUPPORTED_METADATA_KEYS as readonly string[]).includes(k)) continue;
+    forwarded[k] = v;
+  }
+
+  const next: OpenAIShapedRequest = { ...body };
+  if (Object.keys(forwarded).length > 0) {
+    next.metadata = forwarded;
+  } else {
+    delete next.metadata;
+  }
+  return next;
+}

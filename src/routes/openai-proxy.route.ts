@@ -26,6 +26,7 @@ import {
   resolvePerAttemptTimeoutMs,
   forwardObservabilityHeaders,
   pickMetadata,
+  stripGatewayMetadata,
   guardrailBlockResponse,
   blockingViolation,
   extractStreamedAssistantText,
@@ -126,10 +127,14 @@ router.post(
     let routingReason: string | undefined;
     const isStreaming = cleanBody.stream === true;
     // Caller tags for cost-attribution / tracing. We persist only the supported
-    // keys (env, feature, customer_user_id); the caller's original `metadata`
-    // object is left on the forwarded body, so OpenAI receives it unchanged
-    // (Anthropic's adapter strips it during translation).
+    // gateway-only keys (env, feature, customer_user_id) to request_logs, then
+    // strip them from the body so they're never forwarded upstream. Any other
+    // user-defined metadata keys are forwarded unchanged; if none remain the
+    // `metadata` field is dropped entirely. The gateway never sets `store: true`
+    // implicitly — callers who want a provider to accept forwarded metadata must
+    // set it themselves. pickMetadata MUST run before the strip.
     const metadata = pickMetadata(cleanBody);
+    cleanBody = stripGatewayMetadata(cleanBody);
 
     log.info("request", "Request received", {
       authType: req.gateway!.authType,
