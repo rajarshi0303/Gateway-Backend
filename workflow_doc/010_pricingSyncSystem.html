@@ -4,7 +4,6 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AI Gateway — Pricing Sync System</title>
-  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
   <style>
     :root {
       --bg: #0f1419; --surface: #1a2332; --surface2: #243044;
@@ -63,6 +62,8 @@
       font-size: 1.1rem; margin: 2rem 0 0.6rem; color: var(--accent);
     }
     p { margin: 0.75rem 0; }
+    ul { margin: 0.75rem 0; padding-left: 1.4rem; }
+    li { margin: 0.35rem 0; }
     .summary {
       background: var(--surface); border: 1px solid var(--accent2);
       border-radius: 10px; padding: 1.25rem 1.5rem; margin: 1.5rem 0;
@@ -73,29 +74,39 @@
       background: var(--code-bg); border: 1px solid var(--border);
       border-radius: 8px; padding: 1.1rem 1.25rem; overflow-x: auto;
       font-family: "SF Mono", Consolas, monospace; font-size: 0.82rem;
-      line-height: 1.45; color: #c9d1d9; margin: 1rem 0;
+      line-height: 1.45; color: #c9d1d9; margin: 1rem 0; white-space: pre;
     }
-    .diagram {
-      background: var(--surface); border: 1px solid var(--border);
-      border-radius: 10px; padding: 1.25rem; margin: 1.25rem 0; overflow-x: auto;
-    }
-    .diagram .mermaid { display: flex; justify-content: center; }
     code {
       font-family: "SF Mono", Consolas, monospace; font-size: 0.88em;
       background: var(--code-bg); padding: 0.12em 0.35em; border-radius: 4px; color: #79c0ff;
     }
-    pre code { background: none; padding: 0; color: var(--text); }
+    pre code { background: none; padding: 0; color: #c9d1d9; }
     pre:not(.flow) {
       background: var(--code-bg); border: 1px solid var(--border);
       border-radius: 8px; padding: 1rem 1.15rem; overflow-x: auto;
       font-size: 0.84rem; line-height: 1.5; margin: 0.75rem 0;
     }
-    .callout {
-      background: var(--surface); border-left: 4px solid var(--accent2);
-      padding: 0.85rem 1.15rem; margin: 1rem 0; border-radius: 0 8px 8px 0;
-      font-size: 0.93rem;
+    table {
+      width: 100%; border-collapse: collapse; margin: 1rem 0;
+      font-size: 0.92rem;
     }
-    .callout.warn { border-left-color: #d29922; }
+    th, td {
+      border: 1px solid var(--border); padding: 0.65rem 0.85rem;
+      text-align: left; vertical-align: top;
+    }
+    th { background: var(--surface2); color: var(--accent); }
+    tr:nth-child(even) td { background: rgba(255,255,255,0.02); }
+    .checklist { list-style: none; padding-left: 0; }
+    .checklist li { padding-left: 0.25rem; }
+    .two-col {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0;
+    }
+    @media (max-width: 600px) { .two-col { grid-template-columns: 1fr; } }
+    .col-box {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 8px; padding: 1rem 1.15rem;
+    }
+    .col-box h4 { margin: 0 0 0.5rem; font-size: 0.95rem; color: var(--accent); }
     footer {
       text-align: center; padding: 2rem; color: var(--muted);
       font-size: 0.85rem; border-top: 1px solid var(--border);
@@ -126,12 +137,19 @@
   </nav>
   <nav class="page-toc" aria-label="Page contents">
     <a href="#overview">Overview</a>
-    <a href="#lookup">Two-Level Lookup</a>
-    <a href="#startup">Startup Load</a>
-    <a href="#sync-flow">Sync Flow</a>
-    <a href="#trigger">Triggering a Sync</a>
+    <a href="#why">Why</a>
+    <a href="#architecture">Architecture</a>
+    <a href="#lookup">Cost Lookup</a>
+    <a href="#startup">Startup</a>
+    <a href="#sync-flow">Sync Process</a>
+    <a href="#sync-response">Sync Response</a>
+    <a href="#security">Security</a>
     <a href="#changes">Change Detection</a>
-    <a href="#audit">Audit Trail</a>
+    <a href="#alert-threshold">Alert Threshold</a>
+    <a href="#configuration">Configuration</a>
+    <a href="#audit">Audit Log</a>
+    <a href="#notes">Key Notes</a>
+    <a href="#design">Design Benefits</a>
   </nav>
 </div>
 
@@ -139,145 +157,301 @@
 
 <section id="overview">
   <h2>Automated Model Pricing Sync</h2>
-
+  <p>AI model prices change frequently. Instead of hardcoding prices, the gateway stores them in the <code>model_pricing</code> table and automatically keeps them up to date by syncing with the LiteLLM pricing registry.</p>
+  <p>When the gateway calculates request cost, it reads prices from an in-memory cache, making every lookup extremely fast with no database queries.</p>
   <div class="summary">
-    Model prices change often. Instead of hand-editing a price table, the gateway keeps an
-    <strong><code>model_pricing</code> database table</strong> that is refreshed by a
-    <strong>scheduled sync</strong> from the community-maintained
-    <strong>LiteLLM pricing registry</strong>. At startup those prices are loaded into an
-    <strong>in-memory cache</strong>, so every cost calculation is a zero-I/O lookup — and
-    prices stay current without a code deploy. For how token usage becomes
-    <code>cost_usd</code>, see the
-    <a href="006_costCalculation.html" style="color:var(--accent)">Cost Calculation</a> guide.
+    <strong>One sentence summary:</strong>
+    The gateway automatically keeps model prices up to date and serves them from memory so cost calculations are always fast and accurate.
   </div>
+</section>
+
+<section id="why">
+  <h2>Why This Exists</h2>
+  <p>Without automatic syncing:</p>
+  <ul>
+    <li>Developers must manually update prices</li>
+    <li>Cost calculations become outdated</li>
+    <li>Every price change requires a deployment</li>
+  </ul>
+  <p>With Pricing Sync:</p>
+  <ul>
+    <li>Prices stay current automatically</li>
+    <li>Cost calculations always use the latest pricing</li>
+    <li>No code changes or deployments are required</li>
+  </ul>
+</section>
+
+<section id="architecture">
+  <h2>Where Prices Come From</h2>
+  <pre class="flow">LiteLLM Pricing Registry
+            │
+            ▼
+     model_pricing table
+            │
+            ▼
+    In-Memory Pricing Cache
+            │
+            ▼
+     Cost Calculation</pre>
+  <p>The database is the source of truth.</p>
+  <p>The in-memory cache is used only for fast lookups during requests.</p>
 </section>
 
 <section id="lookup">
-  <h3>Where prices live (two-level lookup)</h3>
-  <p>Cost calculation never blocks on the database. It reads an in-memory <code>Map</code>
-  that is warmed once at startup and replaced after every sync:</p>
-
+  <h2>How Cost Lookup Works</h2>
+  <p>Every request follows this order:</p>
   <pre class="flow">calculateCostUsd(model)
-     │
-     ▼
-1. In-memory cache (Map)      ──hit──▶  use it   (zero DB I/O — the hot path)
-     │  miss
-     ▼
-2. DB: SELECT FROM model_pricing WHERE model_name = ?
-     │  hit ──▶  warm the cache, use it
-     │  miss
-     ▼
-3. null  →  cost_usd stays NULL  (logged; request is never blocked)</pre>
+        │
+        ▼
+1. Check in-memory cache
+        │
+   Found? ── Yes ──► Use cached price
+        │
+       No
+        ▼
+2. Query model_pricing table
+        │
+   Found? ── Yes ──► Cache it and use it
+        │
+       No
+        ▼
+3. Return NULL</pre>
+  <p>If a model has no pricing information:</p>
+  <ul>
+    <li>the request still succeeds</li>
+    <li><code>cost_usd</code> is stored as <code>NULL</code></li>
+    <li>the missing price is logged</li>
+  </ul>
+  <p>The gateway never blocks requests because pricing is unavailable.</p>
 </section>
 
 <section id="startup">
-  <h3>Startup load</h3>
-  <p>Before the server accepts any traffic, it loads the whole <code>model_pricing</code>
-  table into the cache. A load failure is <strong>non-fatal</strong> — the server still starts
-  and falls back to per-request DB lookups until the next sync refreshes the cache.</p>
-  <pre class="flow">DB ready  →  loadPricingCache()  →  [ success | logged failure ]  →  app.listen()</pre>
+  <h2>Startup</h2>
+  <p>When the gateway starts, it loads the entire <code>model_pricing</code> table into memory before accepting requests.</p>
+  <pre class="flow">Database Ready
+      │
+      ▼
+loadPricingCache()
+      │
+      ▼
+Pricing Cache Ready
+      │
+      ▼
+Gateway Starts</pre>
+  <p>If the cache cannot be loaded:</p>
+  <ul>
+    <li>startup continues</li>
+    <li>requests fall back to database lookups</li>
+    <li>the failure is logged</li>
+  </ul>
 </section>
 
 <section id="sync-flow">
-  <h3>The sync flow</h3>
-  <p>A scheduled job (e.g. a daily cron) calls one protected endpoint. The gateway does not
-  self-schedule — the trigger is external, the work is internal:</p>
+  <h2>Pricing Sync Process</h2>
+  <p>Pricing updates are triggered by an external scheduler (for example, a daily cron job).</p>
+  <p>The gateway does <strong>not</strong> schedule the sync itself.</p>
+  <pre class="flow">Scheduler
+      │
+POST /internal/sync-pricing
+      │
+      ▼
+Gateway
 
-  <pre class="flow">Scheduler  ──POST /internal/sync-pricing──▶  Gateway
-                                                  │
-   1. Insert pricing_sync_logs row  (status: running)
-   2. Fetch LiteLLM registry JSON   (~2000 model entries)
-   3. Filter → OpenAI + Anthropic, chat models only
-   4. Load current DB rows          (for change detection)
-   5. Diff rates → record changes, flag "high" changes over threshold
-   6. Bulk upsert all models        (batches of 500, on model_name)
-   7. refreshPricingCache()         (swap the in-memory Map atomically)
-   8. Finalize pricing_sync_logs    (counts + changes + status: completed)
-                                                  │
-                                                  ▼
-                              200 + summary  { models_fetched, models_upserted,
-                                               models_changed, high_changes, … }</pre>
-
-  <div class="diagram">
-    <pre class="mermaid">
-sequenceDiagram
-    participant CRON as Scheduler (cron)
-    participant GW as Gateway /internal
-    participant LLM as LiteLLM Registry
-    participant DB as Database
-    participant CACHE as In-Memory Cache
-
-    CRON->>GW: POST /internal/sync-pricing + Bearer secret
-    GW->>DB: Insert pricing_sync_logs (running)
-    GW->>LLM: Fetch model_prices JSON
-    LLM-->>GW: ~2000 model entries
-    GW->>GW: Filter to OpenAI/Anthropic chat models
-    GW->>DB: Load current rows (change detection)
-    GW->>GW: Diff rates, flag high changes
-    GW->>DB: Bulk upsert (batches of 500)
-    GW->>CACHE: refreshPricingCache()
-    GW->>DB: Update pricing_sync_logs (completed + counts)
-    GW-->>CRON: 200 SyncResult
-    </pre>
-  </div>
+1. Create sync log
+2. Download LiteLLM pricing registry
+3. Keep supported models only
+4. Compare with current prices
+5. Detect price changes
+6. Bulk upsert into model_pricing
+7. Refresh in-memory cache
+8. Mark sync as completed</pre>
+  <p>After the sync finishes, all new requests immediately use the updated prices.</p>
 </section>
 
-<section id="trigger">
-  <h3>Triggering a sync</h3>
-  <p>The endpoint is protected by a dedicated secret — <strong>not</strong> a gateway
-  (<code>ag_live_</code>) key — and is disabled unless that secret is configured:</p>
-  <pre><code>POST /internal/sync-pricing
-Authorization: Bearer &lt;PRICING_SYNC_SECRET&gt;
-
-// 200 → sync completed:
-{
+<section id="sync-response">
+  <h2>Sync Response</h2>
+  <p>Example:</p>
+  <pre><code>{
   "status": "completed",
   "models_fetched": 412,
   "models_upserted": 412,
   "models_changed": 3,
-  "changes": [
-    { "model": "gpt-4o", "field": "input_cost_per_token",
-      "old_value": 0.0000025, "new_value": 0.000002, "change_pct": 20.0 }
-  ],
-  "high_changes": [ /* subset above the alert threshold */ ],
+  "high_changes": 1,
   "duration_ms": 1840
 }</code></pre>
-  <pre class="flow">No secret configured   →  503  "Pricing sync is not configured"
-Wrong / missing token  →  401  "Unauthorized"
-Sync threw mid-run     →  500  { status: "failed", error }</pre>
+</section>
+
+<section id="security">
+  <h2>Security</h2>
+  <p>The sync endpoint is protected by its own secret.</p>
+  <p>It does <strong>not</strong> use normal gateway (<code>ag_live_</code>) API keys.</p>
+  <pre><code>POST /internal/sync-pricing
+
+Authorization: Bearer &lt;PRICING_SYNC_SECRET&gt;</code></pre>
+  <p>Possible responses:</p>
+  <table>
+    <thead>
+      <tr><th>Status</th><th>Meaning</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>200</td><td>Sync completed successfully</td></tr>
+      <tr><td>401</td><td>Invalid or missing secret</td></tr>
+      <tr><td>503</td><td>Pricing sync not configured</td></tr>
+      <tr><td>500</td><td>Sync failed</td></tr>
+    </tbody>
+  </table>
 </section>
 
 <section id="changes">
-  <h3>Change detection &amp; alerts</h3>
-  <p>Every run compares the incoming input/output rates to the current DB rows. <em>All</em>
-  changes are recorded; any change whose magnitude exceeds the configured threshold is also
-  flagged as a <strong>high change</strong> and written to the server logs so a sudden price
-  swing is noticed. The threshold never blocks the update — prices are always applied.</p>
+  <h2>Detecting Price Changes</h2>
+  <p>Each sync compares the latest prices from LiteLLM with the prices already stored in the database.</p>
+  <p>If a price changes:</p>
+  <ul>
+    <li>the new price is saved</li>
+    <li>the change is recorded</li>
+    <li>large price changes are flagged in the logs</li>
+  </ul>
+  <p>The configured threshold only creates alerts.</p>
+  <p>It <strong>never</strong> prevents new prices from being applied.</p>
+</section>
 
-  <pre class="flow">Env variable                         Default   Purpose
-──────────────────────────────────────────────────────────────────────────
-PRICING_SYNC_SECRET                  —         Bearer token; endpoint disabled (503) if unset
-PRICING_CHANGE_ALERT_THRESHOLD_PCT   20        % move that flags a change as "high"</pre>
+<section id="alert-threshold">
+  <h2>Alert Threshold (<code>PRICING_CHANGE_ALERT_THRESHOLD_PCT</code>)</h2>
+  <p><code>PRICING_CHANGE_ALERT_THRESHOLD_PCT</code> defines what percentage price change is considered significant. If a model's price changes by more than this value, the gateway marks it as a high change and writes a warning log. It does not affect pricing updates or cost calculation — new prices are always saved.</p>
+
+  <h3>Example — exactly at the threshold (20%)</h3>
+  <p>Suppose your current price for GPT-4o is:</p>
+  <p><strong>Old price</strong> = $0.0025 / 1K tokens</p>
+  <p>LiteLLM now reports:</p>
+  <p><strong>New price</strong> = $0.0030 / 1K tokens</p>
+  <p>That's a <strong>20% increase</strong>.</p>
+  <p>If your threshold is:</p>
+  <pre><code>PRICING_CHANGE_ALERT_THRESHOLD_PCT=20</code></pre>
+  <p>The gateway will:</p>
+  <ul class="checklist">
+    <li>✅ Save the new price</li>
+    <li>✅ Refresh the pricing cache</li>
+    <li>✅ Record the change in the audit log</li>
+    <li>❌ <strong>Not</strong> mark it as a "high change"</li>
+  </ul>
+  <p><strong>Why?</strong> Because the code checks:</p>
+  <pre class="flow">change_pct &gt; threshold</pre>
+  <p>not</p>
+  <pre class="flow">change_pct &gt;= threshold</pre>
+  <p>So exactly 20% is <strong>not</strong> considered high.</p>
+
+  <h3>Example — above the threshold (25%)</h3>
+  <p>If the price changes by 25%:</p>
+  <ul>
+    <li><strong>Old:</strong> $0.0025</li>
+    <li><strong>New:</strong> $0.003125</li>
+    <li><strong>Change:</strong> 25%</li>
+  </ul>
+  <p>The gateway will:</p>
+  <ul class="checklist">
+    <li>✅ Save the new price</li>
+    <li>✅ Refresh the cache</li>
+    <li>✅ Record it in <code>changes</code></li>
+    <li>✅ Add it to <code>high_changes</code></li>
+    <li>✅ Write a WARN log</li>
+  </ul>
+
+  <h3>What the threshold affects</h3>
+  <p>Only these things:</p>
+  <ul>
+    <li><code>high_changes</code></li>
+    <li>WARN logs</li>
+    <li>Sync API response</li>
+    <li><code>pricing_sync_logs</code></li>
+  </ul>
+  <p>That's it.</p>
+
+  <h3>What the threshold does <em>not</em> affect</h3>
+  <div class="two-col">
+    <div class="col-box">
+      <h4>Always happens regardless of threshold</h4>
+      <ul class="checklist">
+        <li>✅ Saving new prices</li>
+        <li>✅ Updating the database</li>
+        <li>✅ Refreshing the cache</li>
+        <li>✅ Cost calculation (<code>calculateCostUsd</code>)</li>
+        <li>✅ Serving requests (never blocked)</li>
+      </ul>
+    </div>
+  </div>
+
+  <h3>Simple flow</h3>
+  <pre class="flow">LiteLLM price changed?
+        │
+       Yes
+        │
+        ▼
+Save the new price
+        │
+        ▼
+Calculate % change
+        │
+        ▼
+Greater than threshold?
+        │
+   No ─────► Done
+        │
+       Yes
+        ▼
+Add to high_changes
+Write WARN log</pre>
+</section>
+
+<section id="configuration">
+  <h2>Configuration</h2>
+  <table>
+    <thead>
+      <tr><th>Environment Variable</th><th>Default</th><th>Purpose</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>PRICING_SYNC_SECRET</code></td><td>—</td><td>Protects the sync endpoint</td></tr>
+      <tr><td><code>PRICING_CHANGE_ALERT_THRESHOLD_PCT</code></td><td><code>20</code></td><td>Marks large price changes for logging</td></tr>
+    </tbody>
+  </table>
 </section>
 
 <section id="audit">
-  <h3>Audit trail</h3>
-  <p>Every sync — running, completed, or failed — leaves a row in
-  <code>pricing_sync_logs</code> with the counts, the full set of detected changes, the high
-  changes, the duration, and any error. The history is queryable for debugging and price-drift
-  review.</p>
+  <h2>Audit Log</h2>
+  <p>Every sync creates a record in <code>pricing_sync_logs</code>.</p>
+  <p>Each record stores:</p>
+  <ul>
+    <li>start time</li>
+    <li>completion status</li>
+    <li>number of models fetched</li>
+    <li>number of models updated</li>
+    <li>detected price changes</li>
+    <li>large price changes</li>
+    <li>duration</li>
+    <li>error message (if any)</li>
+  </ul>
+  <p>This makes every pricing update fully traceable.</p>
+</section>
 
-  <div class="callout warn">
-    Prices live in the database, not in the code. A fresh deployment must run at least one
-    sync (or seed the table) before <code>cost_usd</code> can be computed — until then,
-    lookups miss and cost is logged as <code>NULL</code>.
-  </div>
+<section id="notes">
+  <h2>Important Notes</h2>
+  <ul>
+    <li><code>model_pricing</code> is the single source of truth.</li>
+    <li>Cost calculations always use the in-memory cache.</li>
+    <li>The cache is refreshed immediately after every successful sync.</li>
+    <li>Requests are never blocked because pricing is missing.</li>
+    <li>If no price exists for a model, <code>cost_usd</code> is recorded as <code>NULL</code>.</li>
+    <li>A new deployment should perform at least one pricing sync (or seed the table) before cost tracking is available.</li>
+  </ul>
+</section>
 
-  <div class="callout">
-    <strong>Why this design:</strong> all cost calculations read the <em>same</em> price source,
-    so they never drift; the hot path stays I/O-free via the cache; and keeping prices current
-    is an ops task (call an endpoint) rather than an engineering task (edit + deploy code).
-  </div>
+<section id="design">
+  <h2>Why This Design?</h2>
+  <p>This design provides three important benefits:</p>
+  <ul>
+    <li><strong>Fast</strong> – Cost calculations read prices from memory with zero database I/O.</li>
+    <li><strong>Accurate</strong> – Prices stay synchronized with the latest provider pricing.</li>
+    <li><strong>Operationally Simple</strong> – Updating prices is an operational task (calling one endpoint), not an engineering task requiring code changes or deployments.</li>
+  </ul>
 </section>
 
 </main>
@@ -288,24 +462,6 @@ PRICING_CHANGE_ALERT_THRESHOLD_PCT   20        % move that flags a change as "hi
   &nbsp;·&nbsp;
   <a href="006_costCalculation.html" style="color:var(--accent)">Cost Calculation</a>
 </footer>
-
-<script>
-  mermaid.initialize({
-    startOnLoad: true,
-    theme: "dark",
-    themeVariables: {
-      primaryColor: "#1a2332",
-      primaryTextColor: "#e6edf3",
-      primaryBorderColor: "#58a6ff",
-      lineColor: "#8b949e",
-      secondaryColor: "#243044",
-      tertiaryColor: "#161b22",
-      fontFamily: "-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif"
-    },
-    flowchart: { htmlLabels: true, curve: "basis" },
-    sequence: { mirrorActors: false }
-  });
-</script>
 
 </body>
 </html>
