@@ -58,15 +58,6 @@ dist/                   # tsc output (gitignored)
 Tests are Vitest, co-located as `src/**/*.test.ts`, excluded from the `dist/`
 build via `tsconfig`. No linter is configured.
 
-## Required environment
-
-Validated by `src/config/env.ts` via Zod at startup; the process exits if any are missing/invalid:
-
-- `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` — service-role client (bypasses RLS; never expose to clients)
-- `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` — Clerk session auth
-- `ENCRYPTION_KEY` — 64-char hex (32 bytes) used by AES-256-GCM in `src/lib/crypto.ts`
-- `PORT` (default 5000), `NODE_ENV`
-
 Migrations live in `migrations/NNN_*.sql` and are applied manually to Supabase in numeric order.
 
 ## Architecture
@@ -86,7 +77,7 @@ This is an OpenAI-compatible AI gateway. Clients call `POST /openai/v1/chat/comp
 6. `fetchWithRetry` performs the upstream call. Rate-limit + `x-request-id` headers are forwarded to the client (`RATE_LIMIT_HEADERS`).
 7. Streaming has two modes on `ProviderAdapter.streamHandling`:
    - **passthrough** (OpenAI): raw upstream bytes are written to the client; `observe(eventData)` only extracts usage.
-   - **translate** (Anthropic, future providers): `createTranslator()` returns a *fresh per-request* stateful translator that rewrites each event into OpenAI-shaped SSE chunks. Translation is stateful (message id, block-index → tool-call-index map, accumulated usage), so never reuse a translator across requests.
+   - **translate** (Anthropic, future providers): `createTranslator()` returns a _fresh per-request_ stateful translator that rewrites each event into OpenAI-shaped SSE chunks. Translation is stateful (message id, block-index → tool-call-index map, accumulated usage), so never reuse a translator across requests.
 8. Errors mid-stream from a translate adapter surface as `{ message, type }`; the translator emits synthetic SSE error chunks itself, the route only flips the log row to `status: "error"`.
 9. Every terminal path calls `logRequest` (`src/logging/request-log.ts`) which writes to `request_logs` with cost computed by `src/lib/pricing.ts`. Cost is null for `status: "error"`.
 10. **Payload logging (opt-in).** If the org has `organizations.log_payloads = true` (read via `getOrgLogPayloads` in `src/services/org-settings.service.ts`, cached ~60s), the route also hands the full request body and assembled response body to `logRequest`, which writes them to the 1:1 `request_log_payloads` table (`on delete cascade` from `request_logs`). Streaming responses are stored as the raw assembled SSE text (`{ stream: true, body }`); non-streaming as the OpenAI-shaped JSON; errors as `{ error }`. Default is off, and disabled orgs incur no accumulation. Both inserts are best-effort — logging never fails the user's request.
@@ -161,30 +152,43 @@ New domain or file? Add the doc **and** its one-line entry in `documentation/REA
 Docs are not enforced — if a doc contradicts the code, the code wins;
 fix the doc.
 
-#### Keep `Backend_Features.html` in sync
+#### Keep `workflow_doc/` in sync
 
-`documentation/Backend_Features.html` is the human-facing, single-page catalog of
-the backend's **Features** (Authentication, Provider Keys, Gateway Access Keys,
-Organization Settings, Intelligent Routing, OpenAI-SDK Proxy, Chat Completions,
-Responses API, Model Listing, Logging, Guardrails, Cost Governance, Cost Forecast,
-Pricing Sync, Dashboard Analytics) and **Capabilities** (Security, Reliability,
-Routing Engine, Guardrails Engine, Cost & Billing Engine, Observability,
-Performance & Caching, System/Operations). It is the at-a-glance product overview
-that mirrors what the domain `.md` docs describe in depth.
+`workflow_doc/` holds human-facing, self-contained HTML workflow guides (inline
+`<style>`, no build step). They are the at-a-glance product and flow overview that
+mirrors what the domain `.md` docs describe in depth. Each file (except
+`001_backendFeatures.html`) shares a cross-page `nav.doc-nav` bar linking the set.
 
-Keep it current in the **same change** whenever you alter user-visible behavior it
-describes:
+Keep the affected file(s) current in the **same change** whenever you alter
+user-visible behavior they describe. Match the change to its workflow doc:
 
-- **New feature/capability** (new route, engine, or major behavior) → add a new
-  `<section class="section" id="...">` and a matching `<a class="nav-link">` entry
-  in the sidebar nav, following the existing markup pattern.
+- feature catalog / capabilities overview → `workflow_doc/001_backendFeatures.html`
+- request lifecycle, streaming, `/openai` proxy flow → `workflow_doc/002_gatewayFlow.html`
+- guardrails engine → `workflow_doc/003_guardrailsEngine.html`
+- intelligent routing → `workflow_doc/004_intelligentRouting.html`
+- retry / fallback / reliability → `workflow_doc/005_reliabilityEngine.html`
+- token cost calculation / pricing tables → `workflow_doc/006_costCalculation.html`
+- budgets / cost governance → `workflow_doc/008_costGovernance.html`
+- cost forecast → `workflow_doc/009_costForecast.html`
+- pricing sync / `model_pricing` → `workflow_doc/010_pricingSyncSystem.html`
+- Responses API → `workflow_doc/011_responsesApi.html`
+- monitor runtime / payload logging → `workflow_doc/012_monitorRuntimeLogging.html`
+
+Update rules (apply to whichever file(s) are affected):
+
+- **New feature/capability** (new route, engine, or major behavior) → update
+  `001_backendFeatures.html` with a new `<section class="section" id="...">` and
+  matching sidebar `<a class="nav-link">`. If the behavior warrants a dedicated
+  flow guide, add the next `NNN_*.html` in numeric order and add a link to it in
+  every other file's `nav.doc-nav`.
 - **Changed behavior** (new endpoint, parameter, status, default, or limit) →
-  update the affected section's prose/badges/code blocks so they match the code.
-- **Removed feature** → delete both its section and its sidebar nav link.
+  update the affected file's prose, badges, diagrams, and code blocks so they
+  match the code.
+- **Removed feature** → delete its section/nav entry from `001_backendFeatures.html`
+  and trim or remove content from any dedicated workflow doc that described it.
 
-It's a self-contained static HTML file (inline `<style>`, no build step) — match
-the existing section/nav structure rather than introducing new components. If it
-contradicts the code, the code wins; fix the HTML.
+Match each file's existing markup and nav structure rather than introducing new
+components. If a workflow doc contradicts the code, the code wins; fix the HTML.
 
 ### Keep tests in sync
 
@@ -192,7 +196,7 @@ contradicts the code, the code wins; fix the HTML.
 regressions. **Tests are part of the implementation: a change isn't complete
 until its tests are updated and passing in the same change** — don't defer them.
 
-**Write behavior-driven tests whenever possible.** Assert what a feature *does* —
+**Write behavior-driven tests whenever possible.** Assert what a feature _does_ —
 its observable inputs → outputs and contract — not how it's implemented. Drive the
 unit through its public surface and check the result a caller would see (returned
 value, HTTP status/body, the guardrail verdict, the cost number, the args a
@@ -201,12 +205,12 @@ collaborator was called with), never its private internals. Concretely:
 - Name tests by behavior ("blocks a request over the token limit", "fails open
   when the model isn't priced"), not by method name.
 - Prefer real inputs and real arithmetic over asserting that a specific internal
-  function ran. Keep the logic under test *real*; mock only the external seam
+  function ran. Keep the logic under test _real_; mock only the external seam
   (global `fetch`, the Supabase client, Clerk) — see the invariants below.
 - Cover the contract's branches, including the unhappy and fail-open/fail-closed
   paths (e.g. unknown pricing → allow; over budget → 403; invalid key → 401).
 - Don't couple tests to implementation details (call order, private field shapes,
-  log strings) unless that detail *is* the contract — those tests break on
+  log strings) unless that detail _is_ the contract — those tests break on
   harmless refactors without catching real regressions.
 
 If a feature can only be tested by reaching into its internals, that's usually a
@@ -219,7 +223,7 @@ Match the change to its test layer:
   crypto, rate-limit, fallback) → add/update the co-located unit test
   (`<module>.test.ts`).
 - New/changed **route or middleware** behavior → integration test via `supertest`
-  + `makeTestApp` (`src/test-helpers/express-app.ts`), services mocked.
+  - `makeTestApp` (`src/test-helpers/express-app.ts`), services mocked.
 - Changes to the **request lifecycle** (`/openai`, routing, retry, fallback,
   streaming, guardrails, budget, cost) → update the HTTP smoke/E2E tests
   (`src/routes/e2e-smoke.test.ts`); for abort/streaming paths use the handler
@@ -229,7 +233,7 @@ Match the change to its test layer:
 Rules:
 
 - Assert behavior, not implementation (see above): a passing test should mean the
-  feature *works as a caller expects*, and a refactor that preserves behavior
+  feature _works as a caller expects_, and a refactor that preserves behavior
   should keep it green.
 - Never delete or weaken an assertion to make a test pass — fix the code. Only
   change a test when the expected behavior **intentionally** changed (then update
