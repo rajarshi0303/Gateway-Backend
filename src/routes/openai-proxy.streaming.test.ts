@@ -28,7 +28,6 @@ vi.mock("../services/budget.service", () => ({
 }));
 vi.mock("../guardrails/engine", () => ({
   runSafetyGuardrails: vi.fn(),
-  runUsageGuardrails: vi.fn(),
   runOutputGuardrails: vi.fn(),
 }));
 vi.mock("../logging/guardrail-violation-log", () => ({
@@ -43,7 +42,7 @@ vi.mock("../lib/fallback", async (importActual) => {
 
 import { getActiveGuardrails } from "../services/guardrails.service";
 import { getActiveBudget, getCurrentPeriodSpend, recordSpendInBackground } from "../services/budget.service";
-import { runOutputGuardrails, runSafetyGuardrails, runUsageGuardrails } from "../guardrails/engine";
+import { runOutputGuardrails, runSafetyGuardrails } from "../guardrails/engine";
 import { logGuardrailViolationsInBackground } from "../logging/guardrail-violation-log";
 import { calculateCostUsd } from "../lib/pricing";
 import { logRequestInBackground } from "../logging/request-log";
@@ -56,7 +55,6 @@ const mockedBudget = vi.mocked(getActiveBudget);
 const mockedSpend = vi.mocked(getCurrentPeriodSpend);
 const mockedRecordSpend = vi.mocked(recordSpendInBackground);
 const mockedSafety = vi.mocked(runSafetyGuardrails);
-const mockedUsage = vi.mocked(runUsageGuardrails);
 const mockedOutput = vi.mocked(runOutputGuardrails);
 const mockedViolationLog = vi.mocked(logGuardrailViolationsInBackground);
 const mockedCost = vi.mocked(calculateCostUsd);
@@ -81,7 +79,6 @@ beforeEach(() => {
   mockedCost.mockResolvedValue(0.0042);
   // Engine defaults: pass-through (these only matter when guardrails are on).
   mockedSafety.mockImplementation((_c, ctx: any) => Promise.resolve({ blocked: false, violations: [], content: ctx.content }));
-  mockedUsage.mockImplementation((_c, ctx: any) => Promise.resolve({ blocked: false, violations: [], content: ctx.content }));
   mockedOutput.mockImplementation((_c, ctx: any) => Promise.resolve({ blocked: false, violations: [], text: ctx.text }));
   mockedGuardrails.mockResolvedValue(null);
   mockedBudget.mockResolvedValue(null);

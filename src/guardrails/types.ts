@@ -2,15 +2,13 @@ import { z } from "zod";
 import type {
   NormalizedUsage,
   OpenAIShapedRequest,
-  ProviderId,
 } from "../providers/types";
 
 // =========================================================================
 // Org-level Guardrails — shared types + the canonical config schema.
 //
-// The engine runs in three phases (see engine.ts):
+// The engine runs in two phases (see engine.ts):
 //   safety — before Intelligent Routing (no provider/model resolved yet)
-//   usage  — after routing (depends on the resolved provider/model)
 //   output — after the provider response (PII only in V1)
 // =========================================================================
 
@@ -20,7 +18,7 @@ export type GuardrailType =
   | "keyword_blocking"
   | "max_input_tokens";
 
-export type GuardrailPhase = "safety" | "usage" | "output";
+export type GuardrailPhase = "safety" | "output";
 
 export const PII_TYPES = ["email", "phone", "ssn", "credit_card", "ip"] as const;
 export type PiiType = (typeof PII_TYPES)[number];
@@ -98,14 +96,6 @@ export interface SafetyContext {
   content: unknown;
 }
 
-// Usage phase — Intelligent Routing has resolved the concrete provider + model.
-export interface UsageContext {
-  body: OpenAIShapedRequest;
-  content: unknown;
-  model: string;
-  provider: ProviderId;
-}
-
 // Output phase.
 export interface OutputContext {
   text: string;
@@ -114,14 +104,14 @@ export interface OutputContext {
   streaming: boolean;
 }
 
-// A guardrail plugin. Safety + usage guardrails implement `checkInput`; output
+// A guardrail plugin. Safety guardrails implement `checkInput`; output
 // guardrails implement `checkOutput`. `cfg` is the guardrail's own config block
 // (already confirmed present + active by the engine). Checks may be async.
 export interface Guardrail {
   type: GuardrailType;
   phase: GuardrailPhase;
   checkInput?(
-    ctx: SafetyContext | UsageContext,
+    ctx: SafetyContext,
     cfg: unknown,
   ): GuardrailResult | Promise<GuardrailResult>;
   checkOutput?(

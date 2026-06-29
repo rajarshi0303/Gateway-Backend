@@ -8,9 +8,8 @@
 -- content itself — store counts / types / a keyword label only. Mirrors the
 -- repo invariant of never logging sensitive data.
 --
---   guardrail_type — pii | prompt_injection | keyword_blocking
---                    | max_input_tokens | max_cost_per_request
---   phase          — safety | usage | output
+--   guardrail_type — pii | prompt_injection | keyword_blocking | max_input_tokens
+--   phase          — safety | output
 --   action         — detect | warn | mask | cap | block
 -- =========================================
 create table if not exists public.guardrail_violations (

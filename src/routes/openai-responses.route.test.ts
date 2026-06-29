@@ -18,7 +18,6 @@ vi.mock("../services/org-settings.service", () => ({
 vi.mock("../services/guardrails.service", () => ({ getActiveGuardrails: vi.fn() }));
 vi.mock("../guardrails/engine", () => ({
   runSafetyGuardrails: vi.fn(),
-  runUsageGuardrails: vi.fn(),
   runOutputGuardrails: vi.fn(),
 }));
 vi.mock("../logging/guardrail-violation-log", () => ({
@@ -30,7 +29,7 @@ vi.mock("../logging/request-log", () => ({ logRequestInBackground: vi.fn() }));
 
 import { getDecryptedProviderKey } from "../services/provider-keys.service";
 import { getActiveGuardrails } from "../services/guardrails.service";
-import { runSafetyGuardrails, runUsageGuardrails, runOutputGuardrails } from "../guardrails/engine";
+import { runSafetyGuardrails, runOutputGuardrails } from "../guardrails/engine";
 import { logGuardrailViolationsInBackground } from "../logging/guardrail-violation-log";
 import { fetchWithRetry } from "../lib/fetch-retry";
 import { calculateCostUsd } from "../lib/pricing";
@@ -40,7 +39,6 @@ import responsesRouter from "./openai-responses.route";
 const mockedKey = vi.mocked(getDecryptedProviderKey);
 const mockedGuardrails = vi.mocked(getActiveGuardrails);
 const mockedSafety = vi.mocked(runSafetyGuardrails);
-const mockedUsage = vi.mocked(runUsageGuardrails);
 const mockedOutput = vi.mocked(runOutputGuardrails);
 const mockedViolationLog = vi.mocked(logGuardrailViolationsInBackground);
 const mockedFetch = vi.mocked(fetchWithRetry);
@@ -107,7 +105,6 @@ beforeEach(() => {
   mockedGuardrails.mockResolvedValue(null);
   mockedCost.mockResolvedValue(0.0042);
   mockedSafety.mockImplementation((_c, ctx: any) => Promise.resolve({ blocked: false, violations: [], content: ctx.content }));
-  mockedUsage.mockImplementation((_c, ctx: any) => Promise.resolve({ blocked: false, violations: [], content: ctx.content }));
   mockedOutput.mockImplementation((_c, ctx: any) => Promise.resolve({ blocked: false, violations: [], text: ctx.text }));
 });
 afterEach(() => vi.clearAllMocks());

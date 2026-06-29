@@ -138,7 +138,7 @@ request always has a clear end with its HTTP status and total gateway time.
 | 11 | Orgs / settings | `[org]` settings/admin lookups |
 | 13 | Rate limiting | dedicated `[rate-limit]` line on every 429 / retry-after (classification + limit/remaining/retryAfter), plus `[retry]` on 429 backoff and status on `[upstream]` |
 | 14 | Intelligent routing | full `[routing]` decision trace on `model:"auto"` + `[routing]` rule save/delete (route) |
-| 15 | Guardrails | `[guardrail]` safety/usage/output on gateway routes + config update (dashboard route); violation DB write errors |
+| 15 | Guardrails | `[guardrail]` safety/output on gateway routes + config update (dashboard route); violation DB write errors |
 | 16 | Cost governance | `[budget]` evaluate/enforce + spend/alert services on gateway path + config update (dashboard route) |
 | 17 | Cost forecast | `[forecast]` cron + sweep service |
 

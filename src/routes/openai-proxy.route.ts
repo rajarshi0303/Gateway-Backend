@@ -33,7 +33,6 @@ import {
 import { calculateCostUsd } from "../lib/pricing";
 import { randomUUID } from "crypto";
 import { createRequestLogger } from "../lib/logger";
-import { selectAdapter } from "../providers/registry";
 import { getActiveGuardrails } from "../services/guardrails.service";
 import {
   getActiveBudget,
@@ -45,7 +44,6 @@ import {
 } from "../services/budget.service";
 import {
   runSafetyGuardrails,
-  runUsageGuardrails,
   runOutputGuardrails,
 } from "../guardrails/engine";
 import type { GuardrailConfig, Violation } from "../guardrails/types";
@@ -504,56 +502,6 @@ router.post(
             }),
           );
       };
-
-      // ── PHASE 2: USAGE GUARDRAILS (after Intelligent Routing) ──
-      // Runs once the concrete provider/model are known. Resolve the primary
-      // attempt's adapter; if it can't resolve, skip — executeWithFallback will
-      // surface the normal preflight error.
-      if (guardrails) {
-        const primary = attempts[0];
-        const selection = selectAdapter(primary.model, primary.provider);
-        if (selection) {
-          const usageResult = await runUsageGuardrails(guardrails, {
-            body: cleanBody,
-            content: cleanBody.messages,
-            model: selection.providerModel,
-            provider: selection.adapter.id,
-          });
-          if (usageResult.violations.length > 0) {
-            logGuardrailViolationsInBackground({
-              orgId,
-              requestId,
-              model: selection.providerModel,
-              provider: selection.adapter.id,
-              violations: usageResult.violations,
-            });
-            if (!usageResult.blocked) {
-              log.warn("guardrail", "Guardrail violations detected", {
-                phase: "usage",
-                violations: usageResult.violations.length,
-              });
-            }
-          }
-          if (usageResult.blocked) {
-            const v = blockingViolation(usageResult.violations)!;
-            const { status, body: errBody } = guardrailBlockResponse(v);
-            log.warn("guardrail", "Blocked by usage guardrail", {
-              phase: "usage",
-              type: v.guardrailType,
-              action: "block",
-              http: status,
-            });
-            res.status(status).json(errBody);
-            log.error("request", "Request failed", {
-              status: "error",
-              http: status,
-              errorType: "guardrail_blocked",
-              totalMs: Date.now() - t0,
-            });
-            return;
-          }
-        }
-      }
 
       const result = await executeWithFallback({
         attempts,

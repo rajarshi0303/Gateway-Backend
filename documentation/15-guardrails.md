@@ -6,19 +6,16 @@ proxied request — with **zero overhead when disabled**.
 
 ## Mental model
 
-Three phases run inside the proxy routes, ordered so each has the context it needs:
+Two phases run inside the proxy routes, ordered so each has the context it needs:
 
 ```
-request → SAFETY (pre-routing) → Intelligent Routing → USAGE (post-routing)
-        → provider call → OUTPUT (post-response) → response
+request → SAFETY (pre-routing) → Intelligent Routing → provider call
+        → OUTPUT (post-response) → response
 ```
 
 - **Safety** (`guardrails/plugins/*`, phase `safety`) — runs before routing, so it
   needs no provider/model. PII detection, prompt-injection, keyword blocking, max
   input tokens. A block here rejects the request before any provider cost.
-- **Usage** (phase `usage`) — runs after routing, so a check can use the
-  actually-selected model's pricing. No usage guardrails ship currently; the phase
-  machinery (`runUsageGuardrails`) is retained for future use.
 - **Output** (phase `output`) — runs after the provider response. PII only in V1.
   Non-streaming: mask/block. Streaming: **detect-only** (bytes already sent can't be
   retracted).
@@ -43,7 +40,7 @@ violation logging.
   and the service's defensive parse).
 - `guardrails/registry.ts` — `GUARDRAILS: Guardrail[]`. **Add a guardrail = add an
   entry** tagged with its phase + a `checkInput`/`checkOutput` implementation.
-- `runSafetyGuardrails` / `runUsageGuardrails` / `runOutputGuardrails` iterate the
+- `runSafetyGuardrails` / `runOutputGuardrails` iterate the
   registry filtered by phase, skip any guardrail whose config block is
   absent/`disabled`, thread the (possibly PII-masked) content/text through, and stop
   at the first guardrail that blocks.
@@ -97,8 +94,8 @@ Reuses the gateway envelope:
 ## Enforcement points
 
 `routes/openai-proxy.route.ts` (chat) and `routes/openai-responses.route.ts`
-(Responses, `input` field). Safety after envelope extraction (pre-routing); Usage
-after the attempt list / model resolution (pre-call); Output before `res.json`
+(Responses, `input` field). Safety after envelope extraction (pre-routing); Output
+before `res.json`
 (non-streaming) and after stream completion (streaming, detect-only). The proxy
 generates a `requestId` (`crypto.randomUUID()`) per request to correlate violations.
 
@@ -125,7 +122,7 @@ Dashboard route logs **config mutations only** (see [18-logging.md](18-logging.m
 GET settings, GET violations, and expected 4xx responses are omitted. The full
 `config` jsonb is **never** logged (may contain keywords and limits).
 
-At inference time, the proxy routes emit `[guardrail]` safety/usage/output lines
+At inference time, the proxy routes emit `[guardrail]` safety/output lines
 (documented in [18-logging.md](18-logging.md)). Hot-path read failures log
 `[guardrail] ERROR` in `guardrails.service.ts` (fails open). Violation rows are
 persisted to `guardrail_violations`; persistence failures log

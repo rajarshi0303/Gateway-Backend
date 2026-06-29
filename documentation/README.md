@@ -25,7 +25,7 @@ cost. Read these instead of the whole codebase to get productive fast.
 | 12 | [Database](12-database.md) | schema, migrations, indexes, conventions |
 | 13 | [Rate-Limit Intelligence](13-rate-limiting.md) | header normalization, error classification |
 | 14 | [Intelligent Routing](14-routing.md) | `model: "auto"`, model catalog, routing goals + rules |
-| 15 | [Guardrails](15-guardrails.md) | org safety/privacy/usage controls: PII, injection, keywords, token/cost limits |
+| 15 | [Guardrails](15-guardrails.md) | org safety/privacy controls: PII, injection, keywords, max input tokens |
 | 16 | [Cost Governance](16-cost-governance.md) | org monthly budgets: enforcement policies, spend tracking, threshold alerts |
 | 17 | [Cost Forecast](17-cost-forecast.md) | daily spend prediction: run-rate + trend, snapshots, projected-overage alerts |
 | 18 | [Structured Logging](18-logging.md) | the `logger`, step taxonomy, log levels, env-aware format, `x-gateway-request-id` |

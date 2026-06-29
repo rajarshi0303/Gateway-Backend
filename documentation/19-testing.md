@@ -210,9 +210,9 @@ everything else uses real ones.
 Five files build on this harness:
 - `openai-proxy.handler.test.ts` — streaming loop + abort error mappings.
 - `openai-proxy.enforcement.test.ts` — guardrail + budget enforcement, additionally
-  mocking the guardrail engine (`runSafetyGuardrails`/`runUsageGuardrails`/
+  mocking the guardrail engine (`runSafetyGuardrails`/`runOutputGuardrails`/
   `runOutputGuardrails`) and the budget service so each policy branch is driven
-  deterministically. `selectAdapter` stays real (usage-phase + budget-fallback model
+  deterministically. `selectAdapter` stays real (budget-fallback model
   resolution run for real).
 - `openai-proxy.routing.test.ts` — intelligent-routing wiring with the routing
   engine running for real (see *Intelligent routing* above).
@@ -240,7 +240,7 @@ These OpenAI-only routers don't go through `executeWithFallback`; they call
 `buildModelsUpstream`, and `normalizeResponsesUsage` stay real so model
 resolution and usage shaping run for real. The responses test additionally mocks
 the guardrail config getter + engine (as the chat enforcement test does) to drive
-the safety/usage/output branches. The mid-stream disconnect reuses
+the safety/output branches. The mid-stream disconnect reuses
 `makeRes({ failWriteAfter: 0 })`.
 
 ### The E2E smoke suite (`e2e-smoke.test.ts`)
@@ -314,7 +314,7 @@ concrete model leaves the response and log fields untouched.
 | `middleware/gateway-auth.ts` | `ag_live_` key + Clerk session fallback, 401/400/500 paths | 100% |
 | `routes/provider-keys.route.ts` | CRUD, Zod validation, org-from-auth invariant, 401/404/500 | ~94% |
 | `routes/api-keys.route.ts` | create/list/revoke, Zod validation, 400/401/404 | ~91% |
-| `routes/openai-proxy.route.ts` | non-streaming (supertest); streaming loop + abort mappings + mid-stream disconnect + streaming output-guardrail detect (handler harness); guardrail safety/usage/output + budget hard_stop/fallback/notify enforcement; `auto` routing block + routing log fields | high |
+| `routes/openai-proxy.route.ts` | non-streaming (supertest); streaming loop + abort mappings + mid-stream disconnect + streaming output-guardrail detect (handler harness); guardrail safety/output + budget hard_stop/fallback/notify enforcement; `auto` routing block + routing log fields | high |
 | `routes/openai-responses.route.ts` | non-streaming cost injection + preflight 400s (unknown/unsupported/missing-key) + classified upstream errors; streaming metadata/disconnect/synthetic-error; safety + output guardrails; retrieve/cancel/delete sub-resources | high |
 | `routes/openai-models.route.ts` | verbatim list passthrough, missing-key 400, bad-key 401 passthrough, network→502 | high |
 | `e2e-smoke.test.ts` (full stack) | real HTTP through auth + route + routing + fallback + adapters + cost, mocking only global `fetch`: OpenAI/Anthropic success, gateway-key + Clerk-session auth, 401/preflight/upstream-error, 429 failover, `auto` routing, budget hard-stop + `fallback_model`, PII mask + output block, rate-limit headers, payload logging, `/v1/responses` + `/v1/models` | end-to-end |

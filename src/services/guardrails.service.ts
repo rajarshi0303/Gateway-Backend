@@ -136,26 +136,147 @@ export interface GuardrailViolationRow {
   created_at: string;
 }
 
-// Dashboard violations list, org-scoped, most recent first.
-export async function listGuardrailViolations(
+export interface GuardrailViolationStats {
+  today: number;
+  week: number;
+  blocked: number;
+  total: number;
+}
+
+export interface GuardrailViolationListResult {
+  rows: GuardrailViolationRow[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+const DEFAULT_VIOLATIONS_PAGE = 1;
+const DEFAULT_VIOLATIONS_PAGE_SIZE = 25;
+const MAX_VIOLATIONS_PAGE_SIZE = 100;
+
+const DAY_MS = 86_400_000;
+const WEEK_MS = 7 * DAY_MS;
+
+function resolveViolationsPagination(opts: {
+  page?: number;
+  pageSize?: number;
+  limit?: number;
+}): { page: number; pageSize: number } {
+  if (opts.page !== undefined || opts.pageSize !== undefined) {
+    return {
+      page: Math.max(opts.page ?? DEFAULT_VIOLATIONS_PAGE, 1),
+      pageSize: Math.min(
+        Math.max(opts.pageSize ?? DEFAULT_VIOLATIONS_PAGE_SIZE, 1),
+        MAX_VIOLATIONS_PAGE_SIZE,
+      ),
+    };
+  }
+
+  // Legacy `limit` query param — first page only.
+  return {
+    page: DEFAULT_VIOLATIONS_PAGE,
+    pageSize: Math.min(
+      Math.max(opts.limit ?? DEFAULT_VIOLATIONS_PAGE_SIZE, 1),
+      MAX_VIOLATIONS_PAGE_SIZE,
+    ),
+  };
+}
+
+function violationsBaseQuery(
   orgId: string,
-  opts: { from?: string; to?: string; type?: string; limit?: number } = {},
-  signal?: AbortSignal,
-): Promise<GuardrailViolationRow[]> {
+  opts: { from?: string; to?: string; type?: string },
+) {
   let query = supabase
     .from("guardrail_violations")
-    .select(
-      "id, request_id, guardrail_type, phase, action, reason, model, provider, created_at",
-    )
-    .eq("clerk_org_id", orgId)
-    .order("created_at", { ascending: false })
-    .limit(Math.min(opts.limit ?? 100, 500));
+    .select("*", { count: "exact", head: true })
+    .eq("clerk_org_id", orgId);
 
   if (opts.from) query = query.gte("created_at", opts.from);
   if (opts.to) query = query.lte("created_at", opts.to);
   if (opts.type) query = query.eq("guardrail_type", opts.type);
 
-  const { data, error } = await (signal ? query.abortSignal(signal) : query);
+  return query;
+}
+
+export async function getGuardrailViolationStats(
+  orgId: string,
+  signal?: AbortSignal,
+): Promise<GuardrailViolationStats> {
+  const now = Date.now();
+  const dayAgo = new Date(now - DAY_MS).toISOString();
+  const weekAgo = new Date(now - WEEK_MS).toISOString();
+
+  const totalQuery = violationsBaseQuery(orgId, {});
+  const todayQuery = violationsBaseQuery(orgId, { from: dayAgo });
+  const weekQuery = violationsBaseQuery(orgId, { from: weekAgo });
+  const blockedQuery = supabase
+    .from("guardrail_violations")
+    .select("*", { count: "exact", head: true })
+    .eq("clerk_org_id", orgId)
+    .eq("action", "block");
+
+  const queries = [totalQuery, todayQuery, weekQuery, blockedQuery].map((q) =>
+    signal ? q.abortSignal(signal) : q,
+  );
+
+  const [totalRes, todayRes, weekRes, blockedRes] = await Promise.all(queries);
+
+  for (const res of [totalRes, todayRes, weekRes, blockedRes]) {
+    if (res.error) throw res.error;
+  }
+
+  return {
+    total: totalRes.count ?? 0,
+    today: todayRes.count ?? 0,
+    week: weekRes.count ?? 0,
+    blocked: blockedRes.count ?? 0,
+  };
+}
+
+// Dashboard violations list, org-scoped, most recent first.
+export async function listGuardrailViolations(
+  orgId: string,
+  opts: {
+    from?: string;
+    to?: string;
+    type?: string;
+    page?: number;
+    pageSize?: number;
+    limit?: number;
+  } = {},
+  signal?: AbortSignal,
+): Promise<GuardrailViolationListResult> {
+  const { page, pageSize } = resolveViolationsPagination(opts);
+  const offset = (page - 1) * pageSize;
+
+  let query = supabase
+    .from("guardrail_violations")
+    .select(
+      "id, request_id, guardrail_type, phase, action, reason, model, provider, created_at",
+      { count: "exact" },
+    )
+    .eq("clerk_org_id", orgId)
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false });
+
+  if (opts.from) query = query.gte("created_at", opts.from);
+  if (opts.to) query = query.lte("created_at", opts.to);
+  if (opts.type) query = query.eq("guardrail_type", opts.type);
+
+  const { data, error, count } = await (
+    signal ? query.range(offset, offset + pageSize - 1).abortSignal(signal) : query.range(offset, offset + pageSize - 1)
+  );
   if (error) throw error;
-  return (data ?? []) as GuardrailViolationRow[];
+
+  const total = count ?? 0;
+  const totalPages = Math.max(Math.ceil(total / pageSize), 1);
+
+  return {
+    rows: (data ?? []) as GuardrailViolationRow[],
+    total,
+    page,
+    pageSize,
+    totalPages,
+  };
 }
