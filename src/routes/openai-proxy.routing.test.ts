@@ -129,7 +129,6 @@ describe("intelligent routing — non-streaming", () => {
       {
         id: "r1",
         enabled: true,
-        priority: 1,
         condition: { field: "task", operator: "eq", value: "code" },
         action: { model: "claude-sonnet-4-6", provider: "anthropic" },
         created_at: "",

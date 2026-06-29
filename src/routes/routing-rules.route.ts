@@ -50,7 +50,6 @@ const actionSchema = z
 
 const createBodySchema = z.object({
   enabled: z.boolean().optional().default(true),
-  priority: z.number().int().min(0).max(10_000).optional().default(100),
   condition: conditionSchema,
   action: actionSchema,
 });
@@ -95,7 +94,6 @@ router.post("/", async (req: Request, res: Response, next: NextFunction) => {
       orgId: req.gateway!.orgId,
       userId: req.gateway!.userId!,
       enabled: parsed.data.enabled,
-      priority: parsed.data.priority,
       condition: parsed.data.condition,
       action: parsed.data.action,
       signal: res.locals.abortSignal,
@@ -103,7 +101,6 @@ router.post("/", async (req: Request, res: Response, next: NextFunction) => {
     log.info("routing", "Saved routing rule", {
       ruleId: created.id,
       userId: req.gateway!.userId!,
-      priority: created.priority,
     });
     res.status(201).json({ data: created });
   } catch (err) {

@@ -1,6 +1,6 @@
 // Routing engine — resolves `model: "auto"` to a concrete provider + model.
 //
-// Priority (first match wins):
+// Resolution order (first match wins):
 //   1. Org routing rules   (explicit business rules)
 //   2. Request routing.goal (generic optimization)
 //   3. System default      (balanced)
@@ -125,7 +125,7 @@ function isRoutingGoal(v: unknown): v is RoutingGoal {
   return typeof v === "string" && (ROUTING_GOALS as readonly string[]).includes(v);
 }
 
-// Evaluate rules in priority order; return the first whose condition matches AND
+// Evaluate rules newest-first; return the first whose condition matches AND
 // whose action model exists in the catalog (a stale/typo'd model is skipped so a
 // bad rule can't break routing — the next rule or the goal path then applies).
 function matchRule(
@@ -148,7 +148,7 @@ function matchRule(
       // A matched rule pointing at a stale/typo'd model is skipped so a bad
       // rule can't break routing — surface why it was ignored.
       log.warn("routing", "Rule matched but skipped — model not in catalog", {
-        priority: rule.priority,
+        condition: `${rule.condition.field} ${rule.condition.operator} ${rule.condition.value}`,
         model: provider ? `${provider}/${model}` : model,
       });
       continue;
@@ -159,7 +159,7 @@ function matchRule(
     // missing-key 400 (mirrors the goal-path candidate filter).
     if (ctx.allowedProviders && !ctx.allowedProviders.includes(entry.provider)) {
       log.warn("routing", "Rule matched but skipped — provider not configured", {
-        priority: rule.priority,
+        condition: `${rule.condition.field} ${rule.condition.operator} ${rule.condition.value}`,
         provider: entry.provider,
         model: entry.model,
       });
@@ -167,14 +167,13 @@ function matchRule(
     }
 
     log.info("routing", "Routing rule condition matched", {
-      priority: rule.priority,
       condition: `${rule.condition.field} ${rule.condition.operator} ${rule.condition.value}`,
     });
     return {
       provider: entry.provider,
       model: entry.model,
       goal: "rule",
-      reason: `matched rule #${rule.priority}: ${rule.condition.field} ${rule.condition.operator} ${rule.condition.value}`,
+      reason: `matched rule: ${rule.condition.field} ${rule.condition.operator} ${rule.condition.value}`,
     };
   }
   return null;

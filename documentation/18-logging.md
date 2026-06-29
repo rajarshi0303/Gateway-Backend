@@ -155,8 +155,8 @@ internal step, so you can see *why* a model was chosen, not just *which*:
 ```
 [routing] INFO Auto routing — candidate set built — candidates=12 source=configured configuredProviders=openai,anthropic
 [routing] INFO Evaluating org routing rules — rules=3 task=summarization promptTokens=null
-[routing] INFO Routing rule condition matched — priority=10 condition=task eq summarization
-[routing] INFO Resolved by org rule — provider=anthropic model=claude-sonnet-4-5 reason=matched rule #10: ...
+[routing] INFO Routing rule condition matched — condition=task eq summarization
+[routing] INFO Resolved by org rule — provider=anthropic model=claude-sonnet-4-5 reason=matched rule: task eq summarization
 ```
 …or, when no rule matches:
 ```

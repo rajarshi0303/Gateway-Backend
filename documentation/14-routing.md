@@ -8,7 +8,7 @@ unchanged. Non-`auto` requests are completely unaffected (no extra work).
 
 Code lives in `src/routing/`.
 
-## Priority (first match wins)
+## Resolution order (first match wins)
 
 ```
 Org routing rules   →   Request routing.goal   →   System default (balanced)
@@ -59,8 +59,8 @@ routing-logic change.
 1. **Candidate set** = catalog entries whose provider the org has a key for
    (`getConfiguredProviders`, cached 60s). If the org has no keys, falls back to
    the full catalog so the normal missing-key preflight still surfaces.
-2. **Rules** — `getActiveRoutingRules(orgId)` (cached 60s) evaluated in `priority`
-   order; first rule whose condition matches AND whose action model is in the
+2. **Rules** — `getActiveRoutingRules(orgId)` (cached 60s) evaluated newest-first
+   (by `created_at`); first rule whose condition matches AND whose action model is in the
    catalog AND whose provider the org has a key for wins → `goal: "rule"`. A rule
    resolving to an unconfigured provider is skipped, so it degrades to goal
    routing rather than hard-failing the request with a missing-key 400.
@@ -90,7 +90,8 @@ mirrors `/provider-keys`).
   When `provider` is supplied, the `(provider, model)` pair must exist in the
   catalog (rejected at create time), so a mismatched pair can't be saved as a
   rule that silently never matches.
-- `priority` (lower runs first), `enabled`.
+- `enabled`. Rules are evaluated newest-first (by `created_at`); the most
+  recently created matching rule wins.
 - A rule whose model isn't in the catalog is skipped at evaluation time so a
   stale/typo'd rule can't break routing.
 
@@ -137,7 +138,7 @@ Dashboard CRUD logs **mutations only** (see [18-logging.md](18-logging.md)):
 
 | Event | Step | Level | Fields |
 |---|---|---|---|
-| Rule created | `[routing]` | INFO | `ruleId`, `userId`, `priority` |
+| Rule created | `[routing]` | INFO | `ruleId`, `userId` |
 | Rule deleted | `[routing]` | INFO | `ruleId`, `userId` |
 
 List/catalog reads and expected 4xx responses are omitted. Rule conditions and

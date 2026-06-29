@@ -29,15 +29,13 @@ export interface RuleAction {
 export interface RoutingRule {
   id: string;
   enabled: boolean;
-  // Lower runs first; first matching rule wins.
-  priority: number;
   condition: RuleCondition;
   action: RuleAction;
   created_at: string;
   updated_at: string;
 }
 
-const SELECT_COLS = "id, enabled, priority, condition, action, created_at, updated_at";
+const SELECT_COLS = "id, enabled, condition, action, created_at, updated_at";
 
 export async function listRoutingRules(
   orgId: string,
@@ -47,8 +45,8 @@ export async function listRoutingRules(
     .from("routing_rules")
     .select(SELECT_COLS)
     .eq("clerk_org_id", orgId)
-    .order("priority", { ascending: true })
-    .order("created_at", { ascending: true });
+    // Newest first; the first matching rule wins.
+    .order("created_at", { ascending: false });
 
   const { data, error } = await (signal ? query.abortSignal(signal) : query);
 
@@ -60,7 +58,6 @@ export async function createRoutingRule(params: {
   orgId: string;
   userId: string;
   enabled: boolean;
-  priority: number;
   condition: RuleCondition;
   action: RuleAction;
   signal?: AbortSignal;
@@ -71,7 +68,6 @@ export async function createRoutingRule(params: {
       clerk_org_id: params.orgId,
       created_by: params.userId,
       enabled: params.enabled,
-      priority: params.priority,
       condition: params.condition,
       action: params.action,
     })
@@ -109,7 +105,7 @@ export async function deleteRoutingRule(params: {
 }
 
 // Cached active-rules read for the routing hot path. Mirrors the 60s-TTL
-// pattern in org-settings.service.ts. Returns ENABLED rules in priority order.
+// pattern in org-settings.service.ts. Returns ENABLED rules newest-first.
 // Fails open to an empty list on error so a DB blip routes by goal instead of
 // erroring the request.
 const CACHE_TTL_MS = 60_000;
@@ -128,8 +124,7 @@ export async function getActiveRoutingRules(orgId: string): Promise<RoutingRule[
     .select(SELECT_COLS)
     .eq("clerk_org_id", orgId)
     .eq("enabled", true)
-    .order("priority", { ascending: true })
-    .order("created_at", { ascending: true });
+    .order("created_at", { ascending: false });
 
   if (error) {
     log.error("routing", "Failed to read active routing rules", { error: error.message });

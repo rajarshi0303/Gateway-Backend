@@ -165,7 +165,6 @@ describe("resolveRoute — org routing rules", () => {
   const rule = (over: Record<string, unknown> = {}) => ({
     id: "r1",
     enabled: true,
-    priority: 1,
     condition: { field: "task", operator: "eq", value: "code" },
     action: { model: "claude-sonnet-4-6", provider: "anthropic" },
     created_at: "",
@@ -179,7 +178,7 @@ describe("resolveRoute — org routing rules", () => {
     expect(d.provider).toBe("anthropic");
     expect(d.model).toBe("claude-sonnet-4-6");
     expect(d.goal).toBe("rule");
-    expect(d.reason).toContain("rule #1");
+    expect(d.reason).toContain("matched rule: task eq code");
   });
 
   it("does not fire a task rule when the request supplies no task", async () => {

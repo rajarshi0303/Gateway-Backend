@@ -228,30 +228,28 @@ Call Provider</pre>
 <pre>IF task = "code_generation"
 THEN use GPT-5.5</pre>
 
-<h3>Rule Priority</h3>
+<h3>Evaluation Order</h3>
 
-<p>If multiple rules could match the same request, <strong>priority</strong> decides which rule is evaluated first.</p>
+<p>If multiple rules could match the same request, the gateway evaluates them <strong>newest-first</strong> (by creation time). The most recently created matching rule wins and the remaining rules are ignored.</p>
 
 <table>
-<tr><th>Rule</th><th>Priority</th></tr>
-<tr><td>Code Generation → GPT-5.5</td><td>100</td></tr>
-<tr><td>Large Prompt → GPT-4o-mini</td><td>50</td></tr>
-<tr><td>Summarization → Claude Sonnet</td><td>10</td></tr>
+<tr><th>Rule</th><th>Created</th></tr>
+<tr><td>Summarization → Claude Sonnet</td><td>newest</td></tr>
+<tr><td>Large Prompt → GPT-4o-mini</td><td>…</td></tr>
+<tr><td>Code Generation → GPT-5.5</td><td>oldest</td></tr>
 </table>
 
-<p>The gateway evaluates rules in <strong>priority order</strong>. The first matching rule wins and the remaining rules are ignored.</p>
+<p>To change which rule wins, delete the old one and create a new one — the newer rule is evaluated first.</p>
 
-<pre>Load Rules
+<pre>Load Rules (newest first)
       ↓
-Sort by Priority
-      ↓
-Check Rule 100
+Check newest rule
       ↓
 Match?
  ├── Yes → Use Model
  └── No
       ↓
-Check Rule 50
+Check next-newest rule
       ↓
 ...</pre>
 
