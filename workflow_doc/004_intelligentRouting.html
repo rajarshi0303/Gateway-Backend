@@ -111,7 +111,7 @@
 
 <header>
   <h1>Intelligent Routing</h1>
-  <p><strong>Intelligent Routing</strong> allows clients to send <code>model: "auto"</code>. Instead of choosing an AI model themselves, the gateway automatically selects the best provider and model based on your organization's routing rules, routing goals and budget policies.</p>
+  <p><strong>Intelligent Routing</strong> allows clients to send <code>model: "auto"</code>. Instead of choosing an AI model themselves, developers declare <em>what</em> the request is via a <code>metadata.feature</code> tag, and the gateway selects the best provider and model from that feature's <strong>Feature Routing Policy</strong> — configured entirely in the dashboard.</p>
 </header>
 
 <div class="sticky-nav">
@@ -134,6 +134,8 @@
     <a href="#why">Why It Exists</a>
     <a href="#example">Request Example</a>
     <a href="#flow">Complete Flow</a>
+    <a href="#feature-policy">Feature Policy</a>
+    <a href="#policy">Policy Fields</a>
     <a href="#goals">Routing Goals</a>
     <a href="#limits">What It Does NOT Do</a>
   </nav>
@@ -149,30 +151,30 @@ Send <code>model: "auto"</code> → the gateway decides which AI model should ha
 </div>
 
 <h2 id="why">Why Intelligent Routing Exists</h2>
-<p>Normally every application has to decide whether to call GPT, Claude, Gemini or another model. That means every developer must make routing decisions themselves.</p>
+<p>Normally every application has to decide whether to call GPT, Claude, Gemini or another model, and how to optimize that choice. That means every developer hardcodes routing decisions.</p>
 
-<p>With Intelligent Routing, applications simply send <code>model: "auto"</code> and the gateway makes the decision automatically.</p>
+<p>With Intelligent Routing, applications simply send <code>model: "auto"</code> and a feature name. The dashboard owns the strategy: developers say <em>what</em> the request is, admins decide <em>how</em> to route it — and they can change routing instantly without a redeploy.</p>
 
 <h2 id="example">Request Example</h2>
 
 <pre>{
   "model": "auto",
-  "routing": {
-    "goal": "balanced",
-    "task": "code_generation"
-  },
+  "metadata": { "feature": "code_assistant" },
   "messages": [...]
 }</pre>
+
+<p>Or, to use the organization's Default Routing Policy, just:</p>
+
+<pre>{ "model": "auto", "messages": [...] }</pre>
 
 <table>
 <tr><th>Field</th><th>Purpose</th></tr>
 <tr><td>model = "auto"</td><td>Tells the gateway to choose the model.</td></tr>
-<tr><td>routing.goal</td><td>How the gateway should rank models.</td></tr>
-<tr><td>routing.task</td><td>Used only to match organization routing rules.</td></tr>
+<tr><td>metadata.feature</td><td>Selects the Feature Routing Policy. Optional — omit to use the Default Routing Policy.</td></tr>
 </table>
 
 <div class="note">
-The <code>routing</code> object is only used inside the gateway. It is removed before the request is sent to OpenAI, Anthropic or any other provider.
+There is no per-request <code>routing</code> envelope. The <code>feature</code> tag rides along in the standard <code>metadata</code> object (also captured on the request log), and is removed before the request is sent upstream.
 </div>
 
 <h2 id="flow">Complete Request Flow</h2>
@@ -187,15 +189,14 @@ Budget Fallback? (Optional)
       ├── Yes → Use Budget Model → Call Provider
       └── No
             ↓
-      Organization Routing Rules
+      Feature provided & has a policy?
+      ├── Yes → Load Feature Routing Policy
+      └── No  → Load Default Routing Policy
+                (else hardcoded balanced default)
             ↓
-      Rule Matched?
-      ├── Yes → Use Rule Model
-      └── No
+      Select Best Model (capabilities → input-token → preferences → goal)
             ↓
-      Routing Goal
-            ↓
-      Call Provider
+      Call Provider (retry / fallback)
             ↓
 Return Response + Routing Metadata</div>
 
@@ -212,50 +213,195 @@ Return Response + Routing Metadata</div>
 The budget policy has already made the decision, so there is nothing left for the routing engine to choose.
 </div>
 
-<pre>Budget exceeded
+<h2>Step 3 – Load the Routing Policy</h2>
+
+<p>The gateway loads the policy for the request's <code>metadata.feature</code>. If no feature is provided, or no policy matches it, the org's <strong>Default Routing Policy</strong> applies. If the org has no default policy either, a hardcoded balanced default is used so routing always works.</p>
+
+<pre>metadata.feature = "code_assistant"
       ↓
-Use GPT-4o-mini
-      ↓
-Skip Rules
-Skip Routing Goals
-      ↓
-Call Provider</pre>
+Feature Routing Policy: code_assistant
+      ↓   (no match → Default Routing Policy → balanced default)
+Select Best Model</pre>
 
-<h2>Step 3 – Organization Routing Rules</h2>
+<div class="note">
+There is exactly <b>one policy per feature</b>. No rule ordering, no priority — the feature determines the policy, the policy determines the model.
+</div>
 
-<p>Rules allow administrators to route requests based on business conditions.</p>
+<h2 id="feature-policy">How a Feature Routing Policy Works</h2>
 
-<pre>IF task = "code_generation"
-THEN use GPT-5.5</pre>
+<p>When a request uses <code>model: "auto"</code>, the gateway loads the corresponding <strong>Feature Routing Policy</strong> and selects the best AI model through a series of filtering steps.</p>
 
-<h3>Evaluation Order</h3>
+<p>Rather than comparing every available model, the gateway gradually narrows down the candidate models before making the final routing decision.</p>
 
-<p>If multiple rules could match the same request, the gateway evaluates them <strong>newest-first</strong> (by creation time). The most recently created matching rule wins and the remaining rules are ignored.</p>
+<h3>Example Feature Policy</h3>
+
+<p><strong>Feature: Chat</strong></p>
+<ul>
+<li>Goal → Balanced</li>
+<li>Required Capabilities → Tool Calling</li>
+<li>Preferred Provider → OpenAI</li>
+<li>Preferred Model → GPT-5.5</li>
+<li>Input Token Rule → If Input Tokens &gt; 50,000 → Route to Claude Sonnet</li>
+</ul>
+
+<h3>Routing Flow</h3>
+
+<pre class="flow">Available Models
+      │
+      ▼
+Filter by Required Capabilities
+      │
+      ▼
+Check Input Token Rule
+      │
+ ┌────┴────┐
+ │         │
+Matched?   No
+ │         │
+ ▼         ▼
+Route to   Apply Preferred Providers
+Pinned            │
+Model             ▼
+         Apply Preferred Models
+                 │
+                 ▼
+        Rank Remaining Models
+             Using Goal
+                 │
+                 ▼
+         Select Best Model</pre>
+
+<h3>Step 1 – Required Capabilities</h3>
+
+<p>After loading the policy, the gateway filters models based on the required capabilities.</p>
+
+<p>Example:</p>
+
+<pre>Required Capabilities:
+✓ Tool Calling</pre>
+
+<p>Any model that does not support Tool Calling is removed from consideration. If no model matches, the filter is ignored so routing can still proceed.</p>
+
+<h3>Step 2 – Input Token Rule</h3>
+
+<p>The gateway then checks whether the Feature Policy contains an Input Token rule.</p>
+
+<p>Example:</p>
+
+<pre class="flow">If Input Tokens &gt; 50,000
+→ Route to Claude Sonnet</pre>
+
+<p>If the rule matches, the gateway immediately routes the request to the configured model and skips the remaining routing steps.</p>
+
+<h3>Step 3 – Preferred Providers</h3>
+
+<p>The gateway then applies the preferred provider list.</p>
+
+<p>Example:</p>
+
+<pre>Preferred Provider:
+OpenAI</pre>
+
+<p>If one or more matching OpenAI models remain, only those models continue.</p>
+
+<p>If none are available, the gateway keeps the previous candidate list (soft preference).</p>
+
+<h3>Step 4 – Preferred Models</h3>
+
+<p>Next, the gateway checks preferred models.</p>
+
+<p>Example:</p>
+
+<pre>Preferred Model:
+GPT-5.5</pre>
+
+<p>If GPT-5.5 is available, it becomes the preferred candidate.</p>
+
+<p>If it is unavailable, the gateway continues using the remaining candidate models.</p>
+
+<h3>Step 5 – Goal</h3>
+
+<p>Finally, the gateway ranks the remaining models according to the configured Goal.</p>
+
+<p>Examples:</p>
+
+<ul>
+<li><strong>Cheapest</strong> → Lowest cost</li>
+<li><strong>Fastest</strong> → Lowest latency</li>
+<li><strong>Best Quality</strong> → Highest quality score</li>
+<li><strong>Balanced</strong> → Best overall balance of cost, speed, and quality</li>
+</ul>
+
+<p>The highest-ranked model is selected.</p>
+
+<h3>Example</h3>
+
+<p>Suppose the gateway initially has <strong>100 available models</strong>.</p>
+
+<pre class="flow">100 Available Models
+        │
+        ▼
+Required Capabilities
+        │
+        ▼
+35 Models
+        │
+        ▼
+Preferred Provider
+        │
+        ▼
+12 Models
+        │
+        ▼
+Preferred Model
+        │
+        ▼
+4 Models
+        │
+        ▼
+Goal (Balanced)
+        │
+        ▼
+Selected Model</pre>
+
+<p>If the Input Token rule matches after the capability filter, the gateway skips the remaining filtering process entirely.</p>
+
+<pre class="flow">100 Available Models
+        │
+        ▼
+Required Capabilities
+        │
+        ▼
+Input Tokens &gt; 50,000 ?
+        │
+ ┌──────┴──────┐
+ │             │
+Yes            No
+ │             │
+ ▼             ▼
+Claude      Continue
+Sonnet      Filtering</pre>
+
+<div class="summary">
+A Feature Routing Policy works like a <strong>filtering pipeline</strong>. The gateway starts with all eligible models, progressively filters them using the configured policy settings, and finally selects the best remaining model based on the configured Goal. This makes routing predictable, configurable, and easy to understand.
+</div>
+
+<h2 id="policy">Step 3b – Policy Fields (Quick Reference)</h2>
+
+<p>Once a policy is chosen, the engine narrows the candidate models (only providers your org has keys for) and picks one:</p>
 
 <table>
-<tr><th>Rule</th><th>Created</th></tr>
-<tr><td>Summarization → Claude Sonnet</td><td>newest</td></tr>
-<tr><td>Large Prompt → GPT-4o-mini</td><td>…</td></tr>
-<tr><td>Code Generation → GPT-5.5</td><td>oldest</td></tr>
+<tr><th>Setting</th><th>Effect</th></tr>
+<tr><td>Required Capabilities</td><td><b>Hard filter</b> — a model must support every selected capability (reasoning / coding / vision / tools). Ignored if it would leave no candidate.</td></tr>
+<tr><td>Input-Token rule</td><td>If the estimated input size matches the threshold, <b>pin</b> that model — this overrides the goal.</td></tr>
+<tr><td>Preferred Providers</td><td><b>Soft preference</b> — narrow to these providers when at least one is viable.</td></tr>
+<tr><td>Preferred Models</td><td><b>Soft preference</b> — narrow to these models when at least one is viable.</td></tr>
+<tr><td>Goal</td><td>Ranks the survivors (see below).</td></tr>
 </table>
-
-<p>To change which rule wins, delete the old one and create a new one — the newer rule is evaluated first.</p>
-
-<pre>Load Rules (newest first)
-      ↓
-Check newest rule
-      ↓
-Match?
- ├── Yes → Use Model
- └── No
-      ↓
-Check next-newest rule
-      ↓
-...</pre>
 
 <h2 id="goals">Step 4 – Routing Goals</h2>
 
-<p>If no organization rule matches, the gateway compares the available models.</p>
+<p>The policy's goal ranks the remaining candidates.</p>
 
 <table>
 <tr><th>Goal</th><th>Logic</th></tr>
@@ -293,21 +439,21 @@ Check next-newest rule
 <pre>{
   "routing": {
     "requested_model": "auto",
-    "resolved_provider": "openai",
-    "resolved_model": "gpt-4o-mini",
-    "goal": "balanced",
-    "reason": "best cost/speed/quality trade-off"
+    "resolved_provider": "anthropic",
+    "resolved_model": "claude-opus-4-8",
+    "goal": "best_quality",
+    "reason": "highest quality score (96)"
   }
 }</pre>
 
-<p>The routing decision is also stored in the request logs.</p>
+<p>The routing decision is also stored in the request logs (<code>routing_goal</code> is the applied goal, or <code>input_token</code> when a token rule pinned the model).</p>
 
 <h2>Frontend</h2>
 
 <table>
 <tr><th>Area</th><th>Purpose</th></tr>
-<tr><td>Playground</td><td>Select <code>auto</code>, goal and task.</td></tr>
-<tr><td>Routing Rules</td><td>Create and manage routing rules.</td></tr>
+<tr><td>Playground</td><td>Select <code>auto</code>; set a <code>feature</code> metadata tag to pick a policy.</td></tr>
+<tr><td>Routing Policies</td><td>Create and manage one policy per feature, plus the default policy.</td></tr>
 <tr><td>Request Logs</td><td>View which model was selected and why.</td></tr>
 </table>
 
@@ -317,21 +463,22 @@ Check next-newest rule
 <tr><th>Component</th><th>Location</th></tr>
 <tr><td>Routing Engine</td><td>Backend/src/routing/engine.ts</td></tr>
 <tr><td>Model Catalog</td><td>Backend/src/routing/catalog.ts</td></tr>
-<tr><td>Extract Routing</td><td>Backend/src/routing/extract-routing.ts</td></tr>
 <tr><td>Gateway Route</td><td>Backend/src/routes/openai-proxy.route.ts</td></tr>
-<tr><td>Routing Rules Service</td><td>Backend/src/services/routing-rules.service.ts</td></tr>
+<tr><td>Routing Policies Route</td><td>Backend/src/routes/routing-policies.route.ts</td></tr>
+<tr><td>Feature Policies Service</td><td>Backend/src/services/feature-policies.service.ts</td></tr>
 </table>
 
 <h2 id="limits">What Intelligent Routing Does NOT Do</h2>
 <ul>
 <li>Does not run when a specific model (e.g. GPT-4o) is requested.</li>
-<li>Does not classify prompts automatically. The client provides the task.</li>
+<li>Does not classify prompts automatically. The client provides the feature tag.</li>
+<li>Does not accept routing goals or task labels from the SDK — strategy lives in the dashboard policy.</li>
 <li>Does not measure live latency or quality. Those values currently come from <code>catalog.ts</code>.</li>
 </ul>
 
 <h2>Summary</h2>
 
-<p>Intelligent Routing centralizes model selection inside the gateway. The gateway first applies safety checks and budget policies, then evaluates organization routing rules, then routing goals, and finally sends the request to the selected AI provider.</p>
+<p>Intelligent Routing centralizes model selection inside the gateway. The gateway applies safety checks and budget policies, loads the Feature Routing Policy for the request's <code>metadata.feature</code> (or the org's Default Routing Policy), selects a model from that policy's capabilities, preferences, input-token rule and goal, and sends the request to the selected AI provider.</p>
 
 </main>
 

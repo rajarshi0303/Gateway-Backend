@@ -25,7 +25,7 @@ Reference for the Postgres (Supabase) schema, migration conventions, and indexes
 | `request_logs` | 004, 006-007, 009-010, 013-016, 018, 020 | one row per request | cascade |
 | `gateway_api_keys` | 005 | `ag_live_` keys (hashed) | cascade |
 | `request_log_payloads` | 012 | 1:1 full bodies (opt-in) | via request_logs cascade |
-| `routing_rules` | 019 | org-wide `model: "auto"` routing rules | cascade |
+| `feature_routing_policies` | 030 | one `model: "auto"` routing policy per feature (+ org default) | cascade |
 | `model_pricing` | 021 | per-token rates synced from LiteLLM registry | — |
 | `pricing_sync_logs` | 021 | audit log for each pricing sync run | — |
 | `cost_forecasts` | 027 | daily spend-forecast snapshot per org | cascade |

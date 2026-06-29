@@ -1,9 +1,13 @@
-// Routing engine — resolves `model: "auto"` to a concrete provider + model.
+// Routing engine — resolves `model: "auto"` to a concrete provider + model
+// using the org's Feature Routing Policies (Intelligent Routing V2).
 //
-// Resolution order (first match wins):
-//   1. Org routing rules   (explicit business rules)
-//   2. Request routing.goal (generic optimization)
-//   3. System default      (balanced)
+// Resolution:
+//   1. Load the policy: the feature's policy (from metadata.feature) → else the
+//      org Default Routing Policy → else a hardcoded balanced default.
+//   2. Hard-filter candidates by the policy's Required Capabilities.
+//   3. Input-Token rule: if the estimated prompt size matches, pin its model.
+//   4. Soft-narrow by Preferred Providers, then Preferred Models.
+//   5. Rank the survivors by the policy's Goal.
 //
 // Provider-agnostic: every decision reads MODEL_CATALOG and the pricing table.
 // There are no hardcoded model names here — adding a model/provider is a catalog
@@ -13,25 +17,36 @@ import {
   MODEL_CATALOG,
   costScorePer1K,
   getCatalogEntry,
+  hasCapabilities,
+  type CapabilityKey,
   type CatalogEntry,
+  type RoutingGoal,
 } from "./catalog";
-import { ROUTING_GOALS, type RoutingConfig, type RoutingGoal } from "./extract-routing";
 import {
-  getActiveRoutingRules,
-  type RoutingRule,
-} from "../services/routing-rules.service";
+  getActivePolicies,
+  type FeatureRoutingPolicy,
+  type PolicyInputTokenRule,
+} from "../services/feature-policies.service";
 import { getConfiguredProviders } from "../services/org-settings.service";
 import { estimatePromptTokens } from "./estimate-tokens";
 import type { StepLogger } from "../lib/logger";
 import { createLogger } from "../lib/logger";
 
-const DEFAULT_GOAL: RoutingGoal = "balanced";
+// Used when an org has no feature policy and no Default Routing Policy — routing
+// still works with a sensible balanced default and no preferences.
+const HARDCODED_DEFAULT = {
+  goal: "balanced" as RoutingGoal,
+  required_capabilities: [] as CapabilityKey[],
+  preferred_providers: [] as ProviderId[],
+  preferred_models: [] as string[],
+  input_token: null as PolicyInputTokenRule | null,
+};
 
 export interface RoutingDecision {
   provider: ProviderId;
   model: string;
-  // The goal that drove the decision: "rule" when an org rule matched,
-  // otherwise the routing goal applied ("cheapest" | … | "balanced").
+  // What drove the decision: "input_token" when the policy's token rule pinned a
+  // model, otherwise the policy goal ("cheapest" | … | "balanced").
   goal: string;
   // Human-readable explanation surfaced in request logs.
   reason: string;
@@ -39,17 +54,18 @@ export interface RoutingDecision {
 
 export async function resolveRoute(args: {
   orgId: string;
-  routing: RoutingConfig;
+  // The feature tag from the request (metadata.feature). Undefined → use the
+  // org's Default Routing Policy.
+  feature?: string;
   // Raw request messages. The prompt-token estimate is derived from these only
-  // when an active prompt_tokens rule actually needs it (see below) — computing
-  // it unconditionally would JSON.stringify a potentially large body on every
-  // `auto` request for nothing.
+  // when the resolved policy has an Input-Token rule (see below) — computing it
+  // unconditionally would JSON.stringify a potentially large body for nothing.
   messages: unknown;
-  // Scoped request logger for the detailed routing trace (candidate set, rule
-  // evaluation, goal scoring). Optional so non-route callers/tests need none.
+  // Scoped request logger for the detailed routing trace. Optional so non-route
+  // callers/tests need none.
   log?: StepLogger;
 }): Promise<RoutingDecision> {
-  const { orgId, routing, messages } = args;
+  const { orgId, feature, messages } = args;
   const log = args.log ?? createLogger();
 
   // Candidate set: models whose provider the org has a key for, so we never
@@ -63,138 +79,174 @@ export async function resolveRoute(args: {
     configured.length > 0
       ? MODEL_CATALOG.filter((e) => configured.includes(e.provider))
       : MODEL_CATALOG;
-  // Defensive: a configured provider with no catalog entry (e.g. a provider
-  // added to provider_keys before its catalog models land) could empty the
+  // Defensive: a configured provider with no catalog entry could empty the
   // candidate set, and the goal-ranking reduces below assume it's non-empty.
-  // Fall back to the full catalog rather than crash on the hot path.
   if (candidates.length === 0) {
     candidates = MODEL_CATALOG;
     candidateSource = "catalog_fallback";
   }
-  log.info("routing", "Auto routing — candidate set built", {
+  const allowedProviders: ProviderId[] | null =
+    configured.length > 0 ? configured : null;
+
+  // 1. Resolve the policy: feature policy → org default → hardcoded default.
+  const policies = await getActivePolicies(orgId);
+  const featurePolicy =
+    feature !== undefined
+      ? policies.find((p) => p.feature === feature) ?? null
+      : null;
+  const defaultPolicy = policies.find((p) => p.is_default) ?? null;
+  const policy: PolicySettings = featurePolicy ?? defaultPolicy ?? HARDCODED_DEFAULT;
+  const policySource: PolicySource = featurePolicy
+    ? "feature"
+    : defaultPolicy
+      ? "default"
+      : "hardcoded";
+
+  log.info("routing", "Auto routing — policy resolved", {
     candidates: candidates.length,
     source: candidateSource,
     configuredProviders: configured.join(",") || "none",
+    feature: feature ?? null,
+    policy: policySource,
+    goal: policy.goal,
   });
 
-  // 1. Org routing rules (explicit business rules win over goals).
-  const rules = await getActiveRoutingRules(orgId);
-  // Only the prompt_tokens rules need the token estimate; skip the (potentially
-  // large) JSON.stringify when no active rule reads it.
-  const needsTokens = rules.some((r) => r.condition.field === "prompt_tokens");
-  const promptTokens = needsTokens ? estimatePromptTokens(messages) : 0;
-  log.info("routing", "Evaluating org routing rules", {
-    rules: rules.length,
-    task: routing.task ?? null,
-    promptTokens: needsTokens ? promptTokens : null,
-  });
-  const ruleDecision = matchRule(
-    rules,
-    {
-      task: routing.task,
+  // 2. Required Capabilities — hard filter. Fail open if it empties the set so a
+  // misconfigured policy degrades to goal ranking instead of erroring.
+  const required = policy.required_capabilities ?? [];
+  if (required.length > 0) {
+    const capable = candidates.filter((e) => hasCapabilities(e, required));
+    if (capable.length === 0) {
+      log.warn("routing", "No candidate meets required capabilities — ignoring filter", {
+        required: required.join(","),
+        candidates: candidates.length,
+      });
+    } else {
+      candidates = capable;
+    }
+  }
+
+  // 3. Input-Token rule — pin a specific model when the estimated prompt size
+  // matches (overrides goal ranking). Only estimate tokens when a rule exists.
+  if (policy.input_token) {
+    const promptTokens = estimatePromptTokens(messages);
+    const pin = matchInputTokenRule(policy.input_token, promptTokens, allowedProviders, log);
+    log.info("routing", "Evaluating input-token rule", {
+      operator: policy.input_token.operator,
+      threshold: policy.input_token.value,
       promptTokens,
-      // Only let a rule resolve to a provider the org can actually call — mirrors
-      // the candidate filter above. null = org has no keys (or none in catalog),
-      // so don't filter; the missing-key preflight surfaces downstream as before.
-      allowedProviders: configured.length > 0 ? configured : null,
-    },
+      matched: pin !== null,
+    });
+    if (pin) {
+      log.info("routing", "Resolved by input-token rule", {
+        provider: pin.provider,
+        model: pin.model,
+      });
+      return pin;
+    }
+  }
+
+  // 4. Soft preference narrowing — Preferred Providers, then Preferred Models.
+  // Each applies only when it leaves at least one candidate, else it's ignored.
+  candidates = narrowByPreference(
+    candidates,
+    (e) => (policy.preferred_providers ?? []).includes(e.provider),
+    policy.preferred_providers ?? [],
+    "preferred providers",
     log,
   );
-  if (ruleDecision) {
-    log.info("routing", "Resolved by org rule", {
-      provider: ruleDecision.provider,
-      model: ruleDecision.model,
-      reason: ruleDecision.reason,
-    });
-    return ruleDecision;
-  }
+  candidates = narrowByPreference(
+    candidates,
+    (e) => (policy.preferred_models ?? []).includes(e.model),
+    policy.preferred_models ?? [],
+    "preferred models",
+    log,
+  );
 
-  // 2. Request routing goal (validated; unknown/absent → system default).
-  const goal: RoutingGoal = isRoutingGoal(routing.goal) ? routing.goal : DEFAULT_GOAL;
-  const isDefault = !isRoutingGoal(routing.goal);
-  log.info("routing", "No rule matched — applying goal", {
-    goal,
-    requestedGoal: typeof routing.goal === "string" ? routing.goal : null,
-    systemDefault: isDefault,
+  // 5. Rank survivors by the policy goal.
+  const isHardcoded = policySource === "hardcoded";
+  log.info("routing", "Ranking by goal", {
+    goal: policy.goal,
+    candidates: candidates.length,
+    policy: policySource,
   });
-
-  return pickByGoal(candidates, goal, isDefault, log);
+  return pickByGoal(candidates, policy.goal, isHardcoded, log);
 }
 
-function isRoutingGoal(v: unknown): v is RoutingGoal {
-  return typeof v === "string" && (ROUTING_GOALS as readonly string[]).includes(v);
+// The subset of a policy the engine reads — satisfied by both a DB policy row
+// and the HARDCODED_DEFAULT.
+type PolicySettings = Pick<
+  FeatureRoutingPolicy,
+  | "goal"
+  | "required_capabilities"
+  | "preferred_providers"
+  | "preferred_models"
+  | "input_token"
+>;
+
+type PolicySource = "feature" | "default" | "hardcoded";
+
+// Narrow candidates to those matching a preference list, but only when the list
+// is non-empty AND the narrowing keeps at least one candidate. Otherwise the
+// preference is treated as a soft hint and ignored (matches V1's fail-open).
+function narrowByPreference(
+  candidates: CatalogEntry[],
+  matches: (e: CatalogEntry) => boolean,
+  list: readonly unknown[],
+  label: string,
+  log: StepLogger,
+): CatalogEntry[] {
+  if (list.length === 0) return candidates;
+  const narrowed = candidates.filter(matches);
+  if (narrowed.length === 0) {
+    log.info("routing", `No candidate matched ${label} — preference ignored`, {
+      candidates: candidates.length,
+    });
+    return candidates;
+  }
+  return narrowed;
 }
 
-// Evaluate rules newest-first; return the first whose condition matches AND
-// whose action model exists in the catalog (a stale/typo'd model is skipped so a
-// bad rule can't break routing — the next rule or the goal path then applies).
-function matchRule(
-  rules: RoutingRule[],
-  ctx: {
-    task?: string;
-    promptTokens: number;
-    allowedProviders: ProviderId[] | null;
-  },
+// Evaluate the policy's Input-Token rule. Returns a pinned decision when the
+// estimate matches the operator/threshold AND the action model exists in the
+// catalog and resolves to a configured provider; else null (fall through to
+// goal ranking). Mirrors the V1 prompt_tokens rule + stale-rule skipping.
+function matchInputTokenRule(
+  rule: PolicyInputTokenRule,
+  promptTokens: number,
+  allowedProviders: ProviderId[] | null,
   log: StepLogger,
 ): RoutingDecision | null {
-  for (const rule of rules) {
-    if (!conditionMatches(rule.condition, ctx)) continue;
+  if (!compareTokens(promptTokens, rule.operator, rule.value)) return null;
 
-    const { model, provider } = rule.action;
-    const entry = provider
-      ? getCatalogEntry(provider, model)
-      : MODEL_CATALOG.find((e) => e.model === model);
-    if (!entry) {
-      // A matched rule pointing at a stale/typo'd model is skipped so a bad
-      // rule can't break routing — surface why it was ignored.
-      log.warn("routing", "Rule matched but skipped — model not in catalog", {
-        condition: `${rule.condition.field} ${rule.condition.operator} ${rule.condition.value}`,
-        model: provider ? `${provider}/${model}` : model,
-      });
-      continue;
-    }
-
-    // Skip a rule resolving to a provider the org has no key for, so a stale
-    // rule degrades to goal routing instead of hard-failing the request with a
-    // missing-key 400 (mirrors the goal-path candidate filter).
-    if (ctx.allowedProviders && !ctx.allowedProviders.includes(entry.provider)) {
-      log.warn("routing", "Rule matched but skipped — provider not configured", {
-        condition: `${rule.condition.field} ${rule.condition.operator} ${rule.condition.value}`,
-        provider: entry.provider,
-        model: entry.model,
-      });
-      continue;
-    }
-
-    log.info("routing", "Routing rule condition matched", {
-      condition: `${rule.condition.field} ${rule.condition.operator} ${rule.condition.value}`,
+  const { model, provider } = rule.action;
+  const entry = provider
+    ? getCatalogEntry(provider, model)
+    : MODEL_CATALOG.find((e) => e.model === model);
+  if (!entry) {
+    log.warn("routing", "Input-token rule matched but skipped — model not in catalog", {
+      model: provider ? `${provider}/${model}` : model,
     });
-    return {
+    return null;
+  }
+  if (allowedProviders && !allowedProviders.includes(entry.provider)) {
+    log.warn("routing", "Input-token rule matched but skipped — provider not configured", {
       provider: entry.provider,
       model: entry.model,
-      goal: "rule",
-      reason: `matched rule: ${rule.condition.field} ${rule.condition.operator} ${rule.condition.value}`,
-    };
+    });
+    return null;
   }
-  return null;
+  return {
+    provider: entry.provider,
+    model: entry.model,
+    goal: "input_token",
+    reason: `matched input-token rule: prompt_tokens ${rule.operator} ${rule.value}`,
+  };
 }
 
-function conditionMatches(
-  condition: RoutingRule["condition"],
-  ctx: { task?: string; promptTokens: number },
-): boolean {
-  if (condition.field === "task") {
-    // Task is client-supplied; a task rule only fires when a task is provided.
-    // Only equality is meaningful for a string label.
-    if (ctx.task === undefined) return false;
-    return condition.operator === "eq" && ctx.task === String(condition.value);
-  }
-
-  // prompt_tokens — numeric comparison against the estimated prompt size.
-  const target = Number(condition.value);
+function compareTokens(actual: number, operator: PolicyInputTokenRule["operator"], target: number): boolean {
   if (!Number.isFinite(target)) return false;
-  const actual = ctx.promptTokens;
-  switch (condition.operator) {
+  switch (operator) {
     case "eq":
       return actual === target;
     case "gt":

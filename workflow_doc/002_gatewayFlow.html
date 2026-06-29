@@ -170,7 +170,7 @@ AI Gateway
    │
    │ 3. Safety guardrails + budget check
    │
-   │ 4. Intelligent routing (rules → goal)
+   │ 4. Intelligent routing (feature policy → default policy)
    │
    │ 5. Load Org's Provider Key
    │
@@ -206,7 +206,7 @@ Your App</pre>
   │
   ▼
 2. PREPARE REQUEST
-   Mint requestId, strip gateway-only fields (routing, retry, timeout, metadata)
+   Mint requestId, strip gateway-only fields (retry, timeout, metadata)
    Load org config in background (guardrails, budget, log payloads)
   │
   ▼
@@ -222,7 +222,7 @@ Your App</pre>
   ▼
 5. INTELLIGENT ROUTING
    Only when model: "auto" (skipped if budget already pinned a model)
-   → match org rule by task, else pick by goal
+   → load feature policy by metadata.feature, else default policy
   │
   ▼
 6. CALL PROVIDER (retry + fallback)
@@ -306,13 +306,13 @@ Budget check (monthly spend vs limit)
     <p>Send <code>model: "auto"</code> and the gateway picks the provider and model for you. Skipped if budget fallback already pinned a model, or if you sent a concrete model name.</p>
     <pre><code>{
   "model": "auto",
-  "routing": { "goal": "balanced", "task": "code_generation" },
+  "metadata": { "feature": "code_assistant" },
   "messages": [...]
 }</code></pre>
     <pre class="flow">model: "auto"
       │
-      ├─ Org rule matches task? → use that model
-      └─ No rule? → pick by goal (cheapest / fastest / best_quality / balanced)</pre>
+      ├─ metadata.feature has a policy? → use that Feature Routing Policy
+      └─ No match? → use the org Default Routing Policy</pre>
     <p>See <a href="004_intelligentRouting.html" style="color:var(--accent)">Intelligent Routing</a> for details.</p>
   </div>
 

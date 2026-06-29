@@ -15,7 +15,7 @@ const log = createLogger();
 export type EnforcementPolicy = "notify_only" | "hard_stop" | "fallback_model";
 
 // Validated shape of a budget settings write (dashboard PUT). Mirrors the Zod
-// usage in guardrails/routing-rules.
+// usage in guardrails/routing-policies.
 export const budgetConfigSchema = z
   .object({
     enabled: z.boolean(),

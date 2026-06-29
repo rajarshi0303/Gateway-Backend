@@ -1,48 +1,62 @@
 # 14 — Intelligent Routing (`model: "auto"`)
 
 Lets a client send `model: "auto"` and have the gateway pick a concrete
-provider/model automatically. Routing runs **before** the attempt/fallback
-machinery (`src/lib/fallback.ts`) and only rewrites the model — everything
-downstream (`buildAttemptList` → `executeWithFallback` → `selectAdapter`) is
-unchanged. Non-`auto` requests are completely unaffected (no extra work).
+provider/model automatically, using the org's **Feature Routing Policies**
+(Intelligent Routing V2). Routing runs **before** the attempt/fallback machinery
+(`src/lib/fallback.ts`) and only rewrites the model — everything downstream
+(`buildAttemptList` → `executeWithFallback` → `selectAdapter`) is unchanged.
+Non-`auto` requests are completely unaffected (no extra work).
 
-Code lives in `src/routing/`.
-
-## Resolution order (first match wins)
-
-```
-Org routing rules   →   Request routing.goal   →   System default (balanced)
-```
-
-An explicit org rule beats a generic goal. Example: a rule
-`task = code_generation → gpt-5.5` overrides `routing.goal = cheapest`.
+The SDK only declares **what** the request is via the `metadata.feature` tag; the
+dashboard decides **how** to route it. There is no per-request routing goal/task
+envelope anymore. Code lives in `src/routing/`.
 
 ## Request shape
 
 ```jsonc
-{
-  "model": "auto",
-  "routing": {
-    "goal": "cheapest",          // cheapest | fastest | best_quality | balanced
-    "task": "code_generation"    // optional, client-supplied; only used to match rules
-  }
-}
+{ "model": "auto", "metadata": { "feature": "chat" } }   // load the "chat" policy
+{ "model": "auto" }                                       // load the Default policy
 ```
 
-The `routing` envelope is stripped from the body before it's forwarded upstream
-(`extractRoutingConfig`, mirroring `extractReliabilityConfig`) — providers never
-see it. `task` is **client-supplied**; the gateway never classifies prompts.
+`metadata.feature` is one of the gateway's supported metadata keys
+(`pickMetadata` in `src/routes/proxy-shared.ts`); it's read for routing and
+persisted to `request_logs.metadata`, then stripped before the body is forwarded
+upstream. There is no `routing` envelope.
+
+## Resolution
+
+```
+model: "auto"
+  → feature policy for metadata.feature   (if one exists)
+  → else the org Default Routing Policy
+  → else a hardcoded balanced default
+```
+
+Once a policy is chosen, the engine resolves a model from it:
+
+1. **Candidate set** = catalog entries whose provider the org has a key for.
+2. **Required Capabilities** — hard filter; a candidate must support every
+   listed capability. Fails open (filter ignored) if it would empty the set.
+3. **Input-Token rule** — if present and the estimated prompt size matches,
+   pin its model (overrides goal). Skipped if the model isn't in the catalog or
+   its provider isn't configured.
+4. **Preferred Providers, then Preferred Models** — soft preference; narrows the
+   candidates when at least one is viable, otherwise ignored.
+5. **Goal** — rank the survivors: `cheapest` = min cost, `fastest` = min latency,
+   `best_quality` = max quality, `balanced` = equal-weight normalized blend.
 
 ## Model catalog — `src/routing/catalog.ts`
 
 The single source of truth for routing metadata. One `CatalogEntry` per routable
 model: `provider`, `model`, `avgLatencyMs`, `qualityScore` (0–100),
-`contextWindow`, `capabilities` (reasoning/coding/vision/tools).
+`contextWindow`, `capabilities` (reasoning/coding/vision/tools). Also exports
+`ROUTING_GOALS`/`RoutingGoal`, `CAPABILITY_KEYS`/`CapabilityKey`, and
+`hasCapabilities(entry, required)`.
 
 - **Cost is not stored here.** `costScorePer1K(entry)` reads the billing table
-  (`calculateCostUsd` in `src/lib/pricing.ts`) with a fixed 1K-in/1K-out
-  reference mix, so routing and billing can't drift. A model with no price has a
-  null cost score and is skipped by cost-sensitive goals.
+  (`src/lib/pricing.ts`) with a fixed 1K-in/1K-out reference mix, so routing and
+  billing can't drift. A model with no price has a null cost score and is skipped
+  by cost-sensitive goals.
 - `model` MUST match a `pricing.ts` key AND be claimed by the provider's
   `adapter.resolveModel()`, or routing to it fails downstream.
 - `avgLatencyMs` / `qualityScore` are hand-curated, used only for relative
@@ -53,50 +67,43 @@ routing-logic change.
 
 ## Engine — `src/routing/engine.ts`
 
-`resolveRoute({ orgId, routing, messages })` returns
-`{ provider, model, goal, reason }`:
+`resolveRoute({ orgId, feature?, messages })` returns
+`{ provider, model, goal, reason }`. It loads the active policy set via
+`getActivePolicies(orgId)` (cached 60s) and derives the feature policy / default
+policy from it, then runs the resolution above. `goal` carries the policy goal,
+or `"input_token"` when the token rule pinned the model.
 
-1. **Candidate set** = catalog entries whose provider the org has a key for
-   (`getConfiguredProviders`, cached 60s). If the org has no keys, falls back to
-   the full catalog so the normal missing-key preflight still surfaces.
-2. **Rules** — `getActiveRoutingRules(orgId)` (cached 60s) evaluated newest-first
-   (by `created_at`); first rule whose condition matches AND whose action model is in the
-   catalog AND whose provider the org has a key for wins → `goal: "rule"`. A rule
-   resolving to an unconfigured provider is skipped, so it degrades to goal
-   routing rather than hard-failing the request with a missing-key 400.
-3. **Goal** — validated `routing.goal`; rank candidates:
-   `cheapest` = min cost, `fastest` = min latency, `best_quality` = max quality,
-   `balanced` = equal-weight normalized blend of all three.
-4. **Default** — `balanced`.
-
-The engine's dependencies fail open (DB blip → empty rules/providers), so it
+The engine's dependencies fail open (DB blip → empty policy set → hardcoded
+balanced default; capability filter that empties the set is ignored), so it
 doesn't throw on the hot path.
 
 `estimatePromptTokens` (`src/routing/estimate-tokens.ts`) is a coarse `~chars/4`
-heuristic — good enough for a `prompt_tokens` rule threshold, **not** for billing.
-It's computed lazily: only when at least one active rule has a `prompt_tokens`
-condition, so a typical `auto` request never pays the `JSON.stringify` cost.
+heuristic — good enough for an input-token threshold, **not** for billing. It's
+computed lazily: only when the resolved policy has an input-token rule, so a
+typical `auto` request never pays the `JSON.stringify` cost.
 
-## Routing rules — `routing_rules` table
+## Feature routing policies — `feature_routing_policies` table
 
-Org-wide, stored via `src/services/routing-rules.service.ts`, CRUD'd through
-`/routing-rules` (`src/routes/routing-rules.route.ts`, `requireOrg` + Zod,
-mirrors `/provider-keys`).
+Org-wide, stored via `src/services/feature-policies.service.ts`, CRUD'd through
+`/routing-policies` (`src/routes/routing-policies.route.ts`, `requireOrg` + Zod).
+**Exactly one policy per feature**, plus one Default Routing Policy per org.
 
-- `condition` (jsonb): `{ field: "task" | "prompt_tokens", operator: "eq"|"gt"|"gte"|"lt"|"lte", value }`
-  (task uses `eq` only and only fires when a task is supplied).
-- `action` (jsonb): `{ model, provider? }` — `model` must exist in the catalog
-  (validated at create time); `provider` is derived from the catalog if omitted.
-  When `provider` is supplied, the `(provider, model)` pair must exist in the
-  catalog (rejected at create time), so a mismatched pair can't be saved as a
-  rule that silently never matches.
-- `enabled`. Rules are evaluated newest-first (by `created_at`); the most
-  recently created matching rule wins.
-- A rule whose model isn't in the catalog is skipped at evaluation time so a
-  stale/typo'd rule can't break routing.
+- `feature` (text, null on the default policy) / `is_default` (boolean). DB
+  unique indexes enforce one policy per `(org, feature)` and one default per org;
+  the route maps a unique violation to **409**.
+- `goal` — `cheapest` | `fastest` | `best_quality` | `balanced`.
+- `required_capabilities` (jsonb array) — subset of `reasoning`/`coding`/`vision`/`tools`.
+- `preferred_providers` (jsonb array) / `preferred_models` (jsonb array of catalog
+  model names, validated at create time).
+- `input_token` (jsonb, nullable): `{ operator: "eq"|"gt"|"gte"|"lt"|"lte", value,
+  action: { model, provider? } }` — the migrated Input-Token routing. `model`
+  must exist in the catalog; when `provider` is supplied the `(provider, model)`
+  pair must exist (rejected at create time).
+- `enabled`.
 
-`GET /routing-rules/catalog` (read-only, `requireOrg`) exposes the model catalog
-+ relative cost score so the dashboard can populate the "route to" dropdown.
+`GET /routing-policies/catalog` (read-only, `requireOrg`) exposes the model
+catalog + relative cost score so the dashboard can populate the preferred-model
+and input-token pickers.
 
 ## Observability
 
@@ -105,15 +112,17 @@ Every `request_logs` row carries the routing decision (see
 
 - `requested_model` — what the caller asked for (`"auto"`, or the concrete model).
 - `provider` / `model` — the **resolved** provider/model (existing columns).
-- `routing_goal` — `"rule"` when a rule matched, else the applied goal.
-- `routing_reason` — human-readable explanation (e.g. `cheapest model at $0.0012/1K reference tokens`).
+- `routing_goal` — the applied policy goal, or `"input_token"` when the token
+  rule pinned the model.
+- `routing_reason` — human-readable explanation (e.g. `highest quality score (96)`).
 
-These are null on non-`auto` requests.
+These are null on non-`auto` requests. The request's `feature` is captured in the
+existing `request_logs.metadata`.
 
 ## Routing decision in the response
 
-For `model: "auto"` the same decision is also returned to the caller in the response
-(no extra round-trip), so clients/the Playground can show what routing picked:
+For `model: "auto"` the same decision is also returned to the caller (no extra
+round-trip), so clients/the Playground can show what routing picked:
 
 - **Non-streaming** — a top-level `routing` object on the chat-completion JSON.
 - **Streaming** — a `routing` object inside the `gateway_metadata` SSE event (see
@@ -122,29 +131,29 @@ For `model: "auto"` the same decision is also returned to the caller in the resp
 ```jsonc
 "routing": {
   "requested_model": "auto",
-  "resolved_provider": "openai",
-  "resolved_model": "gpt-4o-mini",
-  "goal": "balanced",          // "rule" when a rule matched
-  "reason": "system default (balanced): best cost/speed/quality tradeoff (...)"
+  "resolved_provider": "anthropic",
+  "resolved_model": "claude-opus-4-8",
+  "goal": "best_quality",        // or "input_token" when a token rule pinned it
+  "reason": "highest quality score (96)"
 }
 ```
 
-`resolved_provider`/`resolved_model` reflect the **routing decision** (independent of any
-later fallback). The field is omitted entirely for non-`auto` requests.
+`resolved_provider`/`resolved_model` reflect the **routing decision** (independent
+of any later fallback). The field is omitted entirely for non-`auto` requests.
 
-## Logging (control-plane `/routing-rules`)
+## Logging (control-plane `/routing-policies`)
 
 Dashboard CRUD logs **mutations only** (see [18-logging.md](18-logging.md)):
 
 | Event | Step | Level | Fields |
 |---|---|---|---|
-| Rule created | `[routing]` | INFO | `ruleId`, `userId` |
-| Rule deleted | `[routing]` | INFO | `ruleId`, `userId` |
+| Policy created | `[routing]` | INFO | `policyId`, `feature`, `isDefault`, `userId` |
+| Policy updated | `[routing]` | INFO | `policyId`, `feature`, `isDefault`, `userId` |
+| Policy deleted | `[routing]` | INFO | `policyId`, `userId` |
 
-List/catalog reads and expected 4xx responses are omitted. Rule conditions and
-actions are not logged (may contain org-specific task labels).
+List/catalog reads and expected 4xx responses are omitted.
 
-At inference time (`model: "auto"`), the engine emits the full `[routing]`
-trace documented in [18-logging.md](18-logging.md). A DB read
-failure on the hot path logs `[routing] ERROR Failed to read active routing rules`
-(fails open to goal routing).
+At inference time (`model: "auto"`), the engine emits the full `[routing]` trace
+documented in [18-logging.md](18-logging.md). A DB read failure on the hot path
+logs `[routing] ERROR Failed to read active routing policies` (fails open to the
+hardcoded balanced default).
