@@ -29,13 +29,11 @@ as `requested_model` / `routing_goal` / `routing_reason`. Any other model skips
 routing entirely.
 
 ### Guardrails (org safety / usage controls)
-When the org has guardrails enabled, three phases run inside this route:
+When the org has guardrails enabled, two phases run inside this route:
 **Safety** after envelope extraction (before routing) — PII, prompt-injection,
-keyword blocking, max input tokens; **Usage** after the attempt list is built
-(provider/model resolved) — max cost per request; **Output** before `res.json`
-(non-streaming: mask/block) and after stream completion (streaming: detect-only).
-A block returns `403 guardrail_blocked` (safety) or `400 guardrail_limit_exceeded`
-(usage). `getActiveGuardrails` is 60s-cached and returns `null` when disabled, so
+keyword blocking, max input tokens; **Output** before `res.json` (non-streaming: mask/block) and after stream
+completion (streaming: detect-only). A block returns `403 guardrail_blocked`
+(safety policy) or `400 guardrail_limit_exceeded` (token limit). `getActiveGuardrails` is 60s-cached and returns `null` when disabled, so
 the engine is skipped entirely (zero overhead). Full design in
 [15-guardrails.md](15-guardrails.md).
 
@@ -103,7 +101,6 @@ Per-request trace via `x-gateway-request-id` and `[request]` terminal lines (see
 [18-logging.md](18-logging.md)). Happy-path guardrails and under-budget checks are
 silent; log only on violations, blocks, masks, and over-budget enforcement.
 `model:"auto"` emits the full `[routing]` engine trace plus `[routing] Selected route`.
-Cost-aware routing logs only when a swap search runs (`cost-aware.ts`).
 
 ---
 

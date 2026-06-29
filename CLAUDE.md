@@ -164,6 +164,7 @@ user-visible behavior they describe. Match the change to its workflow doc:
 
 - feature catalog / capabilities overview → `workflow_doc/001_backendFeatures.html`
 - request lifecycle, streaming, `/openai` proxy flow → `workflow_doc/002_gatewayFlow.html`
+  (see **002_gatewayFlow.html** below)
 - guardrails engine → `workflow_doc/003_guardrailsEngine.html`
 - intelligent routing → `workflow_doc/004_intelligentRouting.html`
 - retry / fallback / reliability → `workflow_doc/005_reliabilityEngine.html`
@@ -189,6 +190,45 @@ Update rules (apply to whichever file(s) are affected):
 
 Match each file's existing markup and nav structure rather than introducing new
 components. If a workflow doc contradicts the code, the code wins; fix the HTML.
+
+#### `workflow_doc/002_gatewayFlow.html`
+
+The canonical **at-a-glance** guide for `POST /openai/v1/chat/completions`.
+Source of truth: `src/routes/openai-proxy.route.ts`. Scope is chat completions
+only — Responses API details live in `011_responsesApi.html`.
+
+**What it contains** (keep `nav.page-toc` in sync if sections move):
+
+| Section | Purpose |
+|---|---|
+| In One Sentence | One-paragraph summary of the full proxy path |
+| High-Level Flow | 8-step skim diagram |
+| Complete Request Flow | Authoritative 8-step diagram **and** matching step-by-step detail |
+| Anthropic Routing | OpenAI ↔ Anthropic translation when Claude is selected |
+| Streaming | Passthrough vs translate SSE, `gateway_metadata` event |
+
+The 8 steps in the main diagram must stay aligned with step-by-step detail:
+
+1. Authenticate (`requireGatewayAuth` → `req.gateway`)
+2. Prepare request (requestId, strip gateway-only fields, background config loads)
+3. Safety guardrails (block / mask)
+4. Budget check (`hard_stop`, `fallback_model` → skip routing, `notify_only`)
+5. Intelligent routing (`model: "auto"` only — rules by task, else goal)
+6. Call provider (load key, preflight 400, retry + fallback)
+7. Return response (output guardrails, cost injection, forward to client)
+8. Log in background (response first, then `request_logs`)
+
+**When to update** (same change as the code):
+
+- Any new, removed, or reordered phase in `openai-proxy.route.ts`
+- Auth, guardrails, budget, routing, retry/fallback, streaming, cost, or logging behavior
+- New status codes, skip conditions (e.g. budget pins model → skip routing), or gateway-only body fields
+
+**How to update:**
+
+- Edit the main `pre.flow` diagram and the matching step-by-step blocks together — same 8 steps, same order.
+- Keep prose short; link to `003_`, `004_`, `005_`, `012_` for engine depth — don't duplicate those docs here.
+- Preserve the invariant callout: client gets the response before any DB write.
 
 ### Keep tests in sync
 

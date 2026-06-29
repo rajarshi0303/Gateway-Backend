@@ -199,15 +199,13 @@ export const SUPPORTED_METADATA_KEYS = ["env", "feature", "customer_user_id"] as
 
 // Map a blocking guardrail violation to an HTTP error response. Safety/policy
 // blocks (PII, prompt-injection, keyword) → 403; usage-limit blocks (max input
-// tokens, max cost) → 400. Reuses the gateway's standard error envelope. The
-// violation `reason` is already redacted, so it's safe to surface.
+// tokens) → 400. Reuses the gateway's standard error envelope. The violation
+// `reason` is already redacted, so it's safe to surface.
 export function guardrailBlockResponse(v: Violation): {
   status: number;
   body: { error: { message: string; type: string; code: string } };
 } {
-  const isLimit =
-    v.guardrailType === "max_input_tokens" ||
-    v.guardrailType === "max_cost_per_request";
+  const isLimit = v.guardrailType === "max_input_tokens";
   return {
     status: isLimit ? 400 : 403,
     body: {

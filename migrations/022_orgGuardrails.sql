@@ -13,7 +13,6 @@
 --     prompt_injection:   { action: "warn"|"block" }
 --     keyword_blocking:   { action: "warn"|"block", keywords: string[] }
 --     max_input_tokens:   { limit: number }            -- safety phase, pre-routing
---     max_cost_per_request: { limit_usd: number }      -- usage phase, post-routing
 -- =========================================
 create table if not exists public.org_guardrails (
   clerk_org_id    text        primary key references public.organizations(clerk_org_id) on delete cascade,

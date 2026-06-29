@@ -134,13 +134,9 @@
   <nav class="page-toc" aria-label="Page contents">
     <a href="#summary">In One Sentence</a>
     <a href="#high-level">High-Level Flow</a>
-    <a href="#complete-flow">Complete Flow (8 Steps)</a>
-    <a href="#full-sequence">Full Sequence</a>
-    <a href="#decision-flow">Decision Flow</a>
-    <a href="#keys">Keys Setup</a>
+    <a href="#request-flow">Complete Request Flow</a>
     <a href="#anthropic">Anthropic Routing</a>
     <a href="#streaming">Streaming</a>
-    <a href="#other">Other Endpoints</a>
   </nav>
 </div>
 
@@ -151,46 +147,106 @@
   <h2>In One Sentence</h2>
   <div class="summary">
     Your AI Gateway acts as an <strong>OpenAI-compatible proxy</strong> that authenticates the
-    organization using an <code>ag_live_*</code> key, securely loads that organization's provider key,
-    forwards the request to OpenAI (or Anthropic), applies retry/reliability logic, logs usage and
-    cost, and returns an OpenAI-compatible response back to the user's application.
+    organization (<code>ag_live_*</code> key or Clerk session), runs safety guardrails and budget
+    checks, optionally resolves <code>model: "auto"</code> via intelligent routing, securely loads
+    the org's provider key, calls OpenAI or Anthropic with retry/fallback, applies output guardrails,
+    injects cost into the response, and logs usage in the background — all before the client waits
+    on anything beyond the AI call itself.
   </div>
 </section>
 
 <!-- HIGH LEVEL -->
 <section id="high-level">
   <h2>High-Level Flow</h2>
-  <p>The entire backend in 7 steps:</p>
+  <p>The entire backend in 8 steps:</p>
 
   <pre class="flow">Your App
    │
-   │ 1. Request + ag_live API Key
+   │ 1. Request + ag_live API Key (or Clerk session)
    ▼
 AI Gateway
    │
-   │ 2. Identify Organization
+   │ 2. Authenticate → identify Organization
    │
-   │ 3. Find Provider (OpenAI or Anthropic)
+   │ 3. Safety guardrails + budget check
    │
-   │ 4. Load Org's Provider Key
+   │ 4. Intelligent routing (rules → goal)
    │
-   │ 5. Call Provider
+   │ 5. Load Org's Provider Key
+   │
+   │ 6. Call Provider (retry + fallback)
    ▼
 OpenAI / Anthropic
    │
-   │ 6. Response
+   │ 7. Response + output guardrails + cost
    ▼
 AI Gateway
    │
-   │ 7. Log Usage &amp; Cost (background)
+   │ 8. Log Usage &amp; Cost (background)
    ▼
 Your App</pre>
 </section>
 
-<!-- COMPLETE 8 STEP FLOW -->
-<section id="complete-flow">
-  <h2>Complete Backend Request Flow (<code>POST /v1/chat/completions</code>)</h2>
-  <p>Walk through every step for a typical OpenAI chat request.</p>
+<!-- COMPLETE REQUEST FLOW -->
+<section id="request-flow">
+  <h2>Complete Request Flow</h2>
+  <p>
+    Every <code>POST /openai/v1/chat/completions</code> request follows this path.
+    Deep dives: <a href="003_guardrailsEngine.html" style="color:var(--accent)">Guardrails</a>,
+    <a href="004_intelligentRouting.html" style="color:var(--accent)">Routing</a>,
+    <a href="005_reliabilityEngine.html" style="color:var(--accent)">Reliability</a>,
+    <a href="012_monitorRuntimeLogging.html" style="color:var(--accent)">Logging</a>.
+  </p>
+
+  <pre class="flow">Your App
+  │
+  ▼
+1. AUTHENTICATE
+   ag_live_* key or Clerk session → req.gateway { orgId }
+  │
+  ▼
+2. PREPARE REQUEST
+   Mint requestId, strip gateway-only fields (routing, retry, timeout, metadata)
+   Load org config in background (guardrails, budget, log payloads)
+  │
+  ▼
+3. SAFETY GUARDRAILS
+   Block? → return 403/400
+   Mask?  → redact body, continue
+  │
+  ▼
+4. BUDGET CHECK
+   Over limit + hard_stop?       → return 403
+   Over limit + fallback_model?  → pin cheaper model → skip step 5
+  │
+  ▼
+5. INTELLIGENT ROUTING
+   Only when model: "auto" (skipped if budget already pinned a model)
+   → match org rule by task, else pick by goal
+  │
+  ▼
+6. CALL PROVIDER (retry + fallback)
+   Load &amp; decrypt org key → call upstream API
+   Preflight fail (missing key / bad model)? → return 400
+   Fail? → retry same provider → try next fallback provider
+  │
+  ▼
+7. RETURN RESPONSE
+   Output guardrails → inject cost → forward to app
+   (streaming: passthrough or translate + gateway_metadata event)
+  │
+  ▼
+8. LOG IN BACKGROUND
+   Save tokens, cost, latency to request_logs (never blocks the response)
+  │
+  ▼
+Your App</pre>
+
+  <div class="callout warn">
+    <strong>Key rule:</strong> The client always gets the response before any database write starts.
+  </div>
+
+  <h3>Step-by-step detail</h3>
 
   <!-- STEP 1 -->
   <div class="step" id="step1">
@@ -214,17 +270,18 @@ const response = await client.chat.completions.create({
   <div class="step" id="step2">
     <span class="step-num">Step 2</span>
     <h3>Gateway Authenticates</h3>
-    <p>Gateway receives the request with the gateway key in the header:</p>
+    <p>Gateway receives the request with a gateway key or Clerk session cookie:</p>
     <pre><code>POST /openai/v1/chat/completions
 Authorization: Bearer ag_live_xxx</code></pre>
-    <p>It looks up the key and finds the organization:</p>
-    <pre class="flow">ag_live_xxx
+    <p><code>requireGatewayAuth</code> accepts either:</p>
+    <ul>
+      <li><strong>Gateway API key</strong> (<code>ag_live_*</code>) — hashed and looked up in <code>gateway_api_keys</code></li>
+      <li><strong>Clerk session</strong> — dashboard users calling <code>/openai</code> while logged in</li>
+    </ul>
+    <pre class="flow">ag_live_xxx  OR  Clerk session
       │
       ▼
-gateway_api_keys table
-      │
-      ▼
-organization_id
+req.gateway { orgId, userId, authType }
 
 → Gateway now knows: "This request belongs to Org A"</pre>
   </div>
@@ -232,23 +289,36 @@ organization_id
   <!-- STEP 3 -->
   <div class="step" id="step3">
     <span class="step-num">Step 3</span>
-    <h3>Route Model</h3>
-    <p>User sends a model name. Gateway picks the provider automatically:</p>
-    <pre><code>{ "model": "gpt-4o-mini" }</code></pre>
-    <pre class="flow">gpt-4o-mini
-     │
-     ▼
-Model name check:
-  gpt-*     →  OpenAI
-  claude-*  →  Anthropic
-     │
-     ▼
-OpenAI Provider</pre>
+    <h3>Guardrails &amp; Budget</h3>
+    <p>Before any provider call, the gateway enforces org policies:</p>
+    <pre class="flow">Safety guardrails (PII, injection, keywords, token limit)
+      │ block → 403/400 + return
+      ▼
+Budget check (monthly spend vs limit)
+      │ hard_stop → 403 + return
+      │ fallback_model → pin cheaper model, skip routing</pre>
   </div>
 
   <!-- STEP 4 -->
   <div class="step" id="step4">
     <span class="step-num">Step 4</span>
+    <h3>Intelligent Routing</h3>
+    <p>Send <code>model: "auto"</code> and the gateway picks the provider and model for you. Skipped if budget fallback already pinned a model, or if you sent a concrete model name.</p>
+    <pre><code>{
+  "model": "auto",
+  "routing": { "goal": "balanced", "task": "code_generation" },
+  "messages": [...]
+}</code></pre>
+    <pre class="flow">model: "auto"
+      │
+      ├─ Org rule matches task? → use that model
+      └─ No rule? → pick by goal (cheapest / fastest / best_quality / balanced)</pre>
+    <p>See <a href="004_intelligentRouting.html" style="color:var(--accent)">Intelligent Routing</a> for details.</p>
+  </div>
+
+  <!-- STEP 5 -->
+  <div class="step" id="step5">
+    <span class="step-num">Step 5</span>
     <h3>Load Provider Key</h3>
     <p>Gateway loads the org's real provider key from the database:</p>
     <pre class="flow">organization_id
@@ -265,52 +335,49 @@ Decrypt in memory only
 → Your customer never sees this key.</pre>
   </div>
 
-  <!-- STEP 5 -->
-  <div class="step" id="step5">
-    <span class="step-num">Step 5</span>
-    <h3>Call OpenAI</h3>
-    <p>Gateway forwards the request to OpenAI using the org's decrypted key:</p>
-    <pre class="flow">AI Gateway
-   │
-   ▼
-POST https://api.openai.com/v1/chat/completions
-Authorization: Bearer sk-proj-xxx</pre>
-    <p>Gateway-only fields (<code>retry</code>, <code>timeout</code>, <code>metadata</code>) are stripped before forwarding. OpenAI only sees standard API fields.</p>
-  </div>
-
   <!-- STEP 6 -->
   <div class="step" id="step6">
     <span class="step-num">Step 6</span>
-    <h3>Retry if Needed</h3>
-    <p>If OpenAI returns a transient error, gateway retries automatically:</p>
-    <pre class="flow">OpenAI returns:  429  /  503  /  Network Error
-                        │
-                        ▼
-                   Try #1  →  fail
-                        │
-                        ▼
-                   Try #2  →  fail
-                        │
-                        ▼
-                   Try #3  →  success
+    <h3>Call Provider (Retry &amp; Fallback)</h3>
+    <p>Gateway forwards the request to the resolved provider using the org's decrypted key. If the call fails, it retries and may failover to another provider:</p>
+    <pre class="flow">AI Gateway
+   │
+   ▼
+Preflight fail (missing key / bad model)? → return 400
+   │
+   ▼
+POST to OpenAI or Anthropic with org provider key
+   │
+   ▼
+Provider returns 429 / 503 / network error?
+   │
+   ├─ Retry on same provider (up to maxAttempts)
+   └─ Still failing? → fallback to next provider in chain
+   │
+   ▼
+First success → forward to client
 
-→ User never sees these internal retries.</pre>
-    <p>Default: 3 attempts. Waits using <code>Retry-After</code> header or 500ms → 1.5s backoff.</p>
+→ User never sees internal retries or failovers.</pre>
+    <p>Gateway-only fields (<code>retry</code>, <code>timeout</code>, <code>metadata</code>) are stripped before forwarding. Fallback only happens <strong>before the first byte</strong> reaches the client.</p>
   </div>
 
   <!-- STEP 7 -->
   <div class="step" id="step7">
     <span class="step-num">Step 7</span>
     <h3>Return Response</h3>
-    <p>OpenAI returns the result. Gateway forwards it unchanged to your app:</p>
-    <pre class="flow">OpenAI  →  { "choices": [...], "usage": {...} }
+    <p>Provider returns the result. Gateway applies output guardrails, injects cost, and forwards to your app:</p>
+    <pre class="flow">Provider  →  { choices, usage }
+              │
+              ▼
+         Output guardrails (PII mask/block on non-streaming)
+         Inject usage.cost_usd (+ routing info if model was "auto")
               │
               ▼
          AI Gateway
               │
               ▼
          User App</pre>
-    <p>Response shape is identical to calling OpenAI directly — your SDK parses it normally.</p>
+    <p>Response shape stays OpenAI-compatible — your SDK parses it normally. Streaming responses also emit a <code>gateway_metadata</code> SSE event with cost and usage.</p>
   </div>
 
   <!-- STEP 8 -->
@@ -336,145 +403,6 @@ Stores:
   • Metadata tags
 
 → Logging never blocks or delays the response.</pre>
-  </div>
-</section>
-
-<!-- FULL SEQUENCE -->
-<section id="full-sequence">
-  <h2>Full Backend Sequence</h2>
-  <p>Everything the gateway does for one request:</p>
-
-  <pre class="flow">User App
-   │
-   │  ag_live_xxx
-   ▼
-AI Gateway
-   │
-   ├── Validate Gateway Key
-   ├── Find Organization
-   ├── Parse Request (strip gateway-only fields)
-   ├── Route Model → OpenAI
-   ├── Load OpenAI Key from DB
-   ├── Decrypt Key (in memory)
-   ├── Retry Logic (up to 3 attempts)
-   └── Call OpenAI
-            │
-            ▼
-        OpenAI
-            │
-            ▼
-       Response
-            │
-            ▼
-AI Gateway
-   │
-   ├── Forward Response to App
-   ├── Calculate Tokens
-   ├── Calculate Cost
-   └── Save Request Log (background)
-            │
-            ▼
-        User App</pre>
-</section>
-
-<!-- DECISION FLOW -->
-<section id="decision-flow">
-  <h2>Complete Decision Flow (End-to-End)</h2>
-
-  <div class="summary">
-    The full <strong>request lifecycle with every decision branch</strong> — from API-key
-    validation through the provider call, response processing, and the fire-and-forget
-    background tasks. Each <code>├─ / └─</code> is a branch the gateway takes at runtime.
-  </div>
-
-  <pre class="flow">Request
-↓
-Validate API Key / Clerk Session
-↓
-Load Organization &amp; User Context
-↓
-Parse Request &amp; Reliability Settings
-(retry, timeout)
-↓
-Load Configurations (Logging)
-↓
-Resolve Model → Provider
-↓
-Load Organization Provider Key
-↓
-Transform Request To Provider Format
-↓
-Send Provider Request
-
-↓
-Provider Response Received?
-├─ No
-│   ↓
-│   Retry Eligible?
-│   ├─ Yes → Retry
-│   │
-│   └─ No → Return Error
-│
-└─ Yes → Continue
-
-↓
-Parse Provider Response
-↓
-Extract Usage
-(tokens, cache tokens, reasoning tokens)
-↓
-Calculate Actual Cost
-↓
-Return Response To Client
-(streaming or non-streaming)
-
-↓
-Background Tasks
-├─ Log Request
-├─ Store Usage &amp; Cost
-├─ Store Rate Limit Data
-└─ Update Analytics Data Source
-
-↓
-Request Complete</pre>
-
-  <div class="callout">
-    This is the master view. The numbered <a href="#complete-flow" style="color:var(--accent)">8-step
-    walkthrough</a> expands each stage. Background tasks are fire-and-forget — they run after
-    the response is flushed and never delay the client.
-  </div>
-</section>
-
-<!-- KEYS SETUP -->
-<section id="keys">
-  <h2>Keys Setup (Before First Request)</h2>
-  <p>Two keys must exist before any AI call works. Setup happens once in the dashboard.</p>
-
-  <h3>1. Provider key — org's real OpenAI/Anthropic key</h3>
-  <pre class="flow">Dashboard admin
-      │
-      ▼
-POST /provider-keys  { provider: "openai", apiKey: "sk-proj-..." }
-      │
-      ▼
-Encrypted and stored in provider_keys table</pre>
-
-  <h3>2. Gateway key — app's credential to call the gateway</h3>
-  <pre class="flow">Dashboard admin
-      │
-      ▼
-POST /api-keys  { name: "Production" }
-      │
-      ▼
-Returns ag_live_xxx  (shown once — copy immediately)
-      │
-      ▼
-App uses it as:  Authorization: Bearer ag_live_xxx</pre>
-
-  <div class="callout">
-    <strong>Two keys, two jobs:</strong>
-    <code>ag_live_*</code> = "who is this org?" &nbsp;|&nbsp;
-    <code>sk-proj-*</code> = "call OpenAI on their behalf" (never exposed to the app).
   </div>
 </section>
 
@@ -515,7 +443,9 @@ User App  ←  SSE chunks  ←  Gateway  ←  Provider
 OpenAI:    chunks pass through unchanged
 Anthropic: chunks translated to OpenAI SSE format
 
-When stream ends → log tokens + cost in background</pre>
+When stream ends:
+  → inject gateway_metadata SSE event (cost, usage, routing)
+  → log tokens + cost in background</pre>
 
   <pre><code>{
   "model": "gpt-4o-mini",
@@ -528,42 +458,6 @@ When stream ends → log tokens + cost in background</pre>
 // data: {"choices":[{"delta":{"content":" rain"}}]}
 // ...
 // data: [DONE]</code></pre>
-</section>
-
-<!-- OTHER ENDPOINTS -->
-<section id="other">
-  <h2>Other Endpoints</h2>
-  <p>Same gateway key auth. Simpler flows than chat completions.</p>
-
-  <pre class="flow">POST /openai/v1/chat/completions   Main route — OpenAI + Anthropic, logged
-POST /openai/v1/responses          OpenAI only, logged  (see 011_responsesApi.html)
-GET  /openai/v1/models             OpenAI only, lists models, not logged
-
-Dashboard (browser login only):
-GET/POST/DELETE  /api-keys         Manage gateway keys (ag_live_)
-GET/POST/DELETE  /provider-keys    Manage provider keys (sk-...)
-GET              /me               Current org context
-GET              /health            Server + DB status
-
-Internal ops (PRICING_SYNC_SECRET bearer token, NOT a gateway key):
-POST             /internal/sync-pricing   Refresh model_pricing from the LiteLLM registry</pre>
-</section>
-
-<!-- LIMITS -->
-<section id="limits">
-  <h2>What the Gateway Does Not Do</h2>
-  <ul>
-    <li>Does not rate-limit your app (only observes provider limits)</li>
-    <li>Does not support Google/Gemini (OpenAI + Anthropic only)</li>
-    <li>Does not guarantee exact cost (estimates from the <code>model_pricing</code> table, synced from the LiteLLM registry)</li>
-  </ul>
-
-  <h3>Rules that always hold</h3>
-  <ul>
-    <li>Org identity always comes from the gateway key — never from the request body</li>
-    <li>Provider keys are never returned to your app after setup</li>
-    <li>Logging failure never breaks your AI response</li>
-  </ul>
 </section>
 
 </main>

@@ -6,18 +6,16 @@ proxied request — with **zero overhead when disabled**.
 
 ## Mental model
 
-Three phases run inside the proxy routes, ordered so each has the context it needs:
+Two phases run inside the proxy routes, ordered so each has the context it needs:
 
 ```
-request → SAFETY (pre-routing) → Intelligent Routing → USAGE (post-routing)
-        → provider call → OUTPUT (post-response) → response
+request → SAFETY (pre-routing) → Intelligent Routing → provider call
+        → OUTPUT (post-response) → response
 ```
 
 - **Safety** (`guardrails/plugins/*`, phase `safety`) — runs before routing, so it
   needs no provider/model. PII detection, prompt-injection, keyword blocking, max
   input tokens. A block here rejects the request before any provider cost.
-- **Usage** (phase `usage`) — runs after routing so cost uses the actually-selected
-  model's pricing. Max cost per request (the only usage guardrail).
 - **Output** (phase `output`) — runs after the provider response. PII only in V1.
   Non-streaming: mask/block. Streaming: **detect-only** (bytes already sent can't be
   retracted).
@@ -42,7 +40,7 @@ violation logging.
   and the service's defensive parse).
 - `guardrails/registry.ts` — `GUARDRAILS: Guardrail[]`. **Add a guardrail = add an
   entry** tagged with its phase + a `checkInput`/`checkOutput` implementation.
-- `runSafetyGuardrails` / `runUsageGuardrails` / `runOutputGuardrails` iterate the
+- `runSafetyGuardrails` / `runOutputGuardrails` iterate the
   registry filtered by phase, skip any guardrail whose config block is
   absent/`disabled`, thread the (possibly PII-masked) content/text through, and stop
   at the first guardrail that blocks.
@@ -63,32 +61,9 @@ The `config` shape (each block independent; absent or `action:"disabled"` = off)
   "pii":              { "action": "detect"|"mask"|"block", "types": ["email","phone","ssn","credit_card","ip"] },
   "prompt_injection": { "action": "warn"|"block" },
   "keyword_blocking": { "action": "warn"|"block", "keywords": ["..."] },
-  "max_input_tokens": { "limit": 20000 },
-  "max_cost_per_request": {
-    "limit_usd": 0.50,
-    "cost_aware_routing": false,        // opt-in; see below
-    "candidates": ["gpt-4o-mini", "claude-haiku-4-5"]  // optional, catalog models only
-  }
+  "max_input_tokens": { "limit": 20000 }
 }
 ```
-
-### `max_cost_per_request` & Cost-Aware Routing
-
-The guardrail estimates the request's cost **before** the provider call
-(`estimateRequestCostUsd`, `src/lib/cost-estimate.ts`) and blocks (HTTP 400) when
-it exceeds `limit_usd`. It runs in the **usage** phase (after routing resolves the
-concrete model) and **fails open** when the model isn't priced.
-
-When `cost_aware_routing: true` **and** the request used `model: "auto"`, an
-over-limit request is **not** blocked outright. Before this guardrail runs, the
-router (`src/routing/cost-aware.ts`) re-pins the **best model that still fits** under
-`limit_usd` — ranked by a weighted blend of quality, cost, and latency (not the
-absolute cheapest) — while preserving the request's capabilities
-(vision/tools/context). If a qualifying model is found, this guardrail then passes;
-if none qualifies, the selection is unchanged and the guardrail blocks exactly as
-before. `candidates` optionally constrains the eligible set (each must be a
-routing-catalog model, validated at write time); omitted → the catalog (the org's
-configured providers). See [14 — Intelligent Routing](14-routing.md#cost-aware-routing--srcroutingcost-awarets).
 
 ## Violations (`guardrail_violations` table)
 
@@ -111,7 +86,7 @@ Reuses the gateway envelope:
 
 - Safety/policy block (PII / prompt-injection / keyword) → **403**
   `{ error: { message, type: "guardrail_blocked", code: <type> } }`
-- Usage-limit block (max input tokens / max cost) → **400**
+- Token limit block (max input tokens) → **400**
   `{ error: { message, type: "guardrail_limit_exceeded", code: <type> } }`
 - Output block (non-streaming PII) → **403** `guardrail_blocked`. The provider call
   already happened, so the `request_logs` row still records `status:"ok"` + cost.
@@ -119,8 +94,8 @@ Reuses the gateway envelope:
 ## Enforcement points
 
 `routes/openai-proxy.route.ts` (chat) and `routes/openai-responses.route.ts`
-(Responses, `input` field). Safety after envelope extraction (pre-routing); Usage
-after the attempt list / model resolution (pre-call); Output before `res.json`
+(Responses, `input` field). Safety after envelope extraction (pre-routing); Output
+before `res.json`
 (non-streaming) and after stream completion (streaming, detect-only). The proxy
 generates a `requestId` (`crypto.randomUUID()`) per request to correlate violations.
 
@@ -129,9 +104,8 @@ generates a `requestId` (`crypto.randomUUID()`) per request to correlate violati
 - **Streaming output is detect-only** — true mask/block would require buffering the
   whole stream (defeats streaming).
 - **Regex PII** has lower recall on names/addresses than NER.
-- **Token/cost limits are pre-call estimates** (~4 chars/token via
-  `estimatePromptTokens`); not exact provider counts. Max cost fails open when the
-  resolved model isn't priced.
+- **Token limits are pre-call estimates** (~4 chars/token via
+  `estimatePromptTokens`); not exact provider counts.
 - Guardrail-blocked requests are recorded in `guardrail_violations`, not as
   `request_logs` rows (so request-count dashboards don't include pure blocks).
 - Subresource routes (retrieve/cancel/delete responses) carry no user input and are
@@ -148,7 +122,7 @@ Dashboard route logs **config mutations only** (see [18-logging.md](18-logging.m
 GET settings, GET violations, and expected 4xx responses are omitted. The full
 `config` jsonb is **never** logged (may contain keywords and limits).
 
-At inference time, the proxy routes emit `[guardrail]` safety/usage/output lines
+At inference time, the proxy routes emit `[guardrail]` safety/output lines
 (documented in [18-logging.md](18-logging.md)). Hot-path read failures log
 `[guardrail] ERROR` in `guardrails.service.ts` (fails open). Violation rows are
 persisted to `guardrail_violations`; persistence failures log

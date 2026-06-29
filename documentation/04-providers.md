@@ -78,8 +78,6 @@ Auth via `x-api-key` + required `anthropic-version: 2023-06-01`.
 - `max_tokens` resolved from the caller's `max_tokens` **or** `max_completion_tokens`
   (OpenAI's current Chat Completions field), preferring `max_tokens`; **defaulted to
   4096** when neither is a positive number (Anthropic requires it; OpenAI doesn't).
-  Same precedence as `requestedMaxOutputTokens` in `src/lib/cost-estimate.ts`, so the
-  cost guardrail's estimate matches the cap actually sent upstream.
 - `temperature` clamped to `[0,1]` (OpenAI allows `[0,2]`).
 - `response_format: json_object/json_schema` has no native equivalent →
   best-effort system-prompt instruction appended.

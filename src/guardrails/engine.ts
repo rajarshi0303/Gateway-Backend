@@ -1,10 +1,8 @@
 import { GUARDRAILS } from "./registry";
 import type {
   GuardrailConfig,
-  GuardrailPhase,
   OutputContext,
   SafetyContext,
-  UsageContext,
   Violation,
 } from "./types";
 
@@ -13,8 +11,8 @@ import type {
 // owns config loading, violation logging, and the HTTP response. Mirrors the
 // routing engine's "pure function" design.
 //
-// Phases run in pipeline order: safety (pre-routing) → usage (post-routing) →
-// output (post-response). Each phase iterates GUARDRAILS filtered by phase,
+// Phases run in pipeline order: safety (pre-routing) → output (post-response).
+// Each phase iterates GUARDRAILS filtered by phase,
 // skips any guardrail whose config block is absent/disabled, and stops at the
 // first guardrail that blocks.
 // =========================================================================
@@ -36,8 +34,8 @@ export interface OutputPhaseResult {
 }
 
 // A config block is active when present and (for action-based guardrails) its
-// action isn't "disabled". Limit-based blocks (max_input_tokens, max_cost) have
-// no action — presence alone means active.
+// action isn't "disabled". Limit-based blocks (max_input_tokens) have no action —
+// presence alone means active.
 function isActive(block: unknown): boolean {
   if (block === undefined || block === null) return false;
   if (typeof block === "object" && "action" in block) {
@@ -52,16 +50,15 @@ export function hasAnyActiveGuardrail(config: GuardrailConfig): boolean {
   return GUARDRAILS.some((g) => isActive(config[g.type]));
 }
 
-async function runInputPhase(
-  phase: Extract<GuardrailPhase, "safety" | "usage">,
+export async function runSafetyGuardrails(
   config: GuardrailConfig,
-  ctx: SafetyContext | UsageContext,
+  ctx: SafetyContext,
 ): Promise<InputPhaseResult> {
   const violations: Violation[] = [];
   let content = ctx.content;
 
   for (const g of GUARDRAILS) {
-    if (g.phase !== phase || !g.checkInput) continue;
+    if (g.phase !== "safety" || !g.checkInput) continue;
     const block = config[g.type];
     if (!isActive(block)) continue;
 
@@ -73,20 +70,6 @@ async function runInputPhase(
   }
 
   return { blocked: false, violations, content };
-}
-
-export function runSafetyGuardrails(
-  config: GuardrailConfig,
-  ctx: SafetyContext,
-): Promise<InputPhaseResult> {
-  return runInputPhase("safety", config, ctx);
-}
-
-export function runUsageGuardrails(
-  config: GuardrailConfig,
-  ctx: UsageContext,
-): Promise<InputPhaseResult> {
-  return runInputPhase("usage", config, ctx);
 }
 
 export async function runOutputGuardrails(

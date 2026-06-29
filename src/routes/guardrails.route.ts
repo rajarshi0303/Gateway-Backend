@@ -3,33 +3,18 @@ import { z } from "zod";
 import { requireOrg } from "../middleware/clerk-auth";
 import { createLogger } from "../lib/logger";
 import { guardrailConfigSchema } from "../guardrails/types";
-import { isCatalogModel } from "../routing/catalog";
 import {
   getGuardrailSettings,
   upsertGuardrailSettings,
   listGuardrailViolations,
+  getGuardrailViolationStats,
 } from "../services/guardrails.service";
 
 const router = Router();
 
 const putBodySchema = z.object({
   enabled: z.boolean(),
-  // Reject cost-aware candidate models that aren't in the routing catalog — a
-  // stale/typo'd name would silently never qualify. Same pattern as routing-rule
-  // action validation. Schema-level shape is enforced by guardrailConfigSchema.
-  config: guardrailConfigSchema.superRefine((cfg, ctx) => {
-    const candidates = cfg.max_cost_per_request?.candidates;
-    if (!candidates) return;
-    candidates.forEach((model, i) => {
-      if (!isCatalogModel(model)) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ["max_cost_per_request", "candidates", i],
-          message: `Unknown model "${model}" — not in the routing catalog`,
-        });
-      }
-    });
-  }),
+  config: guardrailConfigSchema,
 });
 
 const violationsQuerySchema = z.object({
@@ -41,10 +26,11 @@ const violationsQuerySchema = z.object({
       "prompt_injection",
       "keyword_blocking",
       "max_input_tokens",
-      "max_cost_per_request",
     ])
     .optional(),
-  limit: z.coerce.number().int().min(1).max(500).optional(),
+  page: z.coerce.number().int().min(1).optional(),
+  pageSize: z.coerce.number().int().min(1).max(100).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
 });
 
 router.use(requireOrg);
@@ -90,7 +76,23 @@ router.put("/", async (req: Request, res: Response, next: NextFunction) => {
   }
 });
 
-// Recent guardrail violations for the org (audit / dashboard).
+// Aggregate violation counts for the dashboard overview cards.
+router.get(
+  "/violations/stats",
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const stats = await getGuardrailViolationStats(
+        req.gateway!.orgId,
+        res.locals.abortSignal,
+      );
+      res.json({ data: stats });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+// Paginated guardrail violations for the org (audit / dashboard).
 router.get("/violations", async (req: Request, res: Response, next: NextFunction) => {
   const parsed = violationsQuerySchema.safeParse(req.query);
   if (!parsed.success) {
@@ -100,12 +102,18 @@ router.get("/violations", async (req: Request, res: Response, next: NextFunction
   }
 
   try {
-    const rows = await listGuardrailViolations(
+    const result = await listGuardrailViolations(
       req.gateway!.orgId,
       parsed.data,
       res.locals.abortSignal,
     );
-    res.json({ data: rows });
+    res.json({
+      data: result.rows,
+      total: result.total,
+      page: result.page,
+      pageSize: result.pageSize,
+      totalPages: result.totalPages,
+    });
   } catch (err) {
     next(err);
   }

@@ -832,7 +832,6 @@
             <li>Routing goals: <span class="tag">cheapest</span> <span class="tag">fastest</span> <span class="tag">best_quality</span> <span class="tag">balanced</span></li>
             <li>Optional <strong>routing.task</strong> label for rule matching</li>
             <li>Custom rules by task or estimated prompt size, with priority ordering, enable/disable toggle, and optional provider override</li>
-            <li>Cost-aware selection when balancing goals; over-budget models may be swapped for cheaper alternatives</li>
             <li>Capability-aware selection — vision, tools, and context window requirements</li>
             <li>Considers only providers with keys configured for the organization</li>
             <li>Decision priority: organization rule → request goal → system default</li>
@@ -968,7 +967,7 @@
             <li>Standard generation parameters (temperature, top_p, max_tokens), streaming, response format, and tool calls</li>
             <li>Reliability: retry and timeout only (no fallback)</li>
             <li><code>metadata</code> forwarded to OpenAI (not stripped)</li>
-            <li>Three-phase guardrails on create and stream (safety → usage → output)</li>
+            <li>Two-phase guardrails on create and stream (safety → output)</li>
             <li><strong>gateway_metadata</strong> SSE event with <code>cost_usd</code>, <code>input_tokens</code>, and <code>output_tokens</code></li>
             <li>Stream resume via <code>?stream=true&amp;starting_after=N</code></li>
             <li>Lifecycle support: create, retrieve, cancel background responses, and delete stored responses</li>
@@ -1038,7 +1037,7 @@
         <div class="subsection">
           <h4 class="subsection-title">Notes</h4>
           <ul class="feature-list">
-            <li><strong>400</strong> — validation, preflight, or usage guardrail (<code>guardrail_limit_exceeded</code>)</li>
+            <li><strong>400</strong> — validation, preflight, or safety guardrail (<code>guardrail_limit_exceeded</code> for max input tokens)</li>
             <li><strong>403</strong> — safety guardrail block or budget <strong>hard_stop</strong></li>
             <li><strong>499</strong> — client disconnect · <strong>502</strong> — upstream or network error</li>
             <li><strong>504</strong> — timeout · <strong>503</strong> — non-proxy route handler timeout</li>
@@ -1107,10 +1106,9 @@
             <li>PII detection (email, phone, SSN, credit card, IP) — actions: <span class="tag">detect</span> <span class="tag">mask</span> <span class="tag">block</span></li>
             <li>Prompt injection detection — warn or block</li>
             <li>Keyword blocking — configurable list; warn or block</li>
-            <li>Usage limits: <strong>max_input_tokens</strong> (pre-routing) and <strong>max_cost_per_request</strong> (post-routing)</li>
-            <li>Cost-aware routing on max-cost violations — opt-in with <code>model: "auto"</code>; swaps to a cheaper model before blocking; optional candidate list</li>
+            <li>Usage limits: <strong>max_input_tokens</strong> (pre-routing)</li>
             <li>Violation audit log</li>
-            <li>Three enforcement phases: safety (pre-routing) → usage (post-routing) → output (post-response)</li>
+            <li>Two enforcement phases: safety (pre-routing) → output (post-response)</li>
             <li>Violation history with filters by date range, type, and limit</li>
           </ul>
         </div>

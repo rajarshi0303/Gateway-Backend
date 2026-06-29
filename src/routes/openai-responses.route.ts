@@ -36,7 +36,6 @@ import { createRequestLogger } from "../lib/logger";
 import { getActiveGuardrails } from "../services/guardrails.service";
 import {
   runSafetyGuardrails,
-  runUsageGuardrails,
   runOutputGuardrails,
 } from "../guardrails/engine";
 import type { GuardrailConfig, Violation } from "../guardrails/types";
@@ -399,49 +398,6 @@ router.post(
             : undefined,
         });
         return;
-      }
-
-      // ── PHASE 2: USAGE GUARDRAILS (provider/model now known) ──
-      if (guardrails) {
-        const usageResult = await runUsageGuardrails(guardrails, {
-          body: cleanBody,
-          content: cleanBody.input,
-          model: providerModel,
-          provider,
-        });
-        if (usageResult.violations.length > 0) {
-          logGuardrailViolationsInBackground({
-            orgId,
-            requestId,
-            model: providerModel,
-            provider,
-            violations: usageResult.violations,
-          });
-          if (!usageResult.blocked) {
-            log.warn("guardrail", "Guardrail violations detected", {
-              phase: "usage",
-              violations: usageResult.violations.length,
-            });
-          }
-        }
-        if (usageResult.blocked) {
-          const v = blockingViolation(usageResult.violations)!;
-          const { status, body: errBody } = guardrailBlockResponse(v);
-          log.warn("guardrail", "Blocked by usage guardrail", {
-            phase: "usage",
-            type: v.guardrailType,
-            action: "block",
-            http: status,
-          });
-          res.status(status).json(errBody);
-          log.error("request", "Request failed", {
-            status: "error",
-            http: status,
-            errorType: "guardrail_blocked",
-            totalMs: Date.now() - t0,
-          });
-          return;
-        }
       }
 
       const upstreamReq = buildResponsesUpstream(

@@ -2,15 +2,13 @@ import { z } from "zod";
 import type {
   NormalizedUsage,
   OpenAIShapedRequest,
-  ProviderId,
 } from "../providers/types";
 
 // =========================================================================
 // Org-level Guardrails — shared types + the canonical config schema.
 //
-// The engine runs in three phases (see engine.ts):
+// The engine runs in two phases (see engine.ts):
 //   safety — before Intelligent Routing (no provider/model resolved yet)
-//   usage  — after routing (depends on the resolved provider/model)
 //   output — after the provider response (PII only in V1)
 // =========================================================================
 
@@ -18,10 +16,9 @@ export type GuardrailType =
   | "pii"
   | "prompt_injection"
   | "keyword_blocking"
-  | "max_input_tokens"
-  | "max_cost_per_request";
+  | "max_input_tokens";
 
-export type GuardrailPhase = "safety" | "usage" | "output";
+export type GuardrailPhase = "safety" | "output";
 
 export const PII_TYPES = ["email", "phone", "ssn", "credit_card", "ip"] as const;
 export type PiiType = (typeof PII_TYPES)[number];
@@ -53,25 +50,12 @@ const maxInputTokensConfigSchema = z.object({
   limit: z.number().int().positive(),
 });
 
-const maxCostPerRequestConfigSchema = z.object({
-  limit_usd: z.number().positive(),
-  // Cost-Aware Routing (opt-in). When true, an over-limit `model: "auto"` request
-  // tries cheaper candidate models instead of being blocked outright; it's only
-  // blocked when no candidate fits under the limit. Absent/false → no overhead.
-  cost_aware_routing: z.boolean().optional(),
-  // Optional ordered candidate models to try. When omitted, candidates derive
-  // from the routing catalog (the org's configured providers), cheapest-first.
-  // Each must be a catalog model — validated at write time (guardrails.route.ts).
-  candidates: z.array(z.string().min(1)).nonempty().optional(),
-});
-
 export const guardrailConfigSchema = z
   .object({
     pii: piiConfigSchema.optional(),
     prompt_injection: promptInjectionConfigSchema.optional(),
     keyword_blocking: keywordBlockingConfigSchema.optional(),
     max_input_tokens: maxInputTokensConfigSchema.optional(),
-    max_cost_per_request: maxCostPerRequestConfigSchema.optional(),
   })
   .strict();
 
@@ -80,7 +64,6 @@ export type PiiConfig = z.infer<typeof piiConfigSchema>;
 export type PromptInjectionConfig = z.infer<typeof promptInjectionConfigSchema>;
 export type KeywordBlockingConfig = z.infer<typeof keywordBlockingConfigSchema>;
 export type MaxInputTokensConfig = z.infer<typeof maxInputTokensConfigSchema>;
-export type MaxCostPerRequestConfig = z.infer<typeof maxCostPerRequestConfigSchema>;
 
 // ---- Engine result + context types --------------------------------------
 
@@ -113,14 +96,6 @@ export interface SafetyContext {
   content: unknown;
 }
 
-// Usage phase — Intelligent Routing has resolved the concrete provider + model.
-export interface UsageContext {
-  body: OpenAIShapedRequest;
-  content: unknown;
-  model: string;
-  provider: ProviderId;
-}
-
 // Output phase.
 export interface OutputContext {
   text: string;
@@ -129,15 +104,14 @@ export interface OutputContext {
   streaming: boolean;
 }
 
-// A guardrail plugin. Safety + usage guardrails implement `checkInput`; output
+// A guardrail plugin. Safety guardrails implement `checkInput`; output
 // guardrails implement `checkOutput`. `cfg` is the guardrail's own config block
-// (already confirmed present + active by the engine). Checks may be async (the
-// cost guardrail awaits pricing).
+// (already confirmed present + active by the engine). Checks may be async.
 export interface Guardrail {
   type: GuardrailType;
   phase: GuardrailPhase;
   checkInput?(
-    ctx: SafetyContext | UsageContext,
+    ctx: SafetyContext,
     cfg: unknown,
   ): GuardrailResult | Promise<GuardrailResult>;
   checkOutput?(

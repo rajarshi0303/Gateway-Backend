@@ -302,14 +302,14 @@ Background Logging</pre>
 
   <h4>4. Guardrails</h4>
   <p>
-    Safety and usage guardrails run before any upstream call.
+    Safety guardrails run before any upstream call.
     Blocks emit structured <code>[guardrail]</code> lines and a terminal <code>request_logs</code> row with zero tokens.
     Violations are also written to <code>guardrail_violations</code> in the background.
   </p>
 
   <h4>5. Routing</h4>
   <p>
-    Intelligent routing (<code>model: "auto"</code>) and cost-aware routing decisions emit structured <code>[routing]</code> and <code>[cost-routing]</code> lines.
+    Intelligent routing (<code>model: "auto"</code>) decisions emit structured <code>[routing]</code> lines.
     Budget enforcement emits <code>[budget]</code> lines; hard-stops return 403 with a terminal log row.
   </p>
 
@@ -362,8 +362,8 @@ Background Logging</pre>
    metadata            = pickMetadata(body)           ← env, feature, customer_user_id
 
 4. ENFORCEMENT PHASES (structured logs only until terminal)
-   Safety guardrails → Budget check → Intelligent routing → Cost-aware routing
-   Usage guardrails  → Build fallback attempt list
+   Safety guardrails → Budget check → Intelligent routing
+   Build fallback attempt list
 
 5. UPSTREAM (executeWithFallback)
    Structured: [upstream], [retry], [fallback], [rate-limit], [stream]
@@ -436,10 +436,9 @@ log.error("log", "Failed to write request_log", { error });</code></pre>
     <tr><th>Step tag</th><th>What it covers</th></tr>
     <tr><td><code>request</code></td><td>Entry (<code>Request received</code>) and exactly one terminal line (<code>Request completed</code> / <code>Request failed</code>)</td></tr>
     <tr><td><code>auth</code></td><td>Gateway-key / Clerk session rejections</td></tr>
-    <tr><td><code>guardrail</code></td><td>Safety, usage, output checks; mask/block outcomes</td></tr>
+    <tr><td><code>guardrail</code></td><td>Safety and output checks; mask/block outcomes</td></tr>
     <tr><td><code>budget</code></td><td>Budget evaluation and enforcement (block, fallback)</td></tr>
     <tr><td><code>routing</code></td><td>Intelligent routing (<code>model: "auto"</code>) decisions</td></tr>
-    <tr><td><code>cost-routing</code></td><td>Cost-aware model swap when over per-request limit</td></tr>
     <tr><td><code>provider</code></td><td>Preflight failures (unknown model, missing key)</td></tr>
     <tr><td><code>upstream</code></td><td>Provider HTTP call start and result</td></tr>
     <tr><td><code>retry</code> / <code>fallback</code></td><td>HTTP retries and provider failover chain</td></tr>
@@ -921,7 +920,7 @@ runBackgroundTask(() => logRequest(entry))
   <table>
     <tr><th>Path</th><th>status</th><th>Tokens</th><th>Notes</th></tr>
     <tr><td>Budget hard-stop (403)</td><td>error</td><td>0</td><td>Pre-upstream; <code>errorType: invalid_request</code></td></tr>
-    <tr><td>Guardrail block (safety/usage)</td><td>error</td><td>0</td><td>Pre-upstream; no provider call</td></tr>
+    <tr><td>Guardrail block (safety)</td><td>error</td><td>0</td><td>Pre-upstream; no provider call</td></tr>
     <tr><td>Preflight (unknown model / missing key)</td><td>error</td><td>0</td><td><code>latency_ms</code> may be 0</td></tr>
     <tr><td>Intermediate failover</td><td>error</td><td>0</td><td>One row per skipped/failed attempt; request body NOT duplicated</td></tr>
     <tr><td>Upstream HTTP error (4xx/5xx)</td><td>error</td><td>0</td><td>Deduped if already logged in failover chain</td></tr>

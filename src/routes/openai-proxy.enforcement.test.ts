@@ -21,7 +21,6 @@ vi.mock("../services/budget.service", () => ({
 }));
 vi.mock("../guardrails/engine", () => ({
   runSafetyGuardrails: vi.fn(),
-  runUsageGuardrails: vi.fn(),
   runOutputGuardrails: vi.fn(),
 }));
 vi.mock("../logging/guardrail-violation-log", () => ({
@@ -42,7 +41,7 @@ import {
   recordSpendInBackground,
   resolveBudgetFallback,
 } from "../services/budget.service";
-import { runOutputGuardrails, runSafetyGuardrails, runUsageGuardrails } from "../guardrails/engine";
+import { runOutputGuardrails, runSafetyGuardrails } from "../guardrails/engine";
 import { logGuardrailViolationsInBackground } from "../logging/guardrail-violation-log";
 import { executeWithFallback } from "../lib/fallback";
 import { calculateCostUsd } from "../lib/pricing";
@@ -56,7 +55,6 @@ const mockedResolveFallback = vi.mocked(resolveBudgetFallback);
 const mockedRecordSpend = vi.mocked(recordSpendInBackground);
 const mockedRecordAction = vi.mocked(recordBudgetActionInBackground);
 const mockedSafety = vi.mocked(runSafetyGuardrails);
-const mockedUsage = vi.mocked(runUsageGuardrails);
 const mockedOutput = vi.mocked(runOutputGuardrails);
 const mockedViolationLog = vi.mocked(logGuardrailViolationsInBackground);
 const mockedExec = vi.mocked(executeWithFallback);
@@ -81,7 +79,6 @@ beforeEach(() => {
   mockedCost.mockResolvedValue(0.0042);
   // Engine defaults: nothing blocks, content/text passes through unchanged.
   mockedSafety.mockImplementation((_c, ctx: any) => Promise.resolve({ blocked: false, violations: [], content: ctx.content }));
-  mockedUsage.mockImplementation((_c, ctx: any) => Promise.resolve({ blocked: false, violations: [], content: ctx.content }));
   mockedOutput.mockImplementation((_c, ctx: any) => Promise.resolve({ blocked: false, violations: [], text: ctx.text }));
   // Both governance layers OFF by default; each test opts in.
   mockedGuardrails.mockResolvedValue(null);
@@ -131,14 +128,12 @@ describe("guardrails — safety phase (pre-routing)", () => {
     // The forwarded body carries the masked messages, not the original.
     expect(mockedExec.mock.calls[0][0].cleanBody.messages).toEqual(masked);
   });
-});
 
-describe("guardrails — usage phase (post-routing)", () => {
   it("blocks an over-limit request with 400 guardrail_limit_exceeded (max_input_tokens)", async () => {
     mockedGuardrails.mockResolvedValue({ max_input_tokens: { limit: 100 } } as never);
-    mockedUsage.mockResolvedValue({
+    mockedSafety.mockResolvedValue({
       blocked: true,
-      violations: [{ guardrailType: "max_input_tokens", phase: "usage", action: "block", reason: "estimated 500 > 100" }],
+      violations: [{ guardrailType: "max_input_tokens", phase: "safety", action: "block", reason: "estimated 500 > 100" }],
       content: [{ role: "user", content: "hi" }],
     });
 
