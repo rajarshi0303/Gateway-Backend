@@ -18,8 +18,7 @@ export type GuardrailType =
   | "pii"
   | "prompt_injection"
   | "keyword_blocking"
-  | "max_input_tokens"
-  | "max_cost_per_request";
+  | "max_input_tokens";
 
 export type GuardrailPhase = "safety" | "usage" | "output";
 
@@ -53,25 +52,12 @@ const maxInputTokensConfigSchema = z.object({
   limit: z.number().int().positive(),
 });
 
-const maxCostPerRequestConfigSchema = z.object({
-  limit_usd: z.number().positive(),
-  // Cost-Aware Routing (opt-in). When true, an over-limit `model: "auto"` request
-  // tries cheaper candidate models instead of being blocked outright; it's only
-  // blocked when no candidate fits under the limit. Absent/false → no overhead.
-  cost_aware_routing: z.boolean().optional(),
-  // Optional ordered candidate models to try. When omitted, candidates derive
-  // from the routing catalog (the org's configured providers), cheapest-first.
-  // Each must be a catalog model — validated at write time (guardrails.route.ts).
-  candidates: z.array(z.string().min(1)).nonempty().optional(),
-});
-
 export const guardrailConfigSchema = z
   .object({
     pii: piiConfigSchema.optional(),
     prompt_injection: promptInjectionConfigSchema.optional(),
     keyword_blocking: keywordBlockingConfigSchema.optional(),
     max_input_tokens: maxInputTokensConfigSchema.optional(),
-    max_cost_per_request: maxCostPerRequestConfigSchema.optional(),
   })
   .strict();
 
@@ -80,7 +66,6 @@ export type PiiConfig = z.infer<typeof piiConfigSchema>;
 export type PromptInjectionConfig = z.infer<typeof promptInjectionConfigSchema>;
 export type KeywordBlockingConfig = z.infer<typeof keywordBlockingConfigSchema>;
 export type MaxInputTokensConfig = z.infer<typeof maxInputTokensConfigSchema>;
-export type MaxCostPerRequestConfig = z.infer<typeof maxCostPerRequestConfigSchema>;
 
 // ---- Engine result + context types --------------------------------------
 
@@ -131,8 +116,7 @@ export interface OutputContext {
 
 // A guardrail plugin. Safety + usage guardrails implement `checkInput`; output
 // guardrails implement `checkOutput`. `cfg` is the guardrail's own config block
-// (already confirmed present + active by the engine). Checks may be async (the
-// cost guardrail awaits pricing).
+// (already confirmed present + active by the engine). Checks may be async.
 export interface Guardrail {
   type: GuardrailType;
   phase: GuardrailPhase;

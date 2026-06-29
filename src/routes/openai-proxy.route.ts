@@ -5,7 +5,6 @@ import { ProviderValidationError } from "../providers/types";
 import type { NormalizedUsage, OpenAIShapedRequest, ProviderId } from "../providers/types";
 import { extractRoutingConfig } from "../routing/extract-routing";
 import { resolveRoute } from "../routing/engine";
-import { selectCostAwareModel } from "../routing/cost-aware";
 import {
   extractRateLimitSnapshot,
   rateLimitLogFields,
@@ -423,36 +422,6 @@ router.post(
           goal: decision.goal,
           reason: decision.reason,
         });
-
-        // ── COST-AWARE ROUTING (after routing, before attempt building) ──
-        // Opt-in per org. When the routed model would exceed the cost limit, try
-        // cheaper candidate models and re-pin the cheapest that fits — instead of
-        // letting the usage guardrail block outright. If none qualifies the
-        // selection is unchanged and that guardrail blocks exactly as before.
-        // Skipped entirely when disabled → zero overhead.
-        const costGuard = guardrails?.max_cost_per_request;
-        if (costGuard?.cost_aware_routing) {
-          const sel = selectAdapter(canonicalModel, routingOverride);
-          if (sel) {
-            const ca = await selectCostAwareModel({
-              orgId,
-              selected: { provider: sel.adapter.id, model: canonicalModel },
-              body: cleanBody,
-              content: cleanBody.messages,
-              limitUsd: costGuard.limit_usd,
-              candidates: costGuard.candidates,
-              log,
-            });
-            if (ca.changed) {
-              canonicalModel = ca.model;
-              routingOverride = ca.provider;
-              ctx.resolvedProvider = ca.provider;
-              ctx.resolvedModel = ca.model;
-              // Keep the original goal; record the swap in the reason.
-              routingReason = `${routingReason} | ${ca.reason}`;
-            }
-          }
-        }
       }
 
       // Routing decision surfaced back to the caller in the response (top-level
@@ -537,10 +506,9 @@ router.post(
       };
 
       // ── PHASE 2: USAGE GUARDRAILS (after Intelligent Routing) ──
-      // Runs once the concrete provider/model are known so the cost estimate
-      // uses the actually-selected model's pricing. Resolve the primary attempt's
-      // adapter for that purpose; if it can't resolve, skip — executeWithFallback
-      // will surface the normal preflight error.
+      // Runs once the concrete provider/model are known. Resolve the primary
+      // attempt's adapter; if it can't resolve, skip — executeWithFallback will
+      // surface the normal preflight error.
       if (guardrails) {
         const primary = attempts[0];
         const selection = selectAdapter(primary.model, primary.provider);

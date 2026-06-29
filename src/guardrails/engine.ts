@@ -36,8 +36,8 @@ export interface OutputPhaseResult {
 }
 
 // A config block is active when present and (for action-based guardrails) its
-// action isn't "disabled". Limit-based blocks (max_input_tokens, max_cost) have
-// no action — presence alone means active.
+// action isn't "disabled". Limit-based blocks (max_input_tokens) have no action —
+// presence alone means active.
 function isActive(block: unknown): boolean {
   if (block === undefined || block === null) return false;
   if (typeof block === "object" && "action" in block) {

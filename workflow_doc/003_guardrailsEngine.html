@@ -283,7 +283,6 @@ Skip    Inspect Request
     <tr><td>Prompt Injection</td><td>Detect jailbreak or prompt injection attempts</td><td>Warn, Block</td></tr>
     <tr><td>Keyword Blocking</td><td>Block forbidden words or phrases</td><td>Warn, Block</td></tr>
     <tr><td>Max Input Tokens</td><td>Reject overly large prompts</td><td>Block</td></tr>
-    <tr><td>Max Cost Per Request</td><td>Prevent expensive requests</td><td>Block</td></tr>
     <tr><td>PII Output</td><td>Detect sensitive information in AI responses</td><td>Detect, Mask, Block*</td></tr>
   </table>
   <p><em>*Streaming responses support Detect only.</em></p>
@@ -329,23 +328,11 @@ Intelligent Routing
 Retry / Fallback
       │
       ▼
-──────────────
-2. Usage Check
-──────────────
-
-• Max Cost Per Request
-
-If blocked:
-✓ No AI request
-✓ $0 AI cost
-
-      │
-      ▼
 Call AI Provider
       │
       ▼
 ──────────────
-3. Output Check
+2. Output Check
 ──────────────
 
 • PII Output
@@ -364,7 +351,7 @@ Return Response</pre>
 </section>
 
 <section id="checkpoints">
-  <h2>Why Three Checkpoints?</h2>
+  <h2>Why These Checkpoints?</h2>
   <p>Each Guardrail runs where it has the information it needs.</p>
   <table>
     <tr><th>Checkpoint</th><th>Guardrails</th><th>Why Here?</th></tr>
@@ -372,11 +359,6 @@ Return Response</pre>
       <td>Safety Check</td>
       <td>PII Input, Prompt Injection, Keyword Blocking, Max Input Tokens</td>
       <td>These only need the user's request, so unsafe requests can be blocked before any AI cost is incurred.</td>
-    </tr>
-    <tr>
-      <td>Usage Check</td>
-      <td>Max Cost Per Request</td>
-      <td>Requires the selected model and pricing to estimate request cost.</td>
     </tr>
     <tr>
       <td>Output Check</td>
@@ -394,7 +376,6 @@ Return Response</pre>
     <li>Prompt Injection</li>
     <li>Keyword Blocking</li>
     <li>Max Input Tokens</li>
-    <li>Max Cost Per Request</li>
     <li>PII Output</li>
   </ol>
   <p>This order is important because earlier Guardrails may modify the request (for example, masking sensitive data) before later Guardrails inspect it.</p>

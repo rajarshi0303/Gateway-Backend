@@ -75,7 +75,6 @@ A fixed vocabulary so logs stay greppable.
 | `guardrail` | safety / usage / output checks, masks, and blocks |
 | `budget` | budget evaluation + enforcement decision |
 | `routing` | intelligent (`auto`) routing decision |
-| `cost-routing` | cost-aware model swap |
 | `provider` | adapter / preflight failures (unknown model, missing key) |
 | `upstream` | the provider HTTP call: start + result |
 | `retry` | HTTP-level retries within one provider |
@@ -112,8 +111,8 @@ over-budget block/fallback) — not on every pass-through when enabled. Under-bu
 spend is recorded on the `request_logs` row (`budget_*` columns).
 Auth failures emit `[auth] WARN` in `gateway-auth.ts` before any route handler runs.
 Failure/branch lines slot in where they occur: `[guardrail] WARN Violations detected …`
-or `Blocked …`, `[budget] WARN Over budget …`, `[cost-routing] INFO` (only when a
-search/swap runs), `[retry] WARN Retrying after 429`, `[rate-limit] WARN Provider rate-limited`
+or `Blocked …`, `[budget] WARN Over budget …`, `[retry] WARN Retrying after 429`,
+`[rate-limit] WARN Provider rate-limited`
 (carrying `classification` + `retryAfterSeconds` + `requestsRemaining`/`tokensRemaining`),
 `[fallback] WARN Switching provider …`, `[upstream] WARN Global timeout reached`,
 `[stream] ERROR Upstream error mid-stream`, and a terminal `[request] ERROR
@@ -138,7 +137,7 @@ request always has a clear end with its HTTP status and total gateway time.
 | 10 | Provider keys | `[provider-key]` save/delete (route) |
 | 11 | Orgs / settings | `[org]` settings/admin lookups |
 | 13 | Rate limiting | dedicated `[rate-limit]` line on every 429 / retry-after (classification + limit/remaining/retryAfter), plus `[retry]` on 429 backoff and status on `[upstream]` |
-| 14 | Intelligent routing | full `[routing]` decision trace on `model:"auto"` (engine + cost-aware) + `[routing]` rule save/delete (route) |
+| 14 | Intelligent routing | full `[routing]` decision trace on `model:"auto"` + `[routing]` rule save/delete (route) |
 | 15 | Guardrails | `[guardrail]` safety/usage/output on gateway routes + config update (dashboard route); violation DB write errors |
 | 16 | Cost governance | `[budget]` evaluate/enforce + spend/alert services on gateway path + config update (dashboard route) |
 | 17 | Cost forecast | `[forecast]` cron + sweep service |
@@ -150,9 +149,8 @@ tokens), so their structured logs are the sole trace — each still carries
 
 ## Auto / intelligent routing — detailed trace
 
-When `model: "auto"`, the routing engine (`src/routing/engine.ts`) and cost-aware
-selector (`src/routing/cost-aware.ts`) log every internal step, so you can see
-*why* a model was chosen, not just *which*:
+When `model: "auto"`, the routing engine (`src/routing/engine.ts`) logs every
+internal step, so you can see *why* a model was chosen, not just *which*:
 
 ```
 [routing] INFO Auto routing — candidate set built — candidates=12 source=configured configuredProviders=openai,anthropic
@@ -166,19 +164,11 @@ selector (`src/routing/cost-aware.ts`) log every internal step, so you can see
 [routing] INFO Goal pick: balanced — provider=openai model=gpt-5-mini qualityScore=82 avgLatencyMs=600 systemDefault=true
 ```
 Stale rules are surfaced (`Rule matched but skipped — model not in catalog` /
-`— provider not configured`), as are unpriced fallbacks. Cost-aware routing then
-traces its own search when the picked model is over the org's
-`max_cost_per_request` limit:
-```
-[cost-routing] INFO Selected model over cost limit — searching cheaper candidates — model=gpt-5 estUsd=0.0142 limitUsd=0.0100
-[cost-routing] INFO Capability-filtered candidates — remaining=7 needVision=false needTools=true inputTokens=900
-[cost-routing] INFO In-budget candidates found — qualifying=4 limitUsd=0.0100
-[cost-routing] INFO Best-value candidate selected — provider=openai model=gpt-5-mini estUsd=0.0061 qualityScore=78
-```
-The route then emits `[routing] Selected route` when `model:"auto"`. Cost-aware
-routing logs in `cost-aware.ts` only when the picked model is over the limit
-(search + swap); a model that already fits is silent. The engine/selector take an
-optional `log` (defaulting to a context-free logger) so tests/other callers need none.
+`— provider not configured`), as are unpriced fallbacks.
+
+The route then emits `[routing] Selected route` when `model:"auto"`. The engine
+takes an optional `log` (defaulting to a context-free logger) so tests/other
+callers need none.
 
 ## Where it lives in code
 - `src/lib/logger.ts` — the logger.

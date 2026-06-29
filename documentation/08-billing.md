@@ -14,17 +14,6 @@ backend — "billing" here means cost *calculation* per request. The same
 - [src/routes/pricing-sync.route.ts](../src/routes/pricing-sync.route.ts) — `POST /internal/sync-pricing`
 - [src/logging/request-log.ts](../src/logging/request-log.ts) — calls `calculateCostUsd` at log time
 - [src/routes/openai-proxy.route.ts](../src/routes/openai-proxy.route.ts) — injects `cost_usd` into API responses
-- [src/lib/cost-estimate.ts](../src/lib/cost-estimate.ts) — pre-flight cost **estimate** (`estimateRequestCostUsd`)
-
-## Pre-flight cost estimation
-
-Distinct from the authoritative post-call cost above, `estimateRequestCostUsd`
-estimates a request's cost **before** the provider call from `estimatePromptTokens`
-(~chars/4) for input and the request's `max_tokens` / the model's `max_output_tokens`
-/ a 1024 fallback for output. It returns `null` for unpriced models (callers fail
-open). It is the **single** estimate shared by the `max_cost_per_request` guardrail
-(enforces the limit) and Cost-Aware Routing (optimizes against it) so the two can
-never disagree. Approximate by design — never used for `cost_usd`.
 
 ## Pricing data source
 
