@@ -187,6 +187,10 @@ describe("PUT /routing-policies/:id", () => {
       .send({ feature: "chat", goal: "fastest" });
     expect(res.status).toBe(200);
     expect(res.body.data.goal).toBe("fastest");
+    // orgId must always come from the auth layer, never from client input.
+    expect(mockedUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ orgId: "org_1", id }),
+    );
   });
 
   it("returns 404 when the policy does not exist", async () => {

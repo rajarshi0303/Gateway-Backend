@@ -68,11 +68,16 @@ export async function resolveRoute(args: {
   const { orgId, feature, messages } = args;
   const log = args.log ?? createLogger();
 
+  // Both reads are independent — fetch in parallel to halve cold-cache latency.
+  const [configured, policies] = await Promise.all([
+    getConfiguredProviders(orgId),
+    getActivePolicies(orgId),
+  ]);
+
   // Candidate set: models whose provider the org has a key for, so we never
   // resolve to a provider it can't call. If the org has no keys configured,
   // fall back to the full catalog — the normal missing-key preflight still
   // surfaces downstream rather than failing here.
-  const configured = await getConfiguredProviders(orgId);
   let candidateSource: "configured" | "catalog_fallback" =
     configured.length > 0 ? "configured" : "catalog_fallback";
   let candidates =
@@ -89,7 +94,6 @@ export async function resolveRoute(args: {
     configured.length > 0 ? configured : null;
 
   // 1. Resolve the policy: feature policy → org default → hardcoded default.
-  const policies = await getActivePolicies(orgId);
   const featurePolicy =
     feature !== undefined
       ? policies.find((p) => p.feature === feature) ?? null

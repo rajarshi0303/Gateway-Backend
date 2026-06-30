@@ -1,4 +1,5 @@
-export type ProviderId = "openai" | "anthropic" | "google";
+export const PROVIDER_IDS = ["openai", "anthropic", "google"] as const;
+export type ProviderId = (typeof PROVIDER_IDS)[number];
 
 // Thrown from an adapter's buildUpstream when the caller's OpenAI-shaped
 // request can't be translated into a valid provider request (e.g. Anthropic

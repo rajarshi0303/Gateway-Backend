@@ -17,10 +17,9 @@ import {
   ROUTING_GOALS,
   CAPABILITY_KEYS,
 } from "../routing/catalog";
+import { PROVIDER_IDS } from "../providers/types";
 
 const router = Router();
-
-const PROVIDERS = ["openai", "anthropic"] as const;
 
 // Input-Token rule (migrated from V1's prompt_tokens condition + action): when
 // the estimated prompt size matches, pin the action model.
@@ -33,7 +32,7 @@ const inputTokenSchema = z
       model: z.string().refine(isCatalogModel, {
         message: "Unknown model — not present in the routing catalog",
       }),
-      provider: z.enum(PROVIDERS).optional(),
+      provider: z.enum(PROVIDER_IDS).optional(),
     }),
   })
   // When provider is given, the (provider, model) PAIR must exist in the catalog.
@@ -49,7 +48,7 @@ const policyBodySchema = z
     is_default: z.boolean().optional().default(false),
     goal: z.enum(ROUTING_GOALS),
     required_capabilities: z.array(z.enum(CAPABILITY_KEYS)).optional().default([]),
-    preferred_providers: z.array(z.enum(PROVIDERS)).optional().default([]),
+    preferred_providers: z.array(z.enum(PROVIDER_IDS)).optional().default([]),
     preferred_models: z
       .array(
         z.string().refine(isCatalogModel, {
