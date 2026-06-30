@@ -48,6 +48,7 @@ import { logRequestInBackground } from "../logging/request-log";
 import { executeWithFallback } from "../lib/fallback";
 import { anthropicAdapter } from "../providers/anthropic.adapter";
 import { openaiAdapter } from "../providers/openai.adapter";
+import { CATALOG_PRICING } from "../test-helpers/catalog-pricing";
 
 const mockedPolicies = vi.mocked(getActivePolicies);
 const mockedPricing = vi.mocked(getModelPricingSync);
@@ -55,21 +56,8 @@ const mockedCost = vi.mocked(calculateCostUsd);
 const mockedLog = vi.mocked(logRequestInBackground);
 const mockedExec = vi.mocked(executeWithFallback);
 
-// Price map for the catalog cost score. gpt-5.4-nano is the global cheapest.
-const COST: Record<string, [number, number]> = {
-  "gpt-5.5": [5e-6, 15e-6],
-  "gpt-5.4": [3e-6, 9e-6],
-  "gpt-5.4-mini": [0.6e-6, 1.8e-6],
-  "gpt-5.4-nano": [0.15e-6, 0.45e-6],
-  "gpt-4o": [2.5e-6, 10e-6],
-  "gpt-4o-mini": [0.15e-6, 0.6e-6],
-  o3: [10e-6, 40e-6],
-  "o4-mini": [1.1e-6, 4.4e-6],
-  "claude-opus-4-8": [15e-6, 75e-6],
-  "claude-sonnet-4-6": [3e-6, 15e-6],
-  "claude-haiku-4-5": [0.8e-6, 4e-6],
-  "claude-fable-5": [5e-6, 25e-6],
-};
+// Per-token rates for every catalog model (mirrors model_pricing).
+const COST = CATALOG_PRICING;
 
 const policy = (over: Record<string, unknown> = {}) => ({
   id: "p1",
@@ -120,8 +108,8 @@ describe("intelligent routing — non-streaming", () => {
     mockedExec.mockResolvedValue({
       kind: "response",
       adapter: openaiAdapter,
-      providerModel: "gpt-5.4-nano",
-      upstream: jsonUpstream("gpt-5.4-nano"),
+      providerModel: "gpt-5-nano",
+      upstream: jsonUpstream("gpt-5-nano"),
     });
 
     const { res } = await invokeChat(auto({ metadata: { feature: "chat" } }));
@@ -129,13 +117,13 @@ describe("intelligent routing — non-streaming", () => {
     expect(res.statusCode).toBe(200);
     // The attempt list was built from the resolved concrete model, not "auto".
     const attempts = mockedExec.mock.calls[0][0].attempts;
-    expect(attempts[0]).toMatchObject({ provider: "openai", model: "gpt-5.4-nano" });
+    expect(attempts[0]).toMatchObject({ provider: "openai", model: "gpt-5-nano" });
     // Routing decision surfaced to the caller.
     const routing = (res.jsonBody as any).routing;
     expect(routing).toMatchObject({
       requested_model: "auto",
       resolved_provider: "openai",
-      resolved_model: "gpt-5.4-nano",
+      resolved_model: "gpt-5-nano",
       goal: "cheapest",
     });
     // ...and threaded into the terminal log row.
@@ -219,14 +207,14 @@ describe("intelligent routing — streaming", () => {
     mockedExec.mockResolvedValue({
       kind: "response",
       adapter: openaiAdapter,
-      providerModel: "gpt-5.4-nano",
+      providerModel: "gpt-5-nano",
       upstream: new Response(sse, { status: 200, headers: { "content-type": "text/event-stream" } }),
     });
 
     const { res } = await invokeChat(auto({ stream: true, metadata: { feature: "chat" } }));
 
     expect(res.body).toContain("event: gateway_metadata");
-    expect(res.body).toContain('"resolved_model":"gpt-5.4-nano"');
+    expect(res.body).toContain('"resolved_model":"gpt-5-nano"');
     expect(res.body).toContain('"requested_model":"auto"');
     expect(mockedLog).toHaveBeenCalledWith(
       expect.objectContaining({ requestedModel: "auto", routingGoal: "cheapest" }),

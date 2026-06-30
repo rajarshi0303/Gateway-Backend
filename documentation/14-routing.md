@@ -50,23 +50,22 @@ Once a policy is chosen, the engine resolves a model from it:
 
 ## Model catalog — `src/routing/catalog.ts`
 
-The single source of truth for routing metadata. One `CatalogEntry` per routable
-model: `provider`, `model`, `avgLatencyMs`, `qualityScore` (0–100),
-`contextWindow`, `capabilities` (reasoning/coding/vision/tools). Also exports
-`ROUTING_GOALS`/`RoutingGoal`, `CAPABILITY_KEYS`/`CapabilityKey`, and
-`hasCapabilities(entry, required)`.
+The single source of truth for routing metadata. One `CatalogEntry` per row in
+`model_pricing` (every synced OpenAI + Anthropic chat model): `provider`, `model`,
+`avgLatencyMs`, `qualityScore` (0–100), `contextWindow`, `capabilities`
+(reasoning/coding/vision/tools). Also exports `ROUTING_GOALS`/`RoutingGoal`,
+`CAPABILITY_KEYS`/`CapabilityKey`, and `hasCapabilities(entry, required)`.
 
 - **Cost is not stored here.** `costScorePer1K(entry)` reads the billing table
   (`src/lib/pricing.ts`) with a fixed 1K-in/1K-out reference mix, so routing and
   billing can't drift. A model with no price has a null cost score and is skipped
   by cost-sensitive goals.
-- `model` MUST match a `pricing.ts` key AND be claimed by the provider's
+- `model` MUST match a `model_pricing` row AND be claimed by the provider's
   `adapter.resolveModel()`, or routing to it fails downstream.
-- `avgLatencyMs` / `qualityScore` are hand-curated, used for relative ranking.
-  `avgLatencyMs` is now a **fallback** — live latency from `routing_metrics`
-  overrides it once a model clears the traffic threshold. `qualityScore` stays
-  catalog-only (scaled by live success rate at ranking time). Keep them roughly
-  current as the seed/fallback for new or low-traffic models.
+- `contextWindow` and `capabilities.reasoning` are aligned with the synced
+  pricing row (`max_input_tokens`, `supports_reasoning`). `avgLatencyMs` /
+  `qualityScore` are hand-curated per tier (dated variants inherit the family
+  values), used for relative ranking.
 
 Adding a model/provider = add a catalog entry (+ adapter + pricing). No
 routing-logic change.

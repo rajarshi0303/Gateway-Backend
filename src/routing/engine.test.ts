@@ -21,6 +21,7 @@ vi.mock("../services/routing-metrics.service", () => ({
 
 import { resolveRoute } from "./engine";
 import { MODEL_CATALOG, type CatalogEntry } from "./catalog";
+import { CATALOG_PRICING } from "../test-helpers/catalog-pricing";
 import { getConfiguredProviders } from "../services/org-settings.service";
 import { getActivePolicies } from "../services/feature-policies.service";
 import { getModelPricingSync } from "../services/pricing.service";
@@ -32,24 +33,8 @@ const mockedPolicies = vi.mocked(getActivePolicies);
 const mockedPricing = vi.mocked(getModelPricingSync);
 const mockedMetrics = vi.mocked(getRoutingMetrics);
 
-// Distinct (input,output) per-token cost for every catalog model, so the cost
-// score (input+output)*1000 is unique and the cheapest/balanced winners are
-// deterministic. Tuned so gpt-5.4-nano is the global cheapest and
-// claude-haiku-4-5 the cheapest Anthropic model.
-const COST: Record<string, [number, number]> = {
-  "gpt-5.5": [5e-6, 15e-6],
-  "gpt-5.4": [3e-6, 9e-6],
-  "gpt-5.4-mini": [0.6e-6, 1.8e-6],
-  "gpt-5.4-nano": [0.15e-6, 0.45e-6], // cheapest overall
-  "gpt-4o": [2.5e-6, 10e-6],
-  "gpt-4o-mini": [0.15e-6, 0.6e-6],
-  o3: [10e-6, 40e-6],
-  "o4-mini": [1.1e-6, 4.4e-6],
-  "claude-opus-4-8": [15e-6, 75e-6],
-  "claude-sonnet-4-6": [3e-6, 15e-6],
-  "claude-haiku-4-5": [0.8e-6, 4e-6], // cheapest Anthropic
-  "claude-fable-5": [5e-6, 25e-6],
-};
+// Per-token rates for every catalog model (mirrors model_pricing).
+const COST = CATALOG_PRICING;
 
 // Independent re-derivation of the expected winner for an extreme goal, over the
 // candidate set the engine would build for the given configured providers.
@@ -217,13 +202,14 @@ describe("resolveRoute — candidate scoping", () => {
 
 describe("resolveRoute — required capabilities", () => {
   it("excludes candidates that lack a required capability", async () => {
-    // Fastest overall is gpt-5.4-nano (2000ms, reasoning:false). Requiring
-    // reasoning excludes it; the fastest reasoning-capable model is gpt-5.4-mini.
     mockedPolicies.mockResolvedValue([
       policy({ goal: "fastest", required_capabilities: ["reasoning"] }) as never,
     ]);
+    const expected = candidatesFor(["openai", "anthropic"])
+      .filter((e) => e.capabilities.reasoning)
+      .reduce((a, b) => (b.avgLatencyMs < a.avgLatencyMs ? b : a));
     const d = await run("chat");
-    expect(d.model).toBe("gpt-5.4-mini");
+    expect(d.model).toBe(expected.model);
   });
 
   it("ignores the capability filter (fails open) when nothing matches", async () => {
@@ -251,7 +237,7 @@ describe("resolveRoute — preferences", () => {
     const d = await run("chat");
     // Cheapest Anthropic model, not the globally-cheapest OpenAI one.
     expect(d.provider).toBe("anthropic");
-    expect(d.model).toBe("claude-haiku-4-5");
+    expect(d.model).toBe("claude-3-haiku-20240307");
   });
 
   it("ignores preferred providers when none are viable", async () => {
@@ -261,7 +247,7 @@ describe("resolveRoute — preferences", () => {
     ]);
     const d = await run("chat");
     expect(d.provider).toBe("anthropic"); // preference ignored, not a hard fail
-    expect(d.model).toBe("claude-haiku-4-5");
+    expect(d.model).toBe("claude-3-haiku-20240307");
   });
 
   it("pins to a single preferred model regardless of goal", async () => {
@@ -442,7 +428,16 @@ describe("resolveRoute — live metrics integration", () => {
     // claude-fable-5 has no live data → raw 94.
     // Winner should be claude-opus-4-8 (95.04 > 94 > 48.5).
     const map: RoutingMetricsMap = new Map();
-    map.set("openai:gpt-5.5", metricsEntry("openai", "gpt-5.5", { successRate: 0.5 }));
+    // Demote other top-tier models so only claude-opus-4-8 wins on effective quality.
+    for (const e of MODEL_CATALOG) {
+      if (e.model === "claude-opus-4-8") continue;
+      if (e.qualityScore >= 94) {
+        map.set(
+          `${e.provider}:${e.model}`,
+          metricsEntry(e.provider, e.model, { successRate: 0.5 }),
+        );
+      }
+    }
     map.set("anthropic:claude-opus-4-8", metricsEntry("anthropic", "claude-opus-4-8", { successRate: 0.99 }));
     mockedMetrics.mockResolvedValue(map);
     mockedPolicies.mockResolvedValue([policy({ goal: "best_quality" }) as never]);

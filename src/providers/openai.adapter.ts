@@ -82,7 +82,7 @@ export const openaiAdapter: ProviderAdapter = {
     // and the legacy davinci-/babbage- fine-tunes. The o\d match covers
     // current (o1, o3, o4-mini) and future o-series releases.
     // Anything else: null (so the registry tries the next adapter).
-    if (/^(gpt-|o\d|chatgpt-|davinci-|babbage-)/i.test(canonical)) return canonical;
+    if (/^(gpt-|o\d|chatgpt-|davinci-|babbage-|ft:)/i.test(canonical)) return canonical;
     return null;
   },
 

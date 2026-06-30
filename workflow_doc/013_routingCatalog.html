@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Gateway — Routing Model Catalog</title>
+  <style>
+    :root {
+      --bg: #0f1419; --surface: #1a2332; --surface2: #243044;
+      --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff;
+      --accent2: #3fb950; --border: #30363d; --code-bg: #161b22;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.65; font-size: 16px;
+    }
+    header {
+      background: linear-gradient(135deg, #1a2332 0%, #0d1117 100%);
+      border-bottom: 1px solid var(--border); padding: 2.5rem 2rem; text-align: center;
+    }
+    header h1 {
+      margin: 0 0 0.5rem; font-size: 2rem; font-weight: 700;
+      background: linear-gradient(90deg, var(--accent), var(--accent2));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+    }
+    header p { margin: 0; color: var(--muted); max-width: 720px; margin-inline: auto; }
+    .sticky-nav {
+      position: sticky; top: 0; z-index: 100; background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+    nav.doc-nav {
+      background: var(--surface2); border-bottom: 1px solid var(--border);
+      padding: 0.55rem 1.25rem; display: flex; flex-wrap: wrap; gap: 0.35rem 0.5rem;
+      justify-content: center; align-items: center;
+    }
+    nav.doc-nav .doc-nav-label {
+      font-size: 0.7rem; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.08em; color: var(--muted); margin-right: 0.15rem;
+    }
+    nav.doc-nav a {
+      color: var(--muted); text-decoration: none; font-size: 0.76rem; font-weight: 500;
+      padding: 0.22rem 0.5rem; border-radius: 6px; border: 1px solid transparent; white-space: nowrap;
+    }
+    nav.doc-nav a:hover { color: var(--accent); background: var(--surface); border-color: var(--border); }
+    nav.doc-nav a[aria-current="page"] {
+      color: var(--text); background: var(--surface); border-color: var(--accent); font-weight: 600;
+    }
+    nav.page-toc {
+      padding: 0.65rem 1.25rem; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; justify-content: center;
+    }
+    nav.page-toc a { color: var(--accent); text-decoration: none; font-size: 0.86rem; font-weight: 500; }
+    nav.page-toc a:hover { text-decoration: underline; }
+    main { max-width: 820px; margin: 0 auto; padding: 2rem 1.5rem 4rem; }
+    section { margin-bottom: 3rem; }
+    h2 {
+      font-size: 1.55rem; margin: 0 0 1rem; padding-bottom: 0.5rem;
+      border-bottom: 2px solid var(--accent);
+    }
+    h3 {
+      font-size: 1.1rem; margin: 2rem 0 0.6rem; color: var(--accent);
+    }
+    p { margin: 0.75rem 0; }
+    ul, ol { margin: 0.75rem 0; padding-left: 1.4rem; }
+    li { margin: 0.35rem 0; }
+    .summary {
+      background: var(--surface); border: 1px solid var(--accent2);
+      border-radius: 10px; padding: 1.25rem 1.5rem; margin: 1.5rem 0;
+      font-size: 1.05rem; line-height: 1.6;
+    }
+    .summary strong { color: var(--accent2); }
+    .flow, pre.flow {
+      background: var(--code-bg); border: 1px solid var(--border);
+      border-radius: 8px; padding: 1.1rem 1.25rem; overflow-x: auto;
+      font-family: "SF Mono", Consolas, monospace; font-size: 0.82rem;
+      line-height: 1.45; color: #c9d1d9; margin: 1rem 0; white-space: pre;
+    }
+    code {
+      font-family: "SF Mono", Consolas, monospace; font-size: 0.88em;
+      background: var(--code-bg); padding: 0.12em 0.35em; border-radius: 4px; color: #79c0ff;
+    }
+    pre:not(.flow) {
+      background: var(--code-bg); border: 1px solid var(--border);
+      border-radius: 8px; padding: 1rem 1.15rem; overflow-x: auto;
+      font-family: "SF Mono", Consolas, monospace; font-size: 0.84rem;
+      line-height: 1.5; margin: 0.75rem 0; color: #c9d1d9;
+    }
+    .note, .callout {
+      background: var(--surface); border-left: 4px solid var(--accent2);
+      padding: 0.85rem 1.15rem; margin: 1rem 0; border-radius: 0 8px 8px 0;
+      font-size: 0.93rem;
+    }
+    table {
+      width: 100%; border-collapse: collapse; margin: 1rem 0;
+      font-size: 0.92rem;
+    }
+    th, td {
+      border: 1px solid var(--border); padding: 0.65rem 0.85rem;
+      text-align: left; vertical-align: top;
+    }
+    th { background: var(--surface2); color: var(--accent); }
+    tr:nth-child(even) td { background: rgba(255,255,255,0.02); }
+    footer {
+      text-align: center; padding: 2rem; color: var(--muted);
+      font-size: 0.85rem; border-top: 1px solid var(--border);
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>Routing Model Catalog</h1>
+  <p><code>src/routing/catalog.ts</code> is the single source of truth for <strong>which models</strong> intelligent routing can choose and <strong>how they compare</strong> on latency, quality, context, and capabilities. It mirrors every row in <code>model_pricing</code> (OpenAI + Anthropic). See also <a href="004_intelligentRouting.html" style="color:var(--accent)">Intelligent Routing</a> for the full <code>model: "auto"</code> flow.</p>
+</header>
+
+<div class="sticky-nav">
+  <nav class="doc-nav" aria-label="Workflow documentation">
+    <span class="doc-nav-label">Docs</span>
+    <a href="001_backendFeatures.html">Features</a>
+    <a href="002_gatewayFlow.html">Gateway Flow</a>
+    <a href="003_guardrailsEngine.html">Guardrails</a>
+    <a href="004_intelligentRouting.html">Routing</a>
+    <a href="005_reliabilityEngine.html">Reliability</a>
+    <a href="006_costCalculation.html">Cost Calc</a>
+    <a href="008_costGovernance.html">Cost Gov</a>
+    <a href="009_costForecast.html">Forecast</a>
+    <a href="010_pricingSyncSystem.html">Pricing Sync</a>
+    <a href="011_responsesApi.html">Responses API</a>
+    <a href="012_monitorRuntimeLogging.html">Monitor Runtime Logging</a>
+    <a href="013_routingCatalog.html" aria-current="page">Routing Catalog</a>
+  </nav>
+  <nav class="page-toc" aria-label="Page contents">
+    <a href="#overview">Overview</a>
+    <a href="#why">Why</a>
+    <a href="#split">What Lives Where</a>
+    <a href="#entry">Catalog Entry</a>
+    <a href="#alignment">Pricing Alignment</a>
+    <a href="#engine">Engine Usage</a>
+    <a href="#cost-score">Cost Score</a>
+    <a href="#api">Dashboard API</a>
+    <a href="#validation">Validation</a>
+    <a href="#regen">Regeneration</a>
+    <a href="#outputs">Output Files</a>
+    <a href="#checklist">Adding a Model</a>
+    <a href="#limits">What It Does NOT Do</a>
+    <a href="#code">Code Locations</a>
+  </nav>
+</div>
+
+<main>
+
+<section id="overview">
+  <h2>Overview</h2>
+  <div class="summary">
+    <strong>One sentence:</strong>
+    The routing catalog lists every priced OpenAI and Anthropic chat model with routing metadata; the engine reads it when resolving <code>model: "auto"</code>, but never stores dollar prices in the file itself.
+  </div>
+  <p>When a client sends <code>model: "auto"</code>, the routing engine must answer: <em>which concrete provider + model should handle this request?</em> It loads the org's Feature Routing Policy, filters candidates, and ranks survivors by goal (<code>cheapest</code>, <code>fastest</code>, <code>best_quality</code>, <code>balanced</code>). Every candidate comes from <code>MODEL_CATALOG</code> in <code>catalog.ts</code>.</p>
+  <p>The catalog currently holds <strong>one entry per row</strong> in <code>model_pricing</code> — including dated variants (e.g. <code>gpt-5.4-nano-2026-03-17</code>) and fine-tunes (<code>ft:gpt-4o-mini-…</code>). If a model is priced but missing from the catalog, it cannot be selected by intelligent routing or validated in policy pickers.</p>
+</section>
+
+<section id="why">
+  <h2>Why a Separate Catalog?</h2>
+  <p><code>model_pricing</code> knows token costs and context limits from the LiteLLM sync. It does <em>not</em> know relative quality, typical latency, or capability flags (reasoning, vision, tools) that policies filter on.</p>
+  <p>Hardcoding model names inside the routing engine would mean a code change every time OpenAI or Anthropic ships a model. Instead:</p>
+  <ul>
+    <li><strong>Data change</strong> — add or update a row in <code>catalog.ts</code> (plus pricing sync + adapter support).</li>
+    <li><strong>Logic unchanged</strong> — <code>engine.ts</code> ranks whatever is in the catalog; no new <code>if (model === "gpt-…")</code> branches.</li>
+  </ul>
+  <p>The dashboard also exposes the catalog via <code>GET /routing-policies/catalog</code> so admins can pick preferred models and input-token rule targets from the same list the engine uses.</p>
+</section>
+
+<section id="split">
+  <h2>What Lives Where</h2>
+  <p>The catalog is one layer in a stack. Each layer owns different fields:</p>
+  <table>
+    <tr><th>Source</th><th>Owns</th><th>Used for</th></tr>
+    <tr>
+      <td><code>catalog.ts</code> (<code>MODEL_CATALOG</code>)</td>
+      <td><code>avgLatencyMs</code>, <code>qualityScore</code>, <code>contextWindow</code>, <code>capabilities</code></td>
+      <td>Capability filter, fastest / best_quality / balanced ranking; fallback latency when live metrics are absent</td>
+    </tr>
+    <tr>
+      <td><code>model_pricing</code> (DB + in-memory cache)</td>
+      <td>Per-token input/output rates, <code>max_input_tokens</code>, <code>supports_reasoning</code></td>
+      <td>Billing (<code>calculateCostUsd</code>); <code>costScorePer1K()</code> for <code>cheapest</code> / <code>balanced</code></td>
+    </tr>
+    <tr>
+      <td><code>routing_metrics</code> (DB + cache)</td>
+      <td>Live <code>average_latency_ms</code>, <code>success_rate</code>, request counts</td>
+      <td>Overrides catalog latency / scales quality when traffic ≥ threshold (default 100 requests)</td>
+    </tr>
+    <tr>
+      <td><code>feature_routing_policies</code> (per org)</td>
+      <td>Goal, required capabilities, preferences, input-token rules</td>
+      <td><em>How</em> to rank filtered catalog candidates for this feature</td>
+    </tr>
+  </table>
+  <div class="callout">
+    <strong>Important:</strong> Cost is never duplicated in <code>catalog.ts</code>. <code>costScorePer1K(entry)</code> reads the pricing cache at ranking time so routing and billing cannot drift.
+  </div>
+</section>
+
+<section id="entry">
+  <h2>Catalog Entry Shape</h2>
+  <p>Each <code>CatalogEntry</code> in <code>MODEL_CATALOG</code>:</p>
+  <pre>{
+  provider: "openai" | "anthropic",
+  model: "gpt-5.4-nano",           // must match model_pricing.model_name
+  avgLatencyMs: 2000,              // hand-curated tier value (ms)
+  qualityScore: 72,                // 0–100, relative ranking only
+  contextWindow: 272000,           // aligned with max_input_tokens
+  capabilities: {
+    reasoning: true,               // aligned with supports_reasoning
+    coding: true,                  // tier heuristic
+    vision: true,                  // tier heuristic (false for audio/realtime)
+    tools: true                    // tier heuristic
+  }
+}</pre>
+  <p>The file also exports shared enums used by policy validation:</p>
+  <ul>
+    <li><code>ROUTING_GOALS</code> — <code>cheapest</code>, <code>fastest</code>, <code>best_quality</code>, <code>balanced</code></li>
+    <li><code>CAPABILITY_KEYS</code> — <code>reasoning</code>, <code>coding</code>, <code>vision</code>, <code>tools</code></li>
+    <li><code>hasCapabilities(entry, required)</code> — hard filter before goal ranking</li>
+    <li><code>isCatalogModel(model)</code> — true if any catalog row uses that model name</li>
+    <li><code>getCatalogEntry(provider, model)</code> — lookup for input-token pin validation</li>
+  </ul>
+</section>
+
+<section id="alignment">
+  <h2>Alignment with <code>model_pricing</code></h2>
+  <p>When the catalog is regenerated from a pricing export:</p>
+  <table>
+    <tr><th>Pricing column</th><th>Catalog field</th><th>Notes</th></tr>
+    <tr><td><code>model_name</code></td><td><code>model</code></td><td>Exact string match required</td></tr>
+    <tr><td><code>provider</code></td><td><code>provider</code></td><td><code>openai</code> or <code>anthropic</code></td></tr>
+    <tr><td><code>max_input_tokens</code></td><td><code>contextWindow</code></td><td>Copied directly</td></tr>
+    <tr><td><code>supports_reasoning</code></td><td><code>capabilities.reasoning</code></td><td>Copied directly</td></tr>
+    <tr><td>—</td><td><code>avgLatencyMs</code>, <code>qualityScore</code></td><td>Hand-curated <em>per tier</em>; dated variants inherit the family</td></tr>
+    <tr><td>—</td><td><code>capabilities.coding/vision/tools</code></td><td>Tier heuristics (e.g. audio models → <code>vision: false</code>)</td></tr>
+  </table>
+  <p>A model must also be claimable by the provider adapter (<code>resolveModel()</code>) or routing to it fails at preflight. OpenAI adapters accept <code>gpt-*</code>, <code>o*</code>, <code>chatgpt-*</code>, <code>ft:*</code>, etc.; Anthropic accepts <code>claude-*</code>.</p>
+</section>
+
+<section id="engine">
+  <h2>How the Engine Uses the Catalog</h2>
+  <p>On every <code>model: "auto"</code> request, <code>resolveRoute()</code> in <code>engine.ts</code>:</p>
+  <pre class="flow">1. Load org configured providers, active policies, routing_metrics (parallel)
+2. Build candidate set = MODEL_CATALOG filtered to providers with API keys
+   (if no keys → full catalog; missing-key preflight surfaces later)
+3. Resolve policy: feature policy → default policy → hardcoded balanced default
+4. Hard-filter: required_capabilities (hasCapabilities)
+5. Input-token rule: if estimate matches → pin model (skip goal ranking)
+6. Soft-narrow: preferred_providers, then preferred_models (if any survive)
+7. Rank survivors by goal:
+     cheapest     → min costScorePer1K (pricing cache)
+     fastest      → min latency (live metrics → catalog.avgLatencyMs)
+     best_quality → max qualityScore × successRate (live or catalog)
+     balanced     → normalized blend of cost + latency + quality (+ reliability)
+8. Return { provider, model, goal, reason }</pre>
+  <p>Only models in the catalog participate. There are no hardcoded model names in the engine.</p>
+</section>
+
+<section id="cost-score">
+  <h2>Cost Score (<code>costScorePer1K</code>)</h2>
+  <p>For cost-sensitive goals, each entry gets a comparable number: USD cost of a fixed reference workload (1K input tokens + 1K output tokens, no cache), read synchronously from the in-memory pricing cache.</p>
+  <ul>
+    <li><strong>Lower is cheaper.</strong> Only relative ordering matters.</li>
+    <li>Returns <code>null</code> if the model has no pricing row → skipped by <code>cheapest</code> / cost leg of <code>balanced</code>.</li>
+    <li>If every candidate is unpriced, <code>cheapest</code> falls back to <code>best_quality</code> ranking.</li>
+  </ul>
+  <p>See <a href="010_pricingSyncSystem.html">Pricing Sync</a> for how <code>model_pricing</code> is populated and cached.</p>
+</section>
+
+<section id="api">
+  <h2>Dashboard API</h2>
+  <p><code>GET /routing-policies/catalog</code> (Clerk session, requires active org) returns the full catalog with <code>costScorePer1K</code> attached per entry:</p>
+  <pre>{
+  "data": [
+    {
+      "provider": "openai",
+      "model": "gpt-5-nano",
+      "avgLatencyMs": 1800,
+      "qualityScore": 68,
+      "contextWindow": 272000,
+      "capabilities": { "reasoning": true, "coding": true, "vision": true, "tools": true },
+      "costScorePer1K": 0.00045
+    },
+    ...
+  ]
+}</pre>
+  <p>Global list (not org-scoped). The dashboard uses it for preferred-model pickers, input-token rule actions, and routing metadata displays.</p>
+</section>
+
+<section id="validation">
+  <h2>Where the Catalog Gates Configuration</h2>
+  <table>
+    <tr><th>Feature</th><th>Validation</th></tr>
+    <tr><td>Routing policy — <code>preferred_models</code></td><td>Each name must pass <code>isCatalogModel()</code></td></tr>
+    <tr><td>Routing policy — input-token <code>action.model</code></td><td>Must be in catalog; provider must match <code>getCatalogEntry()</code> when set</td></tr>
+    <tr><td>Budget — <code>fallback_model</code></td><td>Must pass <code>isCatalogModel()</code> when policy is <code>fallback_model</code></td></tr>
+    <tr><td>Intelligent routing resolution</td><td>Only catalog entries with configured provider keys are candidates</td></tr>
+  </table>
+</section>
+
+<section id="regen">
+  <h2>Regenerating the Catalog</h2>
+  <p>After a pricing sync adds or removes models, regenerate the catalog from <code>model_pricing</code>:</p>
+  <div class="summary">
+    <strong>Generate catalog</strong> (from the Backend root):<br>
+    <code>npm run gen:catalog</code>
+  </div>
+  <p>This runs <code>node scripts/generate-catalog.mjs</code>, which reads live rows from <code>model_pricing</code> when <code>SUPABASE_URL</code> and <code>SUPABASE_SERVICE_ROLE_KEY</code> are set in <code>.env</code>, otherwise falls back to <code>scripts/model-pricing-export.json</code>.</p>
+  <ol>
+    <li>Ensure pricing is current — run a pricing sync or export <code>model_pricing</code> into <code>scripts/model-pricing-export.json</code> if you are offline from Supabase.</li>
+    <li>Run <code>npm run gen:catalog</code> from the Backend root.</li>
+    <li>Review tier metadata in the generated <code>catalog.ts</code> (latency / quality / vision heuristics).</li>
+    <li>Run <code>npm test</code> and <code>npm run build</code>.</li>
+  </ol>
+  <p>The generator writes two files. Only the first is used at runtime; the second exists solely so routing tests can mock per-token rates without hitting Supabase.</p>
+
+  <h3 id="outputs">Generator output files</h3>
+  <table>
+    <tr><th>File</th><th>Export</th><th>Role</th></tr>
+    <tr>
+      <td><code>src/routing/catalog.ts</code></td>
+      <td><code>MODEL_CATALOG</code></td>
+      <td><strong>Runtime catalog.</strong> The real catalog the routing engine, dashboard <code>GET /catalog</code>, and policy validation read. Every <code>model: "auto"</code> resolution ranks candidates from this array.</td>
+    </tr>
+    <tr>
+      <td><code>src/test-helpers/catalog-pricing.ts</code></td>
+      <td><code>CATALOG_PRICING</code></td>
+      <td><strong>Tests only.</strong> A per-token rate map mirroring <code>model_pricing</code>, used by routing unit tests (e.g. <code>engine.test.ts</code>) to mock <code>getModelPricingSync</code>. Not imported by production code.</td>
+    </tr>
+  </table>
+  <div class="callout">
+    Do not edit <code>CATALOG_PRICING</code> by hand for production behavior — billing and live cost scoring always use the in-memory pricing cache loaded from <code>model_pricing</code>. Regenerate both files together with <code>npm run gen:catalog</code>.
+  </div>
+</section>
+
+<section id="checklist">
+  <h2>Adding a New Routable Model</h2>
+  <ol>
+    <li><strong>Pricing</strong> — ensure LiteLLM sync upserts the model into <code>model_pricing</code> (see <a href="010_pricingSyncSystem.html">Pricing Sync</a>).</li>
+    <li><strong>Catalog</strong> — run <code>npm run gen:catalog</code> (or add an entry manually to <code>MODEL_CATALOG</code>).</li>
+    <li><strong>Adapter</strong> — confirm <code>resolveModel()</code> claims the name (regex or prefix rule).</li>
+    <li><strong>Tests</strong> — update pricing fixture if tests depend on the new model's rates.</li>
+  </ol>
+  <p>No change to <code>engine.ts</code> is required if the model fits existing tiers.</p>
+</section>
+
+<section id="limits">
+  <h2>What the Catalog Does NOT Do</h2>
+  <ul>
+    <li>Does not store dollar prices (pricing table + cache only).</li>
+    <li>Does not list models your org has not synced — only what's in <code>model_pricing</code>.</li>
+    <li>Does not replace OpenAI's live <code>GET /v1/models</code> list (that endpoint passthroughs upstream).</li>
+    <li>Does not apply to explicit <code>model: "gpt-4o"</code> requests — only <code>auto</code> resolution and dashboard validation.</li>
+    <li>Does not guarantee upstream availability — a catalog entry can still 400 if the provider rejects the model ID.</li>
+  </ul>
+</section>
+
+<section id="code">
+  <h2>Key Code Locations</h2>
+  <table>
+    <tr><th>Component</th><th>Path</th></tr>
+    <tr><td>Runtime catalog (<code>MODEL_CATALOG</code>)</td><td><code>src/routing/catalog.ts</code></td></tr>
+    <tr><td>Test pricing fixture (<code>CATALOG_PRICING</code>, tests only)</td><td><code>src/test-helpers/catalog-pricing.ts</code></td></tr>
+    <tr><td>Routing engine (consumer)</td><td><code>src/routing/engine.ts</code></td></tr>
+    <tr><td>Catalog HTTP endpoint</td><td><code>src/routes/routing-policies.route.ts</code> → <code>GET /catalog</code></td></tr>
+    <tr><td>Policy validation</td><td><code>src/routes/routing-policies.route.ts</code>, <code>src/routes/budgets.route.ts</code></td></tr>
+    <tr><td>Pricing cache (cost score)</td><td><code>src/services/pricing.service.ts</code></td></tr>
+    <tr><td>Live metrics (latency / success)</td><td><code>src/services/routing-metrics.service.ts</code></td></tr>
+    <tr><td>Generate catalog command</td><td><code>npm run gen:catalog</code> → <code>scripts/generate-catalog.mjs</code></td></tr>
+    <tr><td>Pricing export input</td><td><code>scripts/model-pricing-export.json</code></td></tr>
+  </table>
+</section>
+
+</main>
+
+<footer>
+  AI API Gateway — Routing Model Catalog · <code>workflow_doc/013_routingCatalog.html</code>
+</footer>
+
+</body>
+</html>
