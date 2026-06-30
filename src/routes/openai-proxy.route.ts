@@ -3,7 +3,6 @@ import { logRequestInBackground } from "../logging/request-log";
 import { getOrgLogPayloads } from "../services/org-settings.service";
 import { ProviderValidationError } from "../providers/types";
 import type { NormalizedUsage, OpenAIShapedRequest, ProviderId } from "../providers/types";
-import { extractRoutingConfig } from "../routing/extract-routing";
 import { resolveRoute } from "../routing/engine";
 import {
   extractRateLimitSnapshot,
@@ -99,12 +98,11 @@ router.post(
     let log = createRequestLogger({ org: orgId, req: requestId });
 
     const body = (req.body ?? {}) as OpenAIShapedRequest;
-    // Strip the gateway-only envelopes off the body before forwarding upstream:
-    // first the intelligent-routing envelope, then the fallback/retry/timeout
-    // config. cleanBody is what every upstream attempt forwards; the original
-    // body is what we audit.
-    const { cleanBody: routingStrippedBody, routing } = extractRoutingConfig(body);
-    const { cleanBody: reliabilityCleanBody, config } = extractReliabilityConfig(routingStrippedBody);
+    // Strip the gateway-only fallback/retry/timeout envelope off the body before
+    // forwarding upstream. cleanBody is what every upstream attempt forwards; the
+    // original body is what we audit. Intelligent routing (V2) is driven by
+    // metadata.feature (see below), not by a per-request routing envelope.
+    const { cleanBody: reliabilityCleanBody, config } = extractReliabilityConfig(body);
     // Mutable: input guardrails (PII mask) may replace this with a redacted body
     // before it's forwarded upstream.
     let cleanBody = reliabilityCleanBody;
@@ -395,16 +393,17 @@ router.post(
       }
 
       // Intelligent routing: resolve `model: "auto"` to a concrete provider +
-      // model before the attempt/fallback machinery runs. resolveRoute reads the
-      // model catalog, org routing rules, and the request routing goal; its
-      // dependencies fail open (empty rules/providers) so it doesn't throw on a
+      // model before the attempt/fallback machinery runs. resolveRoute loads the
+      // org's Feature Routing Policy for metadata.feature (or the Default Routing
+      // Policy when no feature is given) and ranks the model catalog; its
+      // dependencies fail open (empty policies/providers) so it doesn't throw on a
       // transient DB blip. The rest of the pipeline is unchanged — it just sees a
       // concrete model + provider override. Skipped when a budget fallback already
       // pinned the model above.
       if (!budgetFallback && requestedModel === "auto") {
         const decision = await resolveRoute({
           orgId,
-          routing,
+          feature: metadata?.feature,
           messages: cleanBody.messages,
           log,
         });

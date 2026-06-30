@@ -37,12 +37,15 @@ The test suite is built **incrementally**.
   engine is the mock seam; the route's enforcement wiring runs for real.
 - **Increment 8** — **intelligent routing** (`model: "auto"`): the routing engine
   (`routing/engine.test.ts` — goal ranking, candidate scoping to configured
-  providers, org-rule precedence/skip-on-stale, `prompt_tokens` rules),
-  plus the route's routing wiring (`openai-proxy.routing.test.ts`) through the
-  handler harness — resolved model on the attempt list, the `routing` block
-  surfaced (top-level non-streaming / inside `gateway_metadata` streaming), and the
-  routing log fields. The engine runs for real; only its DB seams + the pricing
-  cache are mocked.
+  providers, feature→policy resolution + default/hardcoded fallback,
+  required-capability filtering, preferred-provider/model soft narrowing, and the
+  input-token pin), the routing-policies CRUD route
+  (`routing-policies.route.test.ts` — validation, 409 on duplicate feature/second
+  default), plus the route's routing wiring (`openai-proxy.routing.test.ts`)
+  through the handler harness — resolved model on the attempt list, the `routing`
+  block surfaced (top-level non-streaming / inside `gateway_metadata` streaming),
+  and the routing log fields. The engine runs for real; only its DB seams + the
+  pricing cache are mocked.
 - **Increment 9** — the **streaming edge paths** (`openai-proxy.streaming.test.ts`):
   mid-stream **client disconnect** (a failing `res.write` trips `clientGone` →
   reader cancelled, `gateway_metadata` suppressed, terminal row
@@ -286,11 +289,14 @@ keeping `createAttemptDeadline` and the rate-limit helpers real. A tiny
 
 Runs the real ranking logic and the real `MODEL_CATALOG` + token estimator;
 only the I/O seams are mocked. `engine.test.ts` mocks `getConfiguredProviders`,
-`getActiveRoutingRules`, and `getModelPricingSync` (a fixed per-model cost map so
+`getActivePolicies`, and `getModelPricingSync` (a fixed per-model cost map so
 the cheapest/balanced winners are deterministic), and asserts the **extreme-goal**
 winners by re-deriving them independently from the catalog (min latency / max
 quality / min cost score) rather than hardcoding model names — so the tests
-validate the selection logic, not a particular catalog snapshot.
+validate the selection logic, not a particular catalog snapshot. It also covers
+feature→policy resolution (feature policy / default policy / hardcoded fallback),
+the required-capability hard filter, preferred-provider/model soft narrowing, and
+the input-token pin.
 
 `openai-proxy.routing.test.ts` drives the **route's** routing wiring through the
 handler harness with the engine running for real (its DB seams + pricing cache
@@ -319,8 +325,8 @@ concrete model leaves the response and log fields untouched.
 | `routes/openai-models.route.ts` | verbatim list passthrough, missing-key 400, bad-key 401 passthrough, network→502 | high |
 | `e2e-smoke.test.ts` (full stack) | real HTTP through auth + route + routing + fallback + adapters + cost, mocking only global `fetch`: OpenAI/Anthropic success, gateway-key + Clerk-session auth, 401/preflight/upstream-error, 429 failover, `auto` routing, budget hard-stop + `fallback_model`, PII mask + output block, rate-limit headers, payload logging, `/v1/responses` + `/v1/models` | end-to-end |
 | `guardrails/detectors/pii.ts` | `scanPii` (string) + `scanPiiInContent` (messages / Responses input): redaction, counts/total accuracy (regression guard), non-text parts untouched | high |
-| `routing/engine.ts` | goal ranking, candidate scoping, org-rule precedence + stale/unconfigured skip, `prompt_tokens` rules | high |
-| `routing/extract-routing.ts` | `routing` envelope strip + default | 100% |
+| `routing/engine.ts` | goal ranking, candidate scoping, feature/default/hardcoded policy resolution, required-capability filter, preferred soft narrowing, input-token pin | high |
+| `routes/routing-policies.route.ts` | CRUD, Zod validation, 409 on duplicate feature/second default, catalog endpoint | high |
 | `lib/fetch-retry.ts` | retryable-status/network classification, backoff schedule, `Retry-After` (numeric + HTTP-date), abort, body cancel | 100% |
 | `lib/fallback.ts` | pure helpers; orchestration: preflight, success, terminal 401/500 (breaker), failover, circuit-open skip, chain-exhausted re-surface, validation handling | high |
 | `routes/proxy-shared.ts` | `extractStreamedAssistantText`, total/per-attempt timeout resolution, `createAttemptDeadline` (timer/parent-abort/dispose), `PerAttemptTimeoutError` | high |

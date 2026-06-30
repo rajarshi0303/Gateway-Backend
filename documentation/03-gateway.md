@@ -22,11 +22,11 @@ lifecycle in [01-architecture.md](01-architecture.md).
 When `model` is `"auto"`, the route resolves a concrete provider/model via
 `resolveRoute` ([14-routing.md](14-routing.md)) **before** building the attempt
 list — it then feeds the resolved model + a provider override into the existing
-`buildAttemptList`/`executeWithFallback` path unchanged. The gateway-only
-`routing` envelope (`{ goal, task }`) is stripped from the body before forwarding
-(`extractRoutingConfig`, like `extractReliabilityConfig`). The decision is logged
-as `requested_model` / `routing_goal` / `routing_reason`. Any other model skips
-routing entirely.
+`buildAttemptList`/`executeWithFallback` path unchanged. Routing is driven by the
+org's Feature Routing Policy for the request's `metadata.feature` (or the Default
+Routing Policy when no feature matches) — there is no per-request routing
+envelope. The decision is logged as `requested_model` / `routing_goal` /
+`routing_reason`. Any other model skips routing entirely.
 
 ### Guardrails (org safety / usage controls)
 When the org has guardrails enabled, two phases run inside this route:

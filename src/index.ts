@@ -7,7 +7,7 @@ import { requireOrg } from "./middleware/clerk-auth";
 import { requireGatewayAuth } from "./middleware/gateway-auth";
 import providerKeysRouter from "./routes/provider-keys.route";
 import apiKeysRouter from "./routes/api-keys.route";
-import routingRulesRouter from "./routes/routing-rules.route";
+import routingPoliciesRouter from "./routes/routing-policies.route";
 import guardrailsRouter from "./routes/guardrails.route";
 import budgetsRouter from "./routes/budgets.route";
 import openaiProxyRouter from "./routes/openai-proxy.route";
@@ -83,7 +83,7 @@ app.get("/me", requireOrg, (req: Request, res: Response) => {
 
 app.use("/provider-keys", providerKeysRouter);
 app.use("/api-keys", apiKeysRouter);
-app.use("/routing-rules", routingRulesRouter);
+app.use("/routing-policies", routingPoliciesRouter);
 app.use("/guardrails", guardrailsRouter);
 app.use("/budgets", budgetsRouter);
 // Authenticate the whole /openai surface once. Mounting several routers on the

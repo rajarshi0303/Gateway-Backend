@@ -62,9 +62,10 @@ vi.mock("../logging/guardrail-violation-log", () => ({
 }));
 // Clerk session auth fallback (used only when there is no ag_live_ bearer token).
 vi.mock("@clerk/express", () => ({ getAuth: vi.fn() }));
-// Routing rules are read by the routing engine on a `model: "auto"` request.
-vi.mock("../services/routing-rules.service", () => ({
-  getActiveRoutingRules: vi.fn().mockResolvedValue([]),
+// Feature routing policies are read by the routing engine on a `model: "auto"`
+// request. Empty → the engine uses the hardcoded balanced default.
+vi.mock("../services/feature-policies.service", () => ({
+  getActivePolicies: vi.fn().mockResolvedValue([]),
 }));
 
 import { getAuth } from "@clerk/express";
@@ -79,7 +80,7 @@ import {
   recordBudgetActionInBackground,
 } from "../services/budget.service";
 import { getOrgLogPayloads, getConfiguredProviders } from "../services/org-settings.service";
-import { getActiveRoutingRules } from "../services/routing-rules.service";
+import { getActivePolicies } from "../services/feature-policies.service";
 import { logRequestInBackground } from "../logging/request-log";
 import { logGuardrailViolationsInBackground } from "../logging/guardrail-violation-log";
 import { recordSuccess } from "../lib/circuit-breaker";
@@ -100,7 +101,7 @@ const mockedFallback = vi.mocked(resolveBudgetFallback);
 const mockedBudgetAction = vi.mocked(recordBudgetActionInBackground);
 const mockedLogPayloads = vi.mocked(getOrgLogPayloads);
 const mockedConfigured = vi.mocked(getConfiguredProviders);
-const mockedRules = vi.mocked(getActiveRoutingRules);
+const mockedPolicies = vi.mocked(getActivePolicies);
 const mockedLog = vi.mocked(logRequestInBackground);
 const mockedViolationLog = vi.mocked(logGuardrailViolationsInBackground);
 
@@ -172,7 +173,7 @@ beforeEach(() => {
   mockedSpend.mockResolvedValue({ periodStart: "2026-06-01", spendUsd: 0, overBudget: false });
   mockedLogPayloads.mockResolvedValue(false);
   mockedConfigured.mockResolvedValue([]);
-  mockedRules.mockResolvedValue([]);
+  mockedPolicies.mockResolvedValue([]);
   // Reset the per-provider circuit breaker so test order can't leak open state.
   recordSuccess("openai");
   recordSuccess("anthropic");

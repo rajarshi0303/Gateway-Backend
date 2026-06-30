@@ -711,7 +711,7 @@
           <ul class="feature-list">
             <li>Sign-up, sign-in, organization creation, invites, password reset, and account management</li>
             <li>Social sign-in: Google, Microsoft, GitHub</li>
-            <li>Dashboard routes require an active organization: account, provider keys, gateway keys, routing rules, guardrails, and budgets</li>
+            <li>Dashboard routes require an active organization: account, provider keys, gateway keys, routing policies, guardrails, and budgets</li>
             <li>Current session exposes <strong>authType</strong>, <strong>orgId</strong>, and <strong>userId</strong> to the dashboard</li>
           </ul>
         </div>
@@ -822,27 +822,27 @@
           </div>
           <div>
             <h3 class="section-title">Intelligent Routing</h3>
-            <p class="section-subtitle">Automatic model selection by goal or custom rules</p>
+            <p class="section-subtitle">Automatic model selection by feature routing policy</p>
           </div>
         </div>
-        <p class="feature-summary">Set <code>model: "auto"</code> on chat completions and the gateway picks a model based on your goal or rules. Chat completions only—not the Responses API.</p>
+        <p class="feature-summary">Set <code>model: "auto"</code> and a <code>metadata.feature</code> tag on chat completions; the gateway picks a model from that feature's routing policy, configured in the dashboard. Chat completions only—not the Responses API.</p>
         <div class="subsection">
           <h4 class="subsection-title">Capabilities</h4>
           <ul class="feature-list">
-            <li>Routing goals: <span class="tag">cheapest</span> <span class="tag">fastest</span> <span class="tag">best_quality</span> <span class="tag">balanced</span></li>
-            <li>Optional <strong>routing.task</strong> label for rule matching</li>
-            <li>Custom rules by task or estimated prompt size, with priority ordering, enable/disable toggle, and optional provider override</li>
-            <li>Capability-aware selection — vision, tools, and context window requirements</li>
+            <li>One Feature Routing Policy per feature, plus one org Default Routing Policy</li>
+            <li>Selected by the request's <strong>metadata.feature</strong> tag (default policy when none matches)</li>
+            <li>Each policy holds: goal (<span class="tag">cheapest</span> <span class="tag">fastest</span> <span class="tag">best_quality</span> <span class="tag">balanced</span>), required capabilities, preferred providers/models, and an optional input-token rule</li>
+            <li>Required capabilities are a hard filter; preferred providers/models are a soft preference</li>
+            <li>Input-token rule pins a specific model above a token threshold (overrides the goal)</li>
             <li>Considers only providers with keys configured for the organization</li>
-            <li>Decision priority: organization rule → request goal → system default</li>
             <li>Routing metadata in responses: <strong>requested_model</strong>, <strong>resolved_provider</strong>, <strong>resolved_model</strong>, <strong>goal</strong>, <strong>reason</strong></li>
-            <li>Model catalog with relative cost scores for rule configuration</li>
+            <li>Model catalog with relative cost scores for policy configuration</li>
           </ul>
         </div>
         <div class="subsection">
           <h4 class="subsection-title">Notes</h4>
           <ul class="feature-list">
-            <li>Routing rules can be created and deleted; there is no update endpoint</li>
+            <li>Policies are created, updated, and deleted from the dashboard; exactly one per feature and one default per org</li>
           </ul>
         </div>
       </section>

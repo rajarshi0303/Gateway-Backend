@@ -51,7 +51,7 @@ bounded, drained on shutdown — see [05-reliability.md](05-reliability.md)).
 | `error_type` | `classifyUpstreamError` / literals | error paths; deduped |
 | `rate_limit` | `extractRateLimitSnapshot` | when provider sent rate-limit headers; deduped |
 | `requested_model` | the model the caller asked for (`"auto"` or concrete) | always |
-| `routing_goal` | `"rule"` or the applied routing goal | `model: "auto"` requests only |
+| `routing_goal` | the applied policy goal, or `"input_token"` when a token rule pinned the model | `model: "auto"` requests only |
 | `routing_reason` | human-readable why-this-model explanation | `model: "auto"` requests only |
 
 > Routing columns (migration 020) capture intelligent-routing decisions

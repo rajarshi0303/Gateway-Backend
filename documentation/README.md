@@ -24,7 +24,7 @@ cost. Read these instead of the whole codebase to get productive fast.
 | 11 | [Organizations & Users](11-organizations.md) | multi-tenancy, org settings, Clerk mirroring |
 | 12 | [Database](12-database.md) | schema, migrations, indexes, conventions |
 | 13 | [Rate-Limit Intelligence](13-rate-limiting.md) | header normalization, error classification |
-| 14 | [Intelligent Routing](14-routing.md) | `model: "auto"`, model catalog, routing goals + rules |
+| 14 | [Intelligent Routing](14-routing.md) | `model: "auto"`, feature routing policies, model catalog |
 | 15 | [Guardrails](15-guardrails.md) | org safety/privacy controls: PII, injection, keywords, max input tokens |
 | 16 | [Cost Governance](16-cost-governance.md) | org monthly budgets: enforcement policies, spend tracking, threshold alerts |
 | 17 | [Cost Forecast](17-cost-forecast.md) | daily spend prediction: run-rate + trend, snapshots, projected-overage alerts |

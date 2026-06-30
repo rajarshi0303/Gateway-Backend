@@ -17,12 +17,35 @@
 import type { ProviderId } from "../providers/types";
 import { getModelPricingSync } from "../services/pricing.service";
 
+// Routing optimization goals — the way a feature policy ranks candidate models
+// once required capabilities and provider/model preferences have been applied.
+// Lives here (the routing domain's source of truth) so the engine and the
+// routing-policies route validation share one definition.
+export const ROUTING_GOALS = [
+  "cheapest",
+  "fastest",
+  "best_quality",
+  "balanced",
+] as const;
+
+export type RoutingGoal = (typeof ROUTING_GOALS)[number];
+
 export interface ModelCapabilities {
   reasoning: boolean;
   coding: boolean;
   vision: boolean;
   tools: boolean;
 }
+
+// Capability keys a policy can require (the keys of ModelCapabilities).
+export const CAPABILITY_KEYS = [
+  "reasoning",
+  "coding",
+  "vision",
+  "tools",
+] as const;
+
+export type CapabilityKey = (typeof CAPABILITY_KEYS)[number];
 
 export interface CatalogEntry {
   provider: ProviderId;
@@ -148,9 +171,18 @@ export function getCatalogEntry(
 }
 
 // True when `model` exists in the catalog under any provider. Used to validate
-// routing-rule actions at create time.
+// policy preferred-models and input-token actions at create time.
 export function isCatalogModel(model: string): boolean {
   return MODEL_CATALOG.some((e) => e.model === model);
+}
+
+// True when the entry supports every required capability. Used as the hard
+// filter applied to candidates before goal ranking (an empty list matches all).
+export function hasCapabilities(
+  entry: CatalogEntry,
+  required: readonly CapabilityKey[],
+): boolean {
+  return required.every((cap) => entry.capabilities[cap]);
 }
 
 // Comparable cost score for an entry: the USD cost of a fixed reference token

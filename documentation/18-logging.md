@@ -153,18 +153,18 @@ When `model: "auto"`, the routing engine (`src/routing/engine.ts`) logs every
 internal step, so you can see *why* a model was chosen, not just *which*:
 
 ```
-[routing] INFO Auto routing — candidate set built — candidates=12 source=configured configuredProviders=openai,anthropic
-[routing] INFO Evaluating org routing rules — rules=3 task=summarization promptTokens=null
-[routing] INFO Routing rule condition matched — priority=10 condition=task eq summarization
-[routing] INFO Resolved by org rule — provider=anthropic model=claude-sonnet-4-5 reason=matched rule #10: ...
+[routing] INFO Auto routing — policy resolved — candidates=12 source=configured configuredProviders=openai,anthropic feature=code_assistant policy=feature goal=best_quality
+[routing] INFO Ranking by goal — goal=best_quality candidates=8 policy=feature
+[routing] INFO Goal pick: best_quality — provider=anthropic model=claude-opus-4-8 qualityScore=96 scored=8
 ```
-…or, when no rule matches:
+…or, when the policy has an input-token rule that matches:
 ```
-[routing] INFO No rule matched — applying goal — goal=balanced requestedGoal=null systemDefault=true
-[routing] INFO Goal pick: balanced — provider=openai model=gpt-5-mini qualityScore=82 avgLatencyMs=600 systemDefault=true
+[routing] INFO Evaluating input-token rule — operator=gt threshold=50000 promptTokens=64210 matched=true
+[routing] INFO Resolved by input-token rule — provider=anthropic model=claude-sonnet-4-6
 ```
-Stale rules are surfaced (`Rule matched but skipped — model not in catalog` /
-`— provider not configured`), as are unpriced fallbacks.
+A stale input-token pin is surfaced (`Input-token rule matched but skipped —
+model not in catalog` / `— provider not configured`), as is a required-capability
+filter that would empty the candidate set, and unpriced fallbacks.
 
 The route then emits `[routing] Selected route` when `model:"auto"`. The engine
 takes an optional `log` (defaulting to a context-free logger) so tests/other
@@ -175,10 +175,10 @@ callers need none.
 - `src/routes/openai-proxy.route.ts`, `openai-responses.route.ts`,
   `openai-models.route.ts` — the data-plane request journey: entry, all phases,
   response paths, catch, and the `x-gateway-request-id` header.
-- `src/routes/{provider-keys,api-keys,routing-rules,guardrails,budgets,pricing-sync}.route.ts`
+- `src/routes/{provider-keys,api-keys,routing-policies,guardrails,budgets,pricing-sync}.route.ts`
   — control-plane outcome logs (org-scoped, no req id). `/provider-keys`,
-  `/api-keys`, and `/routing-rules` log **mutations only** (credential or rule
-  create/save/delete/revoke); `/guardrails` and `/budgets` log **config updates
+  `/api-keys`, and `/routing-policies` log **mutations only** (credential or policy
+  create/save/update/delete/revoke); `/guardrails` and `/budgets` log **config updates
   only** (PUT). `/internal/sync-pricing` logs **auth rejections** in the route;
   sync progress in `pricing-sync.service.ts`. List reads and expected 4xx
   responses are omitted to avoid dashboard-poll noise.
@@ -188,7 +188,7 @@ callers need none.
 - `src/logging/request-log.ts` — `log` persistence errors; writes
   `gateway_request_id`.
 - Background services/jobs (`pricing`, `pricing-sync`, `budget`, `cost-forecast`,
-  `email`, `org-settings`, `routing-rules`, `circuit-breaker`, `background-tasks`,
+  `email`, `org-settings`, `feature-policies`, `circuit-breaker`, `background-tasks`,
   `index.ts`) use `createLogger()` with the matching step tag.
 
 > `src/config/env.ts` keeps its raw `console.error` — it runs before the logger
@@ -201,7 +201,7 @@ callers need none.
 - Don't log success of the audit write or per-token detail beyond the `cost`
   line — keep the trace one line per meaningful step.
 - Control-plane **list** endpoints and expected client **4xx** responses are
-  usually omitted (HTTP access logs suffice); always log credential, routing rule,
+  usually omitted (HTTP access logs suffice); always log credential, routing policy,
   and guardrail config **mutations** (`[api-key]` / `[provider-key]` / `[routing]`
   save/delete on the dashboard routes; `[guardrail]` / `[budget]` PUT on
   `/guardrails` and `/budgets`).

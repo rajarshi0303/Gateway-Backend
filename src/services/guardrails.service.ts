@@ -7,7 +7,7 @@ const log = createLogger();
 
 // Per-org guardrail config. `getActiveGuardrails` is read on every proxied
 // request, so it's cached in-memory with a short TTL (same pattern as
-// org-settings.service.ts and routing-rules.service.ts). A config change takes
+// org-settings.service.ts and feature-policies.service.ts). A config change takes
 // effect within CACHE_TTL_MS, and immediately on write (upsert invalidates).
 const CACHE_TTL_MS = 60_000;
 
