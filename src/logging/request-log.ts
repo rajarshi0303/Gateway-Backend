@@ -75,7 +75,7 @@ export interface RequestLogEntry {
   // Intelligent-routing decision (`model: "auto"`). requestedModel is what the
   // caller asked for ("auto" when routing ran, else the concrete model); the
   // resolved provider/model are the existing provider/model fields. routingGoal
-  // is "rule" when an org rule matched, else the applied goal. All absent on
+  // is the applied policy goal (or "input_token" / "budget_fallback"). Absent on
   // non-auto requests (routing didn't run).
   requestedModel?: string;
   routingGoal?: string;
