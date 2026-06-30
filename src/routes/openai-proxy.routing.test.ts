@@ -30,6 +30,9 @@ vi.mock("../services/budget.service", () => ({
 vi.mock("../services/feature-policies.service", () => ({
   getActivePolicies: vi.fn().mockResolvedValue([]),
 }));
+vi.mock("../services/routing-metrics.service", () => ({
+  getRoutingMetrics: vi.fn().mockResolvedValue(new Map()),
+}));
 vi.mock("../services/pricing.service", () => ({ getModelPricingSync: vi.fn() }));
 vi.mock("../lib/pricing", () => ({ calculateCostUsd: vi.fn() }));
 vi.mock("../logging/request-log", () => ({ logRequestInBackground: vi.fn() }));

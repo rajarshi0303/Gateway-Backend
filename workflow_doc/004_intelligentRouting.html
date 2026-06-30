@@ -137,6 +137,7 @@
     <a href="#feature-policy">Feature Policy</a>
     <a href="#policy">Policy Fields</a>
     <a href="#goals">Routing Goals</a>
+    <a href="#live-metrics">Live Metrics</a>
     <a href="#limits">What It Does NOT Do</a>
   </nav>
 </div>
@@ -323,13 +324,13 @@ GPT-5.5</pre>
 
 <p>Finally, the gateway ranks the remaining models according to the configured Goal.</p>
 
-<p>Examples:</p>
+<p>Each goal ranks candidates using a specific signal (or blend):</p>
 
 <ul>
-<li><strong>Cheapest</strong> → Lowest cost</li>
-<li><strong>Fastest</strong> → Lowest latency</li>
-<li><strong>Best Quality</strong> → Highest quality score</li>
-<li><strong>Balanced</strong> → Best overall balance of cost, speed, and quality</li>
+<li><strong>Cheapest</strong> → Live Pricing</li>
+<li><strong>Fastest</strong> → Live Latency</li>
+<li><strong>Best Quality</strong> → Manual Quality Score × Live Success Rate</li>
+<li><strong>Balanced</strong> → Live Pricing + Live Latency + Manual Quality Score + Live Success Rate</li>
 </ul>
 
 <p>The highest-ranked model is selected.</p>
@@ -404,21 +405,56 @@ A Feature Routing Policy works like a <strong>filtering pipeline</strong>. The g
 <p>The policy's goal ranks the remaining candidates.</p>
 
 <table>
-<tr><th>Goal</th><th>Logic</th></tr>
-<tr><td>cheapest</td><td>Choose the lowest-cost model.</td></tr>
-<tr><td>fastest</td><td>Choose the model with the lowest average latency.</td></tr>
-<tr><td>best_quality</td><td>Choose the model with the highest quality score.</td></tr>
-<tr><td>balanced</td><td>Choose the best balance of cost, speed and quality.</td></tr>
+<tr><th>Goal</th><th>Signal</th><th>Logic</th></tr>
+<tr><td>cheapest</td><td>Live Pricing</td><td>Choose the lowest-cost model from <code>model_pricing</code>.</td></tr>
+<tr><td>fastest</td><td>Live Latency</td><td>Choose the model with the lowest average latency from <code>routing_metrics</code>; falls back to <code>catalog.avgLatencyMs</code>.</td></tr>
+<tr><td>best_quality</td><td>Manual Quality Score × Live Success Rate</td><td>Choose the highest <code>catalog.qualityScore × routing_metrics.success_rate</code>; falls back to raw catalog score.</td></tr>
+<tr><td>balanced</td><td>Live Pricing + Live Latency + Manual Quality Score + Live Success Rate</td><td>4-way normalized blend. Degrades to 3-way blend when no live data meets the traffic threshold.</td></tr>
 </table>
 
-<h2>How Models Are Compared</h2>
+<h2 id="live-metrics">Live Routing Metrics</h2>
+
+<p>Routing decisions use a combination of live signals and hand-curated catalog values. Live signals are collected automatically from production traffic.</p>
 
 <table>
-<tr><th>Metric</th><th>Source</th></tr>
-<tr><td>Cost</td><td>Live pricing database (synced from LiteLLM)</td></tr>
-<tr><td>Latency</td><td>Developer-maintained values in <code>catalog.ts</code></td></tr>
-<tr><td>Quality</td><td>Developer-maintained values in <code>catalog.ts</code></td></tr>
+<tr><th>Goal</th><th>Metric</th><th>Source</th></tr>
+<tr><td><code>cheapest</code></td><td>Live Pricing</td><td><code>model_pricing</code> table — synced from LiteLLM (already live, no change)</td></tr>
+<tr><td><code>fastest</code></td><td>Live Latency</td><td><code>routing_metrics.average_latency_ms</code> → fallback: <code>catalog.avgLatencyMs</code></td></tr>
+<tr><td><code>best_quality</code></td><td>Manual Quality Score × Live Success Rate</td><td><code>catalog.qualityScore × routing_metrics.success_rate</code> → fallback: raw catalog score</td></tr>
+<tr><td><code>balanced</code></td><td>Live Pricing + Live Latency + Manual Quality Score + Live Success Rate</td><td>4-way normalized blend → fallback: 3-way blend when no live data exists</td></tr>
 </table>
+
+<h3>How Live Metrics Are Collected</h3>
+
+<p>A background cron job aggregates the last 24 hours of <code>request_logs</code> every 12 hours and writes the results to the <code>routing_metrics</code> table (one row per provider + model). The routing engine reads from this table via a 30-second in-memory cache.</p>
+
+<table>
+<tr><th>Metric</th><th>Definition</th></tr>
+<tr><td>Average Latency</td><td>Mean <code>latency_ms</code> across successful requests in the window</td></tr>
+<tr><td>Success Rate</td><td>Successful requests / total requests</td></tr>
+<tr><td>Error Rate</td><td>Failed requests / total requests</td></tr>
+<tr><td>Availability</td><td>Fraction of 1-hour slots in the window with at least one successful request</td></tr>
+<tr><td>Request Count</td><td>Total requests in the window (used to gate live metrics usage)</td></tr>
+</table>
+
+<h3>Threshold &amp; Fallback</h3>
+
+<p>Live metrics are only applied when a model has at least <strong>100 requests</strong> in the aggregation window (configurable via <code>ROUTING_METRICS_MIN_REQUEST_COUNT</code>). Below this threshold, the engine falls back to <code>catalog.ts</code> values silently. New or rarely-used models always participate in routing using catalog defaults.</p>
+
+<h3>Configuration</h3>
+
+<table>
+<tr><th>Env Var</th><th>Default</th><th>Purpose</th></tr>
+<tr><td><code>ROUTING_METRICS_ENABLED</code></td><td><code>false</code></td><td>Enable the aggregation cron. Must be set on <strong>one instance only</strong>.</td></tr>
+<tr><td><code>ROUTING_METRICS_CRON</code></td><td><code>0 */12 * * *</code></td><td>Cron schedule (UTC). Default: 00:00 and 12:00 UTC.</td></tr>
+<tr><td><code>ROUTING_METRICS_WINDOW_HOURS</code></td><td><code>24</code></td><td>Lookback window for aggregation (hours).</td></tr>
+<tr><td><code>ROUTING_METRICS_MIN_REQUEST_COUNT</code></td><td><code>100</code></td><td>Minimum requests required before live metrics override catalog values.</td></tr>
+<tr><td><code>ROUTING_METRICS_CACHE_TTL_MS</code></td><td><code>30000</code></td><td>In-memory cache TTL for routing_metrics reads (milliseconds).</td></tr>
+</table>
+
+<p>The engine is always fail-open: if the <code>routing_metrics</code> table is unreachable or empty, routing falls back to catalog values without failing the request.</p>
+
+<h2>How Models Are Compared</h2>
 
 <p><strong>Only models from providers that your organization has configured API keys for are considered.</strong></p>
 
@@ -426,8 +462,9 @@ A Feature Routing Policy works like a <strong>filtering pipeline</strong>. The g
 
 <ul>
 <li><b>Cost</b> – Loaded from the <code>model_pricing</code> database and refreshed through the pricing sync.</li>
-<li><b>Latency</b> – Manually maintained average latency stored in <code>catalog.ts</code>.</li>
-<li><b>Quality</b> – Manually maintained quality score stored in <code>catalog.ts</code>.</li>
+<li><b>Latency</b> – Live average from <code>routing_metrics</code> when sufficient traffic exists; otherwise the hand-maintained estimate in <code>catalog.ts</code>.</li>
+<li><b>Manual Quality Score</b> – Hand-maintained score in <code>catalog.ts</code> (<code>qualityScore</code>), scaled by live success rate when available.</li>
+<li><b>Success Rate</b> – Live metric from <code>routing_metrics</code>, used as a reliability dimension in the <code>balanced</code> goal and as a quality multiplier in <code>best_quality</code>.</li>
 </ul>
 
 <h2>Step 5 – Call Provider</h2>
@@ -473,7 +510,7 @@ A Feature Routing Policy works like a <strong>filtering pipeline</strong>. The g
 <li>Does not run when a specific model (e.g. GPT-4o) is requested.</li>
 <li>Does not classify prompts automatically. The client provides the feature tag.</li>
 <li>Does not accept routing goals or task labels from the SDK — strategy lives in the dashboard policy.</li>
-<li>Does not measure live latency or quality. Those values currently come from <code>catalog.ts</code>.</li>
+<li>Does not score quality dynamically. The quality dimension uses <code>catalog.qualityScore</code>, scaled by live success rate when sufficient traffic data is available.</li>
 </ul>
 
 <h2>Summary</h2>

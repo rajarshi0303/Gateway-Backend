@@ -15,17 +15,22 @@ vi.mock("../services/feature-policies.service", () => ({
 vi.mock("../services/pricing.service", () => ({
   getModelPricingSync: vi.fn(),
 }));
+vi.mock("../services/routing-metrics.service", () => ({
+  getRoutingMetrics: vi.fn(),
+}));
 
 import { resolveRoute } from "./engine";
 import { MODEL_CATALOG, type CatalogEntry } from "./catalog";
 import { getConfiguredProviders } from "../services/org-settings.service";
 import { getActivePolicies } from "../services/feature-policies.service";
 import { getModelPricingSync } from "../services/pricing.service";
+import { getRoutingMetrics, type RoutingMetricsMap } from "../services/routing-metrics.service";
 import type { ProviderId } from "../providers/types";
 
 const mockedProviders = vi.mocked(getConfiguredProviders);
 const mockedPolicies = vi.mocked(getActivePolicies);
 const mockedPricing = vi.mocked(getModelPricingSync);
+const mockedMetrics = vi.mocked(getRoutingMetrics);
 
 // Distinct (input,output) per-token cost for every catalog model, so the cost
 // score (input+output)*1000 is unique and the cheapest/balanced winners are
@@ -83,6 +88,8 @@ const policy = (over: Record<string, unknown> = {}) => ({
 beforeEach(() => {
   mockedPolicies.mockResolvedValue([]);
   mockedProviders.mockResolvedValue(["openai", "anthropic"]);
+  // Default: empty metrics map — engine uses catalog fallback (same as pre-live-metrics behavior).
+  mockedMetrics.mockResolvedValue(new Map());
   mockedPricing.mockImplementation((model: string) => {
     const c = COST[model];
     if (!c) return null;
@@ -332,5 +339,157 @@ describe("resolveRoute — input-token rule", () => {
     const d = await run("chat", [{ role: "user", content: big }]);
     expect(d.provider).toBe("openai");
     expect(d.goal).toBe("cheapest");
+  });
+});
+
+// ---- Live routing metrics integration --------------------------------------
+
+// Helper to build a RoutingMetricsMap entry above the MIN_REQUEST_COUNT threshold
+// (default 100) with sensible defaults that can be overridden per test.
+function metricsEntry(
+  provider: string,
+  model: string,
+  overrides: Partial<{
+    averageLatencyMs: number | null;
+    successRate: number;
+    requestCount: number;
+  }> = {},
+): ReturnType<RoutingMetricsMap["get"]> & object {
+  return {
+    provider,
+    model,
+    averageLatencyMs: 3000,
+    successRate: 1.0,
+    errorRate: 0.0,
+    availability: 1.0,
+    requestCount: 200,
+    ...overrides,
+  };
+}
+
+describe("resolveRoute — live metrics integration", () => {
+  it("'fastest' uses live averageLatencyMs when requestCount meets threshold", async () => {
+    // Give claude-haiku-4-5 an extremely low live latency so it wins even though
+    // gpt-5.4-nano has the lowest catalog latency (2000ms). All other models get
+    // live latency high enough that they can't interfere.
+    const map: RoutingMetricsMap = new Map();
+    map.set("anthropic:claude-haiku-4-5", metricsEntry("anthropic", "claude-haiku-4-5", { averageLatencyMs: 50 }));
+    for (const e of MODEL_CATALOG.filter((m) => m.model !== "claude-haiku-4-5")) {
+      map.set(`${e.provider}:${e.model}`, metricsEntry(e.provider, e.model, { averageLatencyMs: 99_999 }));
+    }
+    mockedMetrics.mockResolvedValue(map);
+    mockedPolicies.mockResolvedValue([policy({ goal: "fastest" }) as never]);
+
+    const d = await run("chat");
+
+    expect(d.model).toBe("claude-haiku-4-5");
+    expect(d.provider).toBe("anthropic");
+    expect(d.goal).toBe("fastest");
+  });
+
+  it("'fastest' falls back to catalog avgLatencyMs when requestCount is below threshold", async () => {
+    // Give claude-haiku-4-5 a very low live latency but a requestCount below the
+    // default threshold (100). The engine must ignore it and use catalog values —
+    // the catalog-fastest model is gpt-5.4-nano (2000ms).
+    const map: RoutingMetricsMap = new Map();
+    map.set("anthropic:claude-haiku-4-5", metricsEntry("anthropic", "claude-haiku-4-5", {
+      averageLatencyMs: 50,
+      requestCount: 5, // below threshold
+    }));
+    mockedMetrics.mockResolvedValue(map);
+    mockedPolicies.mockResolvedValue([policy({ goal: "fastest" }) as never]);
+
+    const d = await run("chat");
+
+    // Catalog-fastest is gpt-5.4-nano (2000ms, lowest in MODEL_CATALOG).
+    const catalogFastest = candidatesFor(["openai", "anthropic"]).reduce((a, b) =>
+      b.avgLatencyMs < a.avgLatencyMs ? b : a,
+    );
+    expect(d.model).toBe(catalogFastest.model);
+    expect(d.goal).toBe("fastest");
+  });
+
+  it("'fastest' falls back to catalog when live averageLatencyMs is null (all-error model)", async () => {
+    // gpt-5.4-nano has null averageLatencyMs (no successful requests) — must fall
+    // back to its catalog value of 2000ms. gpt-5.4-mini has a low live latency (100ms)
+    // that should beat the catalog fallback, making it the winner.
+    const map: RoutingMetricsMap = new Map();
+    map.set("openai:gpt-5.4-nano", metricsEntry("openai", "gpt-5.4-nano", {
+      averageLatencyMs: null,
+      successRate: 0,
+      requestCount: 200,
+    }));
+    map.set("openai:gpt-5.4-mini", metricsEntry("openai", "gpt-5.4-mini", {
+      averageLatencyMs: 100,
+      requestCount: 200,
+    }));
+    mockedMetrics.mockResolvedValue(map);
+    mockedPolicies.mockResolvedValue([policy({ goal: "fastest" }) as never]);
+
+    const d = await run("chat");
+
+    // gpt-5.4-mini wins: live 100ms < gpt-5.4-nano catalog fallback 2000ms.
+    // If null were incorrectly treated as 0, gpt-5.4-nano would win instead.
+    expect(d.model).toBe("gpt-5.4-mini");
+    expect(d.goal).toBe("fastest");
+  });
+
+  it("'best_quality' scales qualityScore by successRate and can flip the winner", async () => {
+    // gpt-5.5 has the highest raw qualityScore (97) but a 50% success rate →
+    // effective quality = 97 × 0.5 = 48.5.
+    // claude-opus-4-8 has qualityScore 96 with 99% success rate →
+    // effective quality = 96 × 0.99 = 95.04.
+    // claude-fable-5 has no live data → raw 94.
+    // Winner should be claude-opus-4-8 (95.04 > 94 > 48.5).
+    const map: RoutingMetricsMap = new Map();
+    map.set("openai:gpt-5.5", metricsEntry("openai", "gpt-5.5", { successRate: 0.5 }));
+    map.set("anthropic:claude-opus-4-8", metricsEntry("anthropic", "claude-opus-4-8", { successRate: 0.99 }));
+    mockedMetrics.mockResolvedValue(map);
+    mockedPolicies.mockResolvedValue([policy({ goal: "best_quality" }) as never]);
+
+    const d = await run("chat");
+
+    expect(d.model).toBe("claude-opus-4-8");
+    expect(d.provider).toBe("anthropic");
+    expect(d.goal).toBe("best_quality");
+  });
+
+  it("'balanced' 4-way blend degrades to 3-way winner when all successRates are uniform", async () => {
+    // When all candidates have identical successRate (1.0), the reliability
+    // dimension is uniform → norm() returns 0 → does not change the ranking.
+    // The winner should match the 3-way (no-live-data) balanced winner.
+    const mapWithUniformReliability: RoutingMetricsMap = new Map();
+    for (const e of MODEL_CATALOG) {
+      mapWithUniformReliability.set(
+        `${e.provider}:${e.model}`,
+        metricsEntry(e.provider, e.model, { successRate: 1.0, averageLatencyMs: e.avgLatencyMs }),
+      );
+    }
+
+    // First run: empty metrics (3-way blend).
+    mockedMetrics.mockResolvedValue(new Map());
+    mockedPolicies.mockResolvedValue([policy({ goal: "balanced" }) as never]);
+    const withoutLive = await run("chat");
+
+    // Second run: uniform reliability + same latency (4-way blend, reliability dim = 0).
+    mockedMetrics.mockResolvedValue(mapWithUniformReliability);
+    const withUniformLive = await run("chat");
+
+    expect(withUniformLive.model).toBe(withoutLive.model);
+    expect(withUniformLive.goal).toBe("balanced");
+  });
+
+  it("engine is unaffected when getRoutingMetrics returns empty Map (fail-open)", async () => {
+    mockedMetrics.mockResolvedValue(new Map());
+    mockedPolicies.mockResolvedValue([policy({ goal: "fastest" }) as never]);
+
+    const d = await run("chat");
+
+    // Falls back to catalog — same winner as the plain catalog-based fastest test.
+    const catalogFastest = candidatesFor(["openai", "anthropic"]).reduce((a, b) =>
+      b.avgLatencyMs < a.avgLatencyMs ? b : a,
+    );
+    expect(d.model).toBe(catalogFastest.model);
+    expect(d.goal).toBe("fastest");
   });
 });
