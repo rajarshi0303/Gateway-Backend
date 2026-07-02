@@ -118,6 +118,18 @@ index would mostly store nulls.
   days_with_data, by_provider, by_model }` (migration 034). The anomaly sweep
   applies the threshold/guards and persists to `cost_anomalies`; see
   [20-cost-anomaly.md](20-cost-anomaly.md).
+- `whatif_token_sums(p_org_id, p_feature, p_model, p_from, p_to)` — STABLE,
+  read-only. Sums the baseline spend + billed token buckets for one
+  `(feature, model)` slice of `request_logs` over a `[from, to)` UTC window
+  (`status = 'ok'`, `metadata @> {"feature": …}`, served by
+  `request_logs_metadata_idx`). Returns `{ baseline_cost_usd, request_count,
+  input_tokens, cached_input_tokens, output_tokens,
+  cache_creation_input_tokens }` (migration 035). The What-If service prices
+  those sums against the target model with `calculateCostUsd`; see
+  [21-whatif-calculator.md](21-whatif-calculator.md).
+- `whatif_facets(p_org_id, p_from, p_to)` — STABLE, read-only. Distinct
+  `(feature, models[])` pairs present in the window (migration 035), driving the
+  What-If dropdowns.
 - `refresh_routing_metrics(p_window_hours int default 24)` — VOLATILE, migration
   032. Single-pass aggregation of `request_logs` over the trailing window,
   upserted into `routing_metrics` (`on conflict (provider, model)`); returns the
