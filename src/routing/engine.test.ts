@@ -328,6 +328,82 @@ describe("resolveRoute — input-token rule", () => {
   });
 });
 
+// ---- Pinned model (forces one model, skips the rest of the pipeline) ------
+
+describe("resolveRoute — pinned model", () => {
+  it("routes directly to the pinned model when its provider is configured", async () => {
+    mockedPolicies.mockResolvedValue([
+      policy({
+        goal: "cheapest",
+        pinned_model: "claude-haiku-4-5",
+        // Would otherwise exclude the pin if the filter ran — proves the
+        // required-capabilities step never executes.
+        required_capabilities: ["vision"],
+      }) as never,
+    ]);
+    const d = await run("chat");
+    expect(d.provider).toBe("anthropic");
+    expect(d.model).toBe("claude-haiku-4-5");
+    expect(d.goal).toBe("pinned_model");
+    expect(d.reason).toContain("pinned");
+  });
+
+  it("overrides the input-token rule when both are set", async () => {
+    const big = "x".repeat(400);
+    mockedPolicies.mockResolvedValue([
+      policy({
+        goal: "cheapest",
+        pinned_model: "gpt-5.4",
+        input_token: {
+          operator: "gt",
+          value: 50,
+          action: { model: "claude-haiku-4-5", provider: "anthropic" },
+        },
+      }) as never,
+    ]);
+    const d = await run("chat", [{ role: "user", content: big }]);
+    expect(d.model).toBe("gpt-5.4");
+    expect(d.goal).toBe("pinned_model");
+  });
+
+  it("falls through to normal routing when the pinned model's provider is not configured", async () => {
+    mockedProviders.mockResolvedValue(["openai"]); // no anthropic key
+    mockedPolicies.mockResolvedValue([
+      policy({ goal: "cheapest", pinned_model: "claude-haiku-4-5" }) as never,
+    ]);
+    const expected = candidatesFor(["openai"]).reduce((a, b) =>
+      costScore(b.model) < costScore(a.model) ? b : a,
+    );
+    const d = await run("chat");
+    expect(d.model).toBe(expected.model);
+    expect(d.goal).toBe("cheapest");
+  });
+
+  it("falls through to normal routing when the pinned model is not in the catalog", async () => {
+    mockedPolicies.mockResolvedValue([
+      policy({ goal: "cheapest", pinned_model: "ghost-model" }) as never,
+    ]);
+    const expected = candidatesFor(["openai", "anthropic"]).reduce((a, b) =>
+      costScore(b.model) < costScore(a.model) ? b : a,
+    );
+    const d = await run("chat");
+    expect(d.model).toBe(expected.model);
+    expect(d.goal).toBe("cheapest");
+  });
+
+  it("behaves unchanged when pinned_model is not set (regression guard)", async () => {
+    mockedPolicies.mockResolvedValue([
+      policy({ goal: "cheapest", pinned_model: null }) as never,
+    ]);
+    const expected = candidatesFor(["openai", "anthropic"]).reduce((a, b) =>
+      costScore(b.model) < costScore(a.model) ? b : a,
+    );
+    const d = await run("chat");
+    expect(d.model).toBe(expected.model);
+    expect(d.goal).toBe("cheapest");
+  });
+});
+
 // ---- Live routing metrics integration --------------------------------------
 
 // Helper to build a RoutingMetricsMap entry above the MIN_REQUEST_COUNT threshold

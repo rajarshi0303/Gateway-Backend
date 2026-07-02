@@ -46,6 +46,7 @@ const HARDCODED_DEFAULT = {
   preferred_providers: [] as ProviderId[],
   preferred_models: [] as string[],
   input_token: null as PolicyInputTokenRule | null,
+  pinned_model: null as string | null,
 };
 
 export interface RoutingDecision {
@@ -123,6 +124,30 @@ export async function resolveRoute(args: {
     goal: policy.goal,
   });
 
+  // 1b. Pinned Model — if set, route there directly, skipping the rest of the
+  // pipeline entirely (capability filter, input-token rule, preferences, goal
+  // ranking). Fails open (falls through) if the model is stale/unknown or its
+  // provider isn't configured — same degradation as the Input-Token rule.
+  if (policy.pinned_model) {
+    const entry = MODEL_CATALOG.find((e) => e.model === policy.pinned_model);
+    if (!entry) {
+      log.warn("routing", "Pinned model skipped — not in catalog", {
+        model: policy.pinned_model,
+      });
+    } else if (allowedProviders && !allowedProviders.includes(entry.provider)) {
+      log.warn("routing", "Pinned model skipped — provider not configured", {
+        provider: entry.provider,
+        model: entry.model,
+      });
+    } else {
+      log.info("routing", "Resolved by pinned model", {
+        provider: entry.provider,
+        model: entry.model,
+      });
+      return decide(entry, "pinned_model", `pinned by ${policySource} policy`);
+    }
+  }
+
   // 2. Required Capabilities — hard filter. Fail open if it empties the set so a
   // misconfigured policy degrades to goal ranking instead of erroring.
   const required = policy.required_capabilities ?? [];
@@ -194,6 +219,7 @@ type PolicySettings = Pick<
   | "preferred_providers"
   | "preferred_models"
   | "input_token"
+  | "pinned_model"
 >;
 
 type PolicySource = "feature" | "default" | "hardcoded";

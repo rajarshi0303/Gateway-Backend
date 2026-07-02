@@ -58,6 +58,14 @@ const policyBodySchema = z
       .optional()
       .default([]),
     input_token: inputTokenSchema.nullish(),
+    // Force this feature to always route to one model, skipping the rest of
+    // the pipeline (checked live against connected providers at request time).
+    pinned_model: z
+      .string()
+      .refine(isCatalogModel, {
+        message: "Unknown model — not present in the routing catalog",
+      })
+      .nullish(),
     enabled: z.boolean().optional().default(true),
   })
   // Exactly one of: a named feature, or the default policy.
@@ -76,6 +84,7 @@ function toPolicyInput(data: z.infer<typeof policyBodySchema>): PolicyInput {
     preferred_providers: data.preferred_providers,
     preferred_models: data.preferred_models,
     input_token: data.input_token ?? null,
+    pinned_model: data.pinned_model ?? null,
     enabled: data.enabled,
   };
 }

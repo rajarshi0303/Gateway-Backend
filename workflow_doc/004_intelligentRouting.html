@@ -240,6 +240,7 @@ There is exactly <b>one policy per feature</b>. No rule ordering, no priority �
 <p><strong>Feature: Chat</strong></p>
 <ul>
 <li>Goal → Balanced</li>
+<li>Pinned Model → (none)</li>
 <li>Required Capabilities → Tool Calling</li>
 <li>Preferred Provider → OpenAI</li>
 <li>Preferred Model → GPT-5.5</li>
@@ -251,27 +252,48 @@ There is exactly <b>one policy per feature</b>. No rule ordering, no priority �
 <pre class="flow">Available Models
       │
       ▼
-Filter by Required Capabilities
-      │
-      ▼
-Check Input Token Rule
+Check Pinned Model
       │
  ┌────┴────┐
  │         │
-Matched?   No
+Configured &        No
+Provider Connected?
  │         │
  ▼         ▼
-Route to   Apply Preferred Providers
+Route to   Filter by Required Capabilities
 Pinned            │
 Model             ▼
-         Apply Preferred Models
+         Check Input Token Rule
                  │
-                 ▼
-        Rank Remaining Models
-             Using Goal
-                 │
-                 ▼
-         Select Best Model</pre>
+            ┌────┴────┐
+            │         │
+           Matched?   No
+            │         │
+            ▼         ▼
+        Route to   Apply Preferred Providers
+        Rule's            │
+        Model             ▼
+                 Apply Preferred Models
+                         │
+                         ▼
+                Rank Remaining Models
+                     Using Goal
+                         │
+                         ▼
+                 Select Best Model</pre>
+
+<h3>Step 0 – Pinned Model (Optional)</h3>
+
+<p>Before anything else, the gateway checks whether the policy has a <strong>Pinned Model</strong> configured.</p>
+
+<p>Example:</p>
+
+<pre>Pinned Model:
+Claude Opus 4.8</pre>
+
+<p>If a model is pinned, the gateway verifies it's a known model and that your org has a connected provider key for it. If both checks pass, the request is routed there immediately — <strong>every other setting on the policy is skipped</strong> (required capabilities, input-token rule, preferred providers/models, and goal).</p>
+
+<p>If the pinned model is unknown or its provider isn't connected, the pin is ignored and routing continues normally from Step 1, exactly as if no pin were set.</p>
 
 <h3>Step 1 – Required Capabilities</h3>
 
@@ -394,6 +416,7 @@ A Feature Routing Policy works like a <strong>filtering pipeline</strong>. The g
 
 <table>
 <tr><th>Setting</th><th>Effect</th></tr>
+<tr><td>Pinned Model</td><td>If set and its provider is connected, <b>routes there immediately</b> — skips every other setting below entirely. Ignored (falls through) if the model is unknown or its provider isn't connected.</td></tr>
 <tr><td>Required Capabilities</td><td><b>Hard filter</b> — a model must support every selected capability (reasoning / coding / vision / tools). Ignored if it would leave no candidate.</td></tr>
 <tr><td>Input-Token rule</td><td>If the estimated input size matches the threshold, <b>pin</b> that model — this overrides the goal.</td></tr>
 <tr><td>Preferred Providers</td><td><b>Soft preference</b> — narrow to these providers when at least one is viable.</td></tr>
@@ -484,7 +507,7 @@ A Feature Routing Policy works like a <strong>filtering pipeline</strong>. The g
   }
 }</pre>
 
-<p>The routing decision is also stored in the request logs (<code>routing_goal</code> is the applied goal, or <code>input_token</code> when a token rule pinned the model).</p>
+<p>The routing decision is also stored in the request logs (<code>routing_goal</code> is the applied goal, <code>pinned_model</code> when a policy's Pinned Model resolved it, or <code>input_token</code> when a token rule pinned the model).</p>
 
 <h2>Frontend</h2>
 

@@ -313,8 +313,13 @@ Budget check (monthly spend vs limit)
     <pre class="flow">model: "auto"
       │
       ├─ metadata.feature has a policy? → use that Feature Routing Policy
-      └─ No match? → use the org Default Routing Policy</pre>
-    <p>See <a href="004_intelligentRouting.html" style="color:var(--accent)">Intelligent Routing</a> for details.</p>
+      └─ No match? → use the org Default Routing Policy
+      │
+      ▼
+Policy has a Pinned Model + its provider is connected?
+      │ Yes → route there immediately, skip capability/preference/goal ranking
+      │ No  → rank candidates as usual</pre>
+    <p>See <a href="004_intelligentRouting.html" style="color:var(--accent)">Intelligent Routing</a> for details, including the Pinned Model override.</p>
   </div>
 
   <!-- STEP 5 -->

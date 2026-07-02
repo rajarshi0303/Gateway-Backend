@@ -35,14 +35,19 @@ model: "auto"
 Once a policy is chosen, the engine resolves a model from it:
 
 1. **Candidate set** = catalog entries whose provider the org has a key for.
-2. **Required Capabilities** — hard filter; a candidate must support every
+2. **Pinned Model** — if set, route directly to it, skipping every step below
+   (required capabilities, input-token rule, preferred providers/models, goal
+   ranking) entirely. Only takes effect when the model is a known catalog
+   entry AND the org has a connected key for its provider; otherwise it's
+   skipped (fails open) and resolution continues at step 3.
+3. **Required Capabilities** — hard filter; a candidate must support every
    listed capability. Fails open (filter ignored) if it would empty the set.
-3. **Input-Token rule** — if present and the estimated prompt size matches,
+4. **Input-Token rule** — if present and the estimated prompt size matches,
    pin its model (overrides goal). Skipped if the model isn't in the catalog or
    its provider isn't configured.
-4. **Preferred Providers, then Preferred Models** — soft preference; narrows the
+5. **Preferred Providers, then Preferred Models** — soft preference; narrows the
    candidates when at least one is viable, otherwise ignored.
-5. **Goal** — rank the survivors: `cheapest` = min cost, `fastest` = min latency,
+6. **Goal** — rank the survivors: `cheapest` = min cost, `fastest` = min latency,
    `best_quality` = max quality × success rate, `balanced` = equal-weight
    normalized blend. Latency, quality, and balanced now fold in **live metrics**
    from `routing_metrics` when a model has enough recent traffic; otherwise they
@@ -123,7 +128,8 @@ Map (fail open) and the engine uses catalog values.
 `{ provider, model, goal, reason }`. It loads the active policy set via
 `getActivePolicies(orgId)` (cached 60s) and derives the feature policy / default
 policy from it, then runs the resolution above. `goal` carries the policy goal,
-or `"input_token"` when the token rule pinned the model.
+`"pinned_model"` when the policy's Pinned Model resolved the request, or
+`"input_token"` when the token rule pinned the model.
 
 It also loads live metrics in the same `Promise.all` via
 `getRoutingMetrics()` (a single global cache, not per-org), threaded into the goal
@@ -158,6 +164,11 @@ Org-wide, stored via `src/services/feature-policies.service.ts`, CRUD'd through
   action: { model, provider? } }` — the migrated Input-Token routing. `model`
   must exist in the catalog; when `provider` is supplied the `(provider, model)`
   pair must exist (rejected at create time).
+- `pinned_model` (text, nullable) — a catalog model name to always route this
+  policy to, skipping the rest of the pipeline. Validated against the catalog
+  at create time (`isCatalogModel`); provider connectivity is checked live at
+  request time in the engine (see **Resolution** above), not at save time,
+  since a provider key can be connected/disconnected after the policy is saved.
 - `enabled`.
 
 `GET /routing-policies/catalog` (read-only, `requireOrg`) exposes the model
@@ -171,8 +182,9 @@ Every `request_logs` row carries the routing decision (see
 
 - `requested_model` — what the caller asked for (`"auto"`, or the concrete model).
 - `provider` / `model` — the **resolved** provider/model (existing columns).
-- `routing_goal` — the applied policy goal, or `"input_token"` when the token
-  rule pinned the model.
+- `routing_goal` — the applied policy goal, `"pinned_model"` when the policy's
+  Pinned Model resolved it, or `"input_token"` when the token rule pinned the
+  model.
 - `routing_reason` — human-readable explanation (e.g. `highest quality score (96)`).
 
 These are null on non-`auto` requests. The request's `feature` is captured in the
@@ -192,7 +204,7 @@ round-trip), so clients/the Playground can show what routing picked:
   "requested_model": "auto",
   "resolved_provider": "anthropic",
   "resolved_model": "claude-opus-4-8",
-  "goal": "best_quality",        // or "input_token" when a token rule pinned it
+  "goal": "best_quality",        // or "pinned_model" / "input_token" when pinned
   "reason": "highest quality score (96)"
 }
 ```
