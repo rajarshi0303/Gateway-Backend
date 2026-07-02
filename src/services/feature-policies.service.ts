@@ -34,6 +34,9 @@ export interface FeatureRoutingPolicy {
   preferred_providers: ProviderId[];
   preferred_models: string[];
   input_token: PolicyInputTokenRule | null;
+  // Catalog model name this policy always routes to, skipping the rest of the
+  // pipeline, when the org has a connected key for its provider. Null = no pin.
+  pinned_model: string | null;
   enabled: boolean;
   created_at: string;
   updated_at: string;
@@ -48,11 +51,12 @@ export interface PolicyInput {
   preferred_providers: ProviderId[];
   preferred_models: string[];
   input_token: PolicyInputTokenRule | null;
+  pinned_model: string | null;
   enabled: boolean;
 }
 
 const SELECT_COLS =
-  "id, feature, is_default, goal, required_capabilities, preferred_providers, preferred_models, input_token, enabled, created_at, updated_at";
+  "id, feature, is_default, goal, required_capabilities, preferred_providers, preferred_models, input_token, pinned_model, enabled, created_at, updated_at";
 
 export async function listPolicies(
   orgId: string,

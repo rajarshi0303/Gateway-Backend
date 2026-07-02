@@ -28,7 +28,13 @@ import {
   type PolicyInputTokenRule,
 } from "../services/feature-policies.service";
 import { getConfiguredProviders } from "../services/org-settings.service";
+import {
+  getRoutingMetrics,
+  type RoutingMetricsMap,
+  type RoutingMetricsRow,
+} from "../services/routing-metrics.service";
 import { estimatePromptTokens } from "./estimate-tokens";
+import { env } from "../config/env";
 import type { StepLogger } from "../lib/logger";
 import { createLogger } from "../lib/logger";
 
@@ -40,6 +46,7 @@ const HARDCODED_DEFAULT = {
   preferred_providers: [] as ProviderId[],
   preferred_models: [] as string[],
   input_token: null as PolicyInputTokenRule | null,
+  pinned_model: null as string | null,
 };
 
 export interface RoutingDecision {
@@ -68,10 +75,12 @@ export async function resolveRoute(args: {
   const { orgId, feature, messages } = args;
   const log = args.log ?? createLogger();
 
-  // Both reads are independent — fetch in parallel to halve cold-cache latency.
-  const [configured, policies] = await Promise.all([
+  // All three reads are independent — fetch in parallel to halve cold-cache latency.
+  // getRoutingMetrics() fails open (empty Map) so a DB blip never breaks routing.
+  const [configured, policies, liveMetrics] = await Promise.all([
     getConfiguredProviders(orgId),
     getActivePolicies(orgId),
+    getRoutingMetrics(),
   ]);
 
   // Candidate set: models whose provider the org has a key for, so we never
@@ -114,6 +123,30 @@ export async function resolveRoute(args: {
     policy: policySource,
     goal: policy.goal,
   });
+
+  // 1b. Pinned Model — if set, route there directly, skipping the rest of the
+  // pipeline entirely (capability filter, input-token rule, preferences, goal
+  // ranking). Fails open (falls through) if the model is stale/unknown or its
+  // provider isn't configured — same degradation as the Input-Token rule.
+  if (policy.pinned_model) {
+    const entry = MODEL_CATALOG.find((e) => e.model === policy.pinned_model);
+    if (!entry) {
+      log.warn("routing", "Pinned model skipped — not in catalog", {
+        model: policy.pinned_model,
+      });
+    } else if (allowedProviders && !allowedProviders.includes(entry.provider)) {
+      log.warn("routing", "Pinned model skipped — provider not configured", {
+        provider: entry.provider,
+        model: entry.model,
+      });
+    } else {
+      log.info("routing", "Resolved by pinned model", {
+        provider: entry.provider,
+        model: entry.model,
+      });
+      return decide(entry, "pinned_model", `pinned by ${policySource} policy`);
+    }
+  }
 
   // 2. Required Capabilities — hard filter. Fail open if it empties the set so a
   // misconfigured policy degrades to goal ranking instead of erroring.
@@ -174,7 +207,7 @@ export async function resolveRoute(args: {
     candidates: candidates.length,
     policy: policySource,
   });
-  return pickByGoal(candidates, policy.goal, isHardcoded, log);
+  return pickByGoal(candidates, policy.goal, isHardcoded, liveMetrics, log);
 }
 
 // The subset of a policy the engine reads — satisfied by both a DB policy row
@@ -186,6 +219,7 @@ type PolicySettings = Pick<
   | "preferred_providers"
   | "preferred_models"
   | "input_token"
+  | "pinned_model"
 >;
 
 type PolicySource = "feature" | "default" | "hardcoded";
@@ -266,25 +300,35 @@ function compareTokens(actual: number, operator: PolicyInputTokenRule["operator"
   }
 }
 
+// Returns the live metrics row for a catalog entry only when it meets the minimum
+// request count threshold. Returns null when no data exists or data is insufficient
+// — the caller falls back to the catalog value.
+function liveFor(entry: CatalogEntry, metrics: RoutingMetricsMap): RoutingMetricsRow | null {
+  const row = metrics.get(`${entry.provider}:${entry.model}`);
+  return row && row.requestCount >= env.ROUTING_METRICS_MIN_REQUEST_COUNT ? row : null;
+}
+
 // Rank candidates by the goal and return the winner. `candidates` is always
 // non-empty (the catalog is non-empty and the fallback path keeps it so).
 function pickByGoal(
   candidates: CatalogEntry[],
   goal: RoutingGoal,
   isDefault: boolean,
+  metrics: RoutingMetricsMap,
   log: StepLogger,
 ): RoutingDecision {
   const reasonPrefix = isDefault ? "system default (balanced): " : "";
 
   switch (goal) {
     case "cheapest": {
+      // Cost is already live from src/lib/pricing.ts — no change needed here.
       const ranked = withCost(candidates);
       // All candidates unpriced (shouldn't happen) → fall back to quality.
       if (ranked.length === 0) {
         log.warn("routing", "No priced candidates for 'cheapest' — falling back to best_quality", {
           candidates: candidates.length,
         });
-        return pickByGoal(candidates, "best_quality", isDefault, log);
+        return pickByGoal(candidates, "best_quality", isDefault, metrics, log);
       }
       const best = ranked.reduce((a, b) => (b.cost < a.cost ? b : a));
       log.info("routing", "Goal pick: cheapest", {
@@ -296,43 +340,64 @@ function pickByGoal(
       return decide(best.entry, "cheapest", `cheapest model at $${best.cost}/1K reference tokens`);
     }
     case "fastest": {
-      const best = candidates.reduce((a, b) =>
-        b.avgLatencyMs < a.avgLatencyMs ? b : a,
-      );
+      // Use live average_latency_ms when requestCount >= threshold; otherwise
+      // fall back to the catalog's hand-curated avgLatencyMs.
+      const best = candidates.reduce((a, b) => {
+        const latA = liveFor(a, metrics)?.averageLatencyMs ?? a.avgLatencyMs;
+        const latB = liveFor(b, metrics)?.averageLatencyMs ?? b.avgLatencyMs;
+        return latB < latA ? b : a;
+      });
+      const live = liveFor(best, metrics);
+      const latMs = live?.averageLatencyMs ?? best.avgLatencyMs;
       log.info("routing", "Goal pick: fastest", {
         provider: best.provider,
         model: best.model,
-        avgLatencyMs: best.avgLatencyMs,
+        avgLatencyMs: latMs,
+        source: live != null ? "live" : "catalog",
         scored: candidates.length,
       });
-      return decide(best, "fastest", `lowest latency at ~${best.avgLatencyMs}ms`);
+      return decide(best, "fastest", `lowest latency at ~${latMs}ms`);
     }
     case "best_quality": {
-      const best = candidates.reduce((a, b) =>
-        b.qualityScore > a.qualityScore ? b : a,
-      );
+      // Effective quality = qualityScore × successRate when live data is available.
+      // A high-quality model that is frequently failing ranks lower than a slightly
+      // lower-quality model that is reliably serving requests.
+      const best = candidates.reduce((a, b) => {
+        const liveA = liveFor(a, metrics);
+        const liveB = liveFor(b, metrics);
+        const effA = liveA != null ? a.qualityScore * liveA.successRate : a.qualityScore;
+        const effB = liveB != null ? b.qualityScore * liveB.successRate : b.qualityScore;
+        return effB > effA ? b : a;
+      });
+      const live = liveFor(best, metrics);
       log.info("routing", "Goal pick: best_quality", {
         provider: best.provider,
         model: best.model,
         qualityScore: best.qualityScore,
+        successRate: live?.successRate ?? null,
+        source: live != null ? "live" : "catalog",
         scored: candidates.length,
       });
       return decide(best, "best_quality", `highest quality score (${best.qualityScore})`);
     }
     case "balanced":
     default: {
-      const best = pickBalanced(candidates, log);
+      // Live Pricing + Live Latency + Manual Quality Score + Live Success Rate.
+      const best = pickBalanced(candidates, metrics, log);
+      const live = liveFor(best, metrics);
+      const latMs = live?.averageLatencyMs ?? best.avgLatencyMs;
       log.info("routing", "Goal pick: balanced", {
         provider: best.provider,
         model: best.model,
         qualityScore: best.qualityScore,
-        avgLatencyMs: best.avgLatencyMs,
+        avgLatencyMs: latMs,
+        successRate: live?.successRate ?? null,
         systemDefault: isDefault,
       });
       return decide(
         best,
         "balanced",
-        `${reasonPrefix}best cost/speed/quality tradeoff (quality ${best.qualityScore}, ~${best.avgLatencyMs}ms)`,
+        `${reasonPrefix}best cost/speed/quality tradeoff (quality ${best.qualityScore}, ~${latMs}ms)`,
       );
     }
   }
@@ -350,11 +415,29 @@ function withCost(
     .filter((c): c is { entry: CatalogEntry; cost: number } => c.cost !== null);
 }
 
-// Balanced: normalize cost, latency, and quality across candidates to [0,1] and
-// blend with equal weight. Lower cost/latency and higher quality score better.
+// Balanced: normalize cost, latency, quality, and reliability (success rate) across
+// candidates to [0,1] and blend with equal weight.
+//
+// When live metrics are available for at least one candidate:
+//   4-way blend: (cost + latency + quality + reliability) / 4
+//   - Live Pricing    from src/lib/pricing.ts (already live, unchanged)
+//   - Live Latency    from routing_metrics.average_latency_ms (fallback: catalog)
+//   - Quality Score   from catalog.qualityScore (hand-curated)
+//   - Live Success Rate from routing_metrics.success_rate
+//
+// When no candidate meets the minimum request count threshold:
+//   3-way blend: (cost + latency + quality) / 3  ← existing behavior, backward compat
+//
+// Models without live data assume successRate = 1.0 (neutral — not penalized for
+// being new or low-traffic).
+//
 // Candidates without a price are excluded (balanced weighs cost); if that leaves
 // nothing, fall back to the highest-quality candidate.
-function pickBalanced(candidates: CatalogEntry[], log: StepLogger): CatalogEntry {
+function pickBalanced(
+  candidates: CatalogEntry[],
+  metrics: RoutingMetricsMap,
+  log: StepLogger,
+): CatalogEntry {
   const priced = withCost(candidates);
   if (priced.length === 0) {
     log.warn("routing", "No priced candidates for 'balanced' — using highest quality", {
@@ -363,28 +446,55 @@ function pickBalanced(candidates: CatalogEntry[], log: StepLogger): CatalogEntry
     return candidates.reduce((a, b) => (b.qualityScore > a.qualityScore ? b : a));
   }
 
-  const costs = priced.map((c) => c.cost);
-  const latencies = priced.map((c) => c.entry.avgLatencyMs);
-  const qualities = priced.map((c) => c.entry.qualityScore);
+  // Resolve live signals per candidate.
+  const resolved = priced.map(({ entry, cost }) => {
+    const live = liveFor(entry, metrics);
+    return {
+      entry,
+      cost,
+      latency: live?.averageLatencyMs ?? entry.avgLatencyMs,
+      // null = below threshold; 1.0 neutral assumption applied during scoring.
+      successRate: live?.successRate ?? null,
+    };
+  });
 
-  const minCost = Math.min(...costs);
-  const maxCost = Math.max(...costs);
-  const minLat = Math.min(...latencies);
-  const maxLat = Math.max(...latencies);
-  const minQual = Math.min(...qualities);
-  const maxQual = Math.max(...qualities);
+  // 4-way blend only when at least one candidate has live data.
+  const hasLive = resolved.some((c) => c.successRate !== null);
+
+  const costs = resolved.map((c) => c.cost);
+  const latencies = resolved.map((c) => c.latency);
+  const qualities = resolved.map((c) => c.entry.qualityScore);
+
+  const minCost = Math.min(...costs);   const maxCost = Math.max(...costs);
+  const minLat  = Math.min(...latencies); const maxLat  = Math.max(...latencies);
+  const minQual = Math.min(...qualities); const maxQual = Math.max(...qualities);
+
+  // Reliability range — only meaningful when hasLive.
+  const successRates = hasLive
+    ? resolved.map((c) => c.successRate ?? 1.0) // missing = assume 100%
+    : [];
+  const minRel = hasLive ? Math.min(...successRates) : 0;
+  const maxRel = hasLive ? Math.max(...successRates) : 0;
 
   // norm in [0,1]; when a metric is uniform across candidates it contributes 0.
   const norm = (v: number, lo: number, hi: number) =>
     hi === lo ? 0 : (v - lo) / (hi - lo);
 
-  let best = priced[0].entry;
+  let best = resolved[0].entry;
   let bestScore = -Infinity;
-  for (const { entry, cost } of priced) {
-    const costScore = 1 - norm(cost, minCost, maxCost); // cheaper is better
-    const latScore = 1 - norm(entry.avgLatencyMs, minLat, maxLat); // faster is better
+  for (const { entry, cost, latency, successRate } of resolved) {
+    const costScore = 1 - norm(cost, minCost, maxCost);      // cheaper is better
+    const latScore  = 1 - norm(latency, minLat, maxLat);     // faster is better
     const qualScore = norm(entry.qualityScore, minQual, maxQual); // higher is better
-    const score = (costScore + latScore + qualScore) / 3;
+
+    let score: number;
+    if (hasLive) {
+      const relScore = norm(successRate ?? 1.0, minRel, maxRel); // higher is better
+      score = (costScore + latScore + qualScore + relScore) / 4;
+    } else {
+      score = (costScore + latScore + qualScore) / 3;
+    }
+
     if (score > bestScore) {
       bestScore = score;
       best = entry;

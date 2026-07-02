@@ -35,35 +35,92 @@ model: "auto"
 Once a policy is chosen, the engine resolves a model from it:
 
 1. **Candidate set** = catalog entries whose provider the org has a key for.
-2. **Required Capabilities** — hard filter; a candidate must support every
+2. **Pinned Model** — if set, route directly to it, skipping every step below
+   (required capabilities, input-token rule, preferred providers/models, goal
+   ranking) entirely. Only takes effect when the model is a known catalog
+   entry AND the org has a connected key for its provider; otherwise it's
+   skipped (fails open) and resolution continues at step 3.
+3. **Required Capabilities** — hard filter; a candidate must support every
    listed capability. Fails open (filter ignored) if it would empty the set.
-3. **Input-Token rule** — if present and the estimated prompt size matches,
+4. **Input-Token rule** — if present and the estimated prompt size matches,
    pin its model (overrides goal). Skipped if the model isn't in the catalog or
    its provider isn't configured.
-4. **Preferred Providers, then Preferred Models** — soft preference; narrows the
+5. **Preferred Providers, then Preferred Models** — soft preference; narrows the
    candidates when at least one is viable, otherwise ignored.
-5. **Goal** — rank the survivors: `cheapest` = min cost, `fastest` = min latency,
-   `best_quality` = max quality, `balanced` = equal-weight normalized blend.
+6. **Goal** — rank the survivors: `cheapest` = min cost, `fastest` = min latency,
+   `best_quality` = max quality × success rate, `balanced` = equal-weight
+   normalized blend. Latency, quality, and balanced now fold in **live metrics**
+   from `routing_metrics` when a model has enough recent traffic; otherwise they
+   fall back to the hand-curated catalog values. See **Live routing metrics** below.
 
 ## Model catalog — `src/routing/catalog.ts`
 
-The single source of truth for routing metadata. One `CatalogEntry` per routable
-model: `provider`, `model`, `avgLatencyMs`, `qualityScore` (0–100),
-`contextWindow`, `capabilities` (reasoning/coding/vision/tools). Also exports
-`ROUTING_GOALS`/`RoutingGoal`, `CAPABILITY_KEYS`/`CapabilityKey`, and
-`hasCapabilities(entry, required)`.
+The single source of truth for routing metadata. One `CatalogEntry` per row in
+`model_pricing` (every synced OpenAI + Anthropic chat model): `provider`, `model`,
+`avgLatencyMs`, `qualityScore` (0–100), `contextWindow`, `capabilities`
+(reasoning/coding/vision/tools). Also exports `ROUTING_GOALS`/`RoutingGoal`,
+`CAPABILITY_KEYS`/`CapabilityKey`, and `hasCapabilities(entry, required)`.
 
 - **Cost is not stored here.** `costScorePer1K(entry)` reads the billing table
   (`src/lib/pricing.ts`) with a fixed 1K-in/1K-out reference mix, so routing and
   billing can't drift. A model with no price has a null cost score and is skipped
   by cost-sensitive goals.
-- `model` MUST match a `pricing.ts` key AND be claimed by the provider's
+- `model` MUST match a `model_pricing` row AND be claimed by the provider's
   `adapter.resolveModel()`, or routing to it fails downstream.
-- `avgLatencyMs` / `qualityScore` are hand-curated, used only for relative
-  ranking. Keep them roughly current.
+- `contextWindow` and `capabilities.reasoning` are aligned with the synced
+  pricing row (`max_input_tokens`, `supports_reasoning`). `avgLatencyMs` /
+  `qualityScore` are hand-curated per tier (dated variants inherit the family
+  values), used for relative ranking.
 
 Adding a model/provider = add a catalog entry (+ adapter + pricing). No
 routing-logic change.
+
+## Live routing metrics — `routing_metrics` + the sweep
+
+Static catalog `avgLatencyMs`/`qualityScore` drift from reality. Live metrics
+replace the static latency/reliability signals with numbers derived from
+production traffic, keeping the catalog only as the fallback for new or
+low-traffic models.
+
+**Data flow.** An in-process `node-cron` sweep
+(`src/jobs/routing-metrics-cron.ts`) runs every 12h (`ROUTING_METRICS_CRON`,
+UTC), calling `runMetricsSweep()` in `src/services/routing-metrics.service.ts`.
+That invokes the `refresh_routing_metrics(p_window_hours)` Postgres function
+(migration 032), which aggregates the trailing `ROUTING_METRICS_WINDOW_HOURS`
+(default 24) of `request_logs` and upserts one row per `(provider, model)` into
+`routing_metrics`. The sweep is **global, not per-org** — latency/reliability are
+properties of the upstream model, so all orgs' traffic pools into one measurement
+(more data, faster threshold crossing, one cheap sweep). Enable on **exactly one
+instance** via `ROUTING_METRICS_ENABLED=true` (cache invalidation isn't
+cross-instance); the cron is a structural twin of the forecast sweep
+([17-cost-forecast.md](17-cost-forecast.md)) with an in-flight guard.
+
+**Read path.** `getRoutingMetrics()` returns a `Map<"provider:model", row>` from a
+global in-memory cache (`ROUTING_METRICS_CACHE_TTL_MS`, default 30s), refreshed
+lazily and invalidated by a successful sweep. On any DB error it returns an empty
+Map (fail open) and the engine uses catalog values.
+
+**Goal → metric mapping:**
+
+| Goal | Metric | Source → fallback |
+|---|---|---|
+| `cheapest` | live pricing | `model_pricing` (already live; unchanged) |
+| `fastest` | live latency | `routing_metrics.average_latency_ms` → `catalog.avgLatencyMs` |
+| `best_quality` | quality × reliability | `catalog.qualityScore × routing_metrics.success_rate` → raw catalog score |
+| `balanced` | cost + latency + quality + reliability | 4-way normalized blend → 3-way (cost/latency/quality) when no candidate has live data |
+
+**Threshold & fallback semantics:**
+
+- A live row is used only when `requestCount >= ROUTING_METRICS_MIN_REQUEST_COUNT`
+  (default 100); below that, the model ranks on catalog values silently.
+- `average_latency_ms` is nullable (a model with 0 successful requests has no
+  average) — a null falls back to `catalog.avgLatencyMs`.
+- In `balanced`, models without live data are scored with `successRate = 1.0`
+  (neutral — no penalty for new/low-volume models), and the reliability dimension
+  is only added when **at least one** candidate has live data, so a quiet system
+  degrades cleanly to the original 3-way `/3` blend (backward compatible).
+- `fastest`/`balanced` routing logs carry `source: "live" | "catalog"` so you can
+  see which signal won.
 
 ## Engine — `src/routing/engine.ts`
 
@@ -71,7 +128,15 @@ routing-logic change.
 `{ provider, model, goal, reason }`. It loads the active policy set via
 `getActivePolicies(orgId)` (cached 60s) and derives the feature policy / default
 policy from it, then runs the resolution above. `goal` carries the policy goal,
-or `"input_token"` when the token rule pinned the model.
+`"pinned_model"` when the policy's Pinned Model resolved the request, or
+`"input_token"` when the token rule pinned the model.
+
+It also loads live metrics in the same `Promise.all` via
+`getRoutingMetrics()` (a single global cache, not per-org), threaded into the goal
+ranking. A file-scope `liveFor(entry, metrics)` helper returns a model's live row
+only when `requestCount >= ROUTING_METRICS_MIN_REQUEST_COUNT` (default 100),
+otherwise `null` → catalog fallback. The metrics read fails open (empty Map), so
+the engine never blocks the hot path on it.
 
 The engine's dependencies fail open (DB blip → empty policy set → hardcoded
 balanced default; capability filter that empties the set is ignored), so it
@@ -99,6 +164,11 @@ Org-wide, stored via `src/services/feature-policies.service.ts`, CRUD'd through
   action: { model, provider? } }` — the migrated Input-Token routing. `model`
   must exist in the catalog; when `provider` is supplied the `(provider, model)`
   pair must exist (rejected at create time).
+- `pinned_model` (text, nullable) — a catalog model name to always route this
+  policy to, skipping the rest of the pipeline. Validated against the catalog
+  at create time (`isCatalogModel`); provider connectivity is checked live at
+  request time in the engine (see **Resolution** above), not at save time,
+  since a provider key can be connected/disconnected after the policy is saved.
 - `enabled`.
 
 `GET /routing-policies/catalog` (read-only, `requireOrg`) exposes the model
@@ -112,8 +182,9 @@ Every `request_logs` row carries the routing decision (see
 
 - `requested_model` — what the caller asked for (`"auto"`, or the concrete model).
 - `provider` / `model` — the **resolved** provider/model (existing columns).
-- `routing_goal` — the applied policy goal, or `"input_token"` when the token
-  rule pinned the model.
+- `routing_goal` — the applied policy goal, `"pinned_model"` when the policy's
+  Pinned Model resolved it, or `"input_token"` when the token rule pinned the
+  model.
 - `routing_reason` — human-readable explanation (e.g. `highest quality score (96)`).
 
 These are null on non-`auto` requests. The request's `feature` is captured in the
@@ -133,7 +204,7 @@ round-trip), so clients/the Playground can show what routing picked:
   "requested_model": "auto",
   "resolved_provider": "anthropic",
   "resolved_model": "claude-opus-4-8",
-  "goal": "best_quality",        // or "input_token" when a token rule pinned it
+  "goal": "best_quality",        // or "pinned_model" / "input_token" when pinned
   "reason": "highest quality score (96)"
 }
 ```

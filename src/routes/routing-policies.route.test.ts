@@ -38,6 +38,7 @@ const sample = (over: Record<string, unknown> = {}) => ({
   preferred_providers: [],
   preferred_models: [],
   input_token: null,
+  pinned_model: null,
   enabled: true,
   created_at: "t",
   updated_at: "t",
@@ -131,6 +132,41 @@ describe("POST /routing-policies", () => {
         },
       });
     expect(res.status).toBe(201);
+  });
+
+  it("accepts a pinned model", async () => {
+    mockedCreate.mockResolvedValue(sample({ pinned_model: "gpt-5.5" }));
+    const res = await request(app)
+      .post("/routing-policies")
+      .send({ feature: "chat", goal: "cheapest", pinned_model: "gpt-5.5" });
+
+    expect(res.status).toBe(201);
+    expect(mockedCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({ pinned_model: "gpt-5.5" }),
+      }),
+    );
+  });
+
+  it("normalizes an absent pinned model to null", async () => {
+    mockedCreate.mockResolvedValue(sample());
+    const res = await request(app)
+      .post("/routing-policies")
+      .send({ feature: "chat", goal: "cheapest" });
+
+    expect(res.status).toBe(201);
+    expect(mockedCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({ pinned_model: null }),
+      }),
+    );
+  });
+
+  it("rejects a pinned model not in the catalog (400)", async () => {
+    const res = await request(app)
+      .post("/routing-policies")
+      .send({ feature: "chat", goal: "cheapest", pinned_model: "ghost-model" });
+    expect(res.status).toBe(400);
   });
 
   it("rejects a body with neither feature nor is_default (400)", async () => {

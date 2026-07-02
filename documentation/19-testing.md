@@ -95,6 +95,21 @@ The test suite is built **incrementally**.
   masked/blocked. Fixed (bind `masked` before returning) and locked with a new
   `detectors/pii.test.ts`.
 
+- **Increment 13** — **live routing metrics**
+  (`services/routing-metrics.service.test.ts` + a new block in
+  `routing/engine.test.ts`): the cache/sweep contract (Supabase + env mocked) —
+  Map keyed `provider:model` with typed fields, cache hit / TTL re-fetch (fake
+  timers), fail-open empty Map not cached on DB error or exception, and
+  `runMetricsSweep` calling `refresh_routing_metrics` with the configured window,
+  invalidating the cache on success, throwing on a DB error — plus the engine
+  integration: `getRoutingMetrics` mocked (empty Map by default so prior cases
+  keep testing catalog fallback), `fastest` preferring live latency above the
+  request-count threshold and falling back below it / on null latency,
+  `best_quality` scaling quality by success rate (winner flip), `balanced` adding
+  the reliability dimension only when live data exists, and the fail-open path.
+  The `openai-proxy.routing.test.ts` + `e2e-smoke.test.ts` harnesses gained a
+  `getRoutingMetrics` mock so the new engine dependency stays off the network.
+
 CI and the remaining surfaces are still deferred — see *Out of scope* below.
 
 ## Framework
@@ -298,6 +313,21 @@ feature→policy resolution (feature policy / default policy / hardcoded fallbac
 the required-capability hard filter, preferred-provider/model soft narrowing, and
 the input-token pin.
 
+It also mocks `getRoutingMetrics` (defaulting to an empty Map in `beforeEach`, so
+the 20+ existing cases keep exercising catalog fallback) and adds a
+**live-metrics** block: `fastest` prefers live latency above the request-count
+threshold and falls back to catalog below it (and on a null latency),
+`best_quality` scales by success rate and can flip the winner, `balanced` folds in
+the reliability dimension only when live data exists, and an empty Map proves the
+fail-open path uses catalog values without throwing.
+
+The service's own cache/sweep contract is covered separately in
+`services/routing-metrics.service.test.ts` (Supabase + env mocked): a Map keyed
+`provider:model` with typed fields, cache hit / TTL re-fetch (fake timers), empty
+Map not cached on DB error or exception (fail open), and `runMetricsSweep` calling
+`refresh_routing_metrics` with the configured window, invalidating the cache on
+success, and throwing on a DB error.
+
 `openai-proxy.routing.test.ts` drives the **route's** routing wiring through the
 handler harness with the engine running for real (its DB seams + pricing cache
 mocked, `selectAdapter` real): it asserts `model: "auto"` resolves onto the attempt
@@ -325,7 +355,8 @@ concrete model leaves the response and log fields untouched.
 | `routes/openai-models.route.ts` | verbatim list passthrough, missing-key 400, bad-key 401 passthrough, network→502 | high |
 | `e2e-smoke.test.ts` (full stack) | real HTTP through auth + route + routing + fallback + adapters + cost, mocking only global `fetch`: OpenAI/Anthropic success, gateway-key + Clerk-session auth, 401/preflight/upstream-error, 429 failover, `auto` routing, budget hard-stop + `fallback_model`, PII mask + output block, rate-limit headers, payload logging, `/v1/responses` + `/v1/models` | end-to-end |
 | `guardrails/detectors/pii.ts` | `scanPii` (string) + `scanPiiInContent` (messages / Responses input): redaction, counts/total accuracy (regression guard), non-text parts untouched | high |
-| `routing/engine.ts` | goal ranking, candidate scoping, feature/default/hardcoded policy resolution, required-capability filter, preferred soft narrowing, input-token pin | high |
+| `routing/engine.ts` | goal ranking, candidate scoping, feature/default/hardcoded policy resolution, required-capability filter, preferred soft narrowing, input-token pin, live-metrics integration (fastest/best_quality/balanced + fail-open) | high |
+| `services/routing-metrics.service.ts` | Map shape + typing, cache hit / TTL re-fetch, fail-open empty Map (not cached), sweep RPC call / cache invalidation / error throw | high |
 | `routes/routing-policies.route.ts` | CRUD, Zod validation, 409 on duplicate feature/second default, catalog endpoint | high |
 | `lib/fetch-retry.ts` | retryable-status/network classification, backoff schedule, `Retry-After` (numeric + HTTP-date), abort, body cancel | 100% |
 | `lib/fallback.ts` | pure helpers; orchestration: preflight, success, terminal 401/500 (breaker), failover, circuit-open skip, chain-exhausted re-surface, validation handling | high |

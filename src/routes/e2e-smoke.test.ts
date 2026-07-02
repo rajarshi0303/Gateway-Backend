@@ -67,6 +67,9 @@ vi.mock("@clerk/express", () => ({ getAuth: vi.fn() }));
 vi.mock("../services/feature-policies.service", () => ({
   getActivePolicies: vi.fn().mockResolvedValue([]),
 }));
+vi.mock("../services/routing-metrics.service", () => ({
+  getRoutingMetrics: vi.fn().mockResolvedValue(new Map()),
+}));
 
 import { getAuth } from "@clerk/express";
 import { lookupGatewayKey } from "../services/gateway-keys.service";

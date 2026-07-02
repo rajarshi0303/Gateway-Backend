@@ -34,6 +34,19 @@ const envSchema = z.object({
     .transform((v) => v === "true"),
   FORECAST_SWEEP_CRON: z.string().default("0 6 * * *"), // 06:00 UTC daily
   FORECAST_LOOKBACK_DAYS: z.coerce.number().int().positive().default(30),
+
+  // Routing metrics sweep (bi-daily, in-process node-cron). Disabled by default; enable
+  // on exactly ONE instance (same constraint as FORECAST_SWEEP_ENABLED). Aggregates
+  // request_logs into routing_metrics to drive live latency/reliability signals in the
+  // routing engine.
+  ROUTING_METRICS_ENABLED: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
+  ROUTING_METRICS_CRON: z.string().default("0 */12 * * *"), // 00:00 and 12:00 UTC
+  ROUTING_METRICS_WINDOW_HOURS: z.coerce.number().int().positive().default(24),
+  ROUTING_METRICS_MIN_REQUEST_COUNT: z.coerce.number().int().positive().default(100),
+  ROUTING_METRICS_CACHE_TTL_MS: z.coerce.number().int().positive().default(30_000),
 });
 
 const parsed = envSchema.safeParse(process.env);

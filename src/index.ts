@@ -17,6 +17,7 @@ import pricingSyncRouter from "./routes/pricing-sync.route";
 import { loadPricingCache } from "./services/pricing.service";
 import { drainBackgroundTasks } from "./lib/background-tasks";
 import { startForecastCron } from "./jobs/forecast-cron";
+import { startRoutingMetricsCron } from "./jobs/routing-metrics-cron";
 import type { ScheduledTask } from "node-cron";
 import { createLogger } from "./lib/logger";
 
@@ -130,13 +131,15 @@ const SHUTDOWN_DRAIN_MS = 5_000;
 let shuttingDown = false;
 let server: ReturnType<typeof app.listen>;
 let forecastCron: ScheduledTask | null = null;
+let routingMetricsCron: ScheduledTask | null = null;
 
 async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return; // ignore a second signal
   shuttingDown = true;
   log.info("shutdown", "Signal received: closing server and draining background tasks", { signal });
-  // Stop the forecast scheduler so no new sweep starts mid-shutdown.
+  // Stop the forecast and routing-metrics schedulers so no new sweep starts mid-shutdown.
   forecastCron?.stop();
+  routingMetricsCron?.stop();
   // Stop accepting new connections; existing ones are allowed to finish (or are
   // cut off when we exit below). We don't await the callback — the drain window
   // is the authoritative shutdown bound.
@@ -156,6 +159,11 @@ async function start(): Promise<void> {
   // Daily cost-forecast sweep (no-op unless FORECAST_SWEEP_ENABLED). Started after
   // the pricing cache so cost calculations have data; stopped on shutdown.
   forecastCron = startForecastCron();
+
+  // Bi-daily routing-metrics sweep (no-op unless ROUTING_METRICS_ENABLED). Aggregates
+  // request_logs into routing_metrics to provide live latency/reliability signals for
+  // the intelligent routing engine. Enable on ONE instance only.
+  routingMetricsCron = startRoutingMetricsCron();
 
   server = app.listen(env.PORT, () => {
     log.info("startup", "Server running", { port: env.PORT });

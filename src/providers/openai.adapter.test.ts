@@ -4,7 +4,7 @@ import type { OpenAIShapedRequest } from "./types";
 
 describe("openaiAdapter.resolveModel", () => {
   it("claims OpenAI-owned model families", () => {
-    for (const m of ["gpt-4o", "o1", "o3-mini", "o4", "chatgpt-4o-latest", "davinci-002", "babbage-002"]) {
+    for (const m of ["gpt-4o", "o1", "o3-mini", "o4", "chatgpt-4o-latest", "davinci-002", "babbage-002", "ft:gpt-4o-mini-2024-07-18"]) {
       expect(openaiAdapter.resolveModel(m)).toBe(m);
     }
   });

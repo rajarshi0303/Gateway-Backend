@@ -29,6 +29,7 @@ Reference for the Postgres (Supabase) schema, migration conventions, and indexes
 | `model_pricing` | 021 | per-token rates synced from LiteLLM registry | — |
 | `pricing_sync_logs` | 021 | audit log for each pricing sync run | — |
 | `cost_forecasts` | 027 | daily spend-forecast snapshot per org | cascade |
+| `routing_metrics` | 032 | live latency/success/availability per `(provider, model)` — global, not org-scoped | — |
 
 ## `request_logs` (current shape)
 PK `id` uuid. Tenant `clerk_org_id` (FK cascade), `clerk_user_id` (FK set null).
@@ -52,6 +53,18 @@ in [06-request-logs.md](06-request-logs.md).
 - 018 added `retry_count` + `retry_events jsonb` (HTTP-level retry detail).
 - 020 added `requested_model`, `routing_goal`, `routing_reason` (intelligent
   routing decisions; null on non-`auto` requests) — see [14-routing.md](14-routing.md).
+
+## `routing_metrics` (migration 032)
+Live performance signals for the routing engine, aggregated from `request_logs`.
+**Global, not org-scoped** — latency/reliability are properties of the upstream
+provider/model, so one row serves all orgs. `unique (provider, model)` gives the
+sweep upsert semantics (one row per model, overwritten each run; `computed_at`
+shows freshness). Columns: `average_latency_ms int` (**nullable** — null when no
+`ok` rows in the window), `success_rate`/`error_rate`/`availability numeric(5,4)`
+(0–1; availability = fraction of UTC hours in the window with ≥1 successful
+request), `request_count int`, `window_hours int`, `computed_at timestamptz`. Read
+via `getRoutingMetrics()` (30s cache) and written by the sweep — see
+[14-routing.md](14-routing.md).
 
 ## `model_pricing` (migration 021)
 PK `model_name` text (LiteLLM registry key, e.g. `gpt-4o`, `claude-sonnet-4-6`).
@@ -80,6 +93,7 @@ Both are null when no changes were detected.
 | `provider_keys_org_idx`, `gateway_api_keys_org_time_idx` | keys | org-scoped listing |
 | `organizations_slug_idx`, `users_username_idx` | — | lookups |
 | `model_pricing_provider_idx` (provider) | model_pricing | filter by provider during sync |
+| `routing_metrics_provider_model_idx` (provider, model) | routing_metrics | engine lookups + the unique-constraint upsert |
 
 Most analytics-supporting indexes are **partial** — the filtered column (429,
 error_type, metadata, provider_request_id) is null/absent on most rows, so a full
@@ -94,6 +108,12 @@ index would mostly store nulls.
   The forecast sweep persists snapshots to `cost_forecasts` and dedups its alerts
   via `budget_periods.forecast_alerts_sent` (027); see
   [17-cost-forecast.md](17-cost-forecast.md).
+- `refresh_routing_metrics(p_window_hours int default 24)` — VOLATILE, migration
+  032. Single-pass aggregation of `request_logs` over the trailing window,
+  upserted into `routing_metrics` (`on conflict (provider, model)`); returns the
+  number of rows upserted. Uses `date_trunc('hour', …)` + `FILTER (WHERE …)` +
+  `ON CONFLICT`, which PostgREST can't express — invoked via `supabase.rpc`.
+  See [14-routing.md](14-routing.md).
 
 ## Referential integrity highlights
 - `organizations.created_by` → `users` **restrict** (can't delete a founding

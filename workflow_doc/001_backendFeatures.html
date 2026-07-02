@@ -649,6 +649,7 @@
         <a class="nav-link" href="#org-settings">Organization Settings</a>
         <a class="nav-link" href="#security">Security</a>
         <a class="nav-link" href="#intelligent-routing">Intelligent Routing</a>
+        <a class="nav-link" href="#routing-catalog">Routing Model Catalog</a>
         <a class="nav-link" href="#proxy-gateway">OpenAI-SDK Proxy</a>
         <a class="nav-link" href="#providers-adapters">Providers &amp; Adapters</a>
         <a class="nav-link" href="#chat-completions">Chat Completions</a>
@@ -843,7 +844,37 @@
           <h4 class="subsection-title">Notes</h4>
           <ul class="feature-list">
             <li>Policies are created, updated, and deleted from the dashboard; exactly one per feature and one default per org</li>
+            <li>Model metadata for routing lives in <code>src/routing/catalog.ts</code> — see <a href="013_routingCatalog.html">Routing Model Catalog</a> for the full catalog design</li>
           </ul>
+        </div>
+      </section>
+
+      <!-- Routing Model Catalog -->
+      <section class="section" id="routing-catalog">
+        <div class="section-header">
+          <div class="section-icon">
+            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4"/></svg>
+          </div>
+          <div>
+            <h3 class="section-title">Routing Model Catalog</h3>
+            <p class="section-subtitle">Which models <code>auto</code> can choose and how they compare</p>
+          </div>
+        </div>
+        <p class="feature-summary"><code>MODEL_CATALOG</code> in <code>src/routing/catalog.ts</code> lists every priced OpenAI and Anthropic model with latency, quality, context, and capability metadata. Costs come from <code>model_pricing</code> at runtime — not from the catalog file.</p>
+        <div class="subsection">
+          <h4 class="subsection-title">Capabilities</h4>
+          <ul class="feature-list">
+            <li>One entry per <code>model_pricing</code> row (100+ models including dated variants and fine-tunes)</li>
+            <li><code>contextWindow</code> and <code>capabilities.reasoning</code> aligned with synced pricing columns</li>
+            <li><code>costScorePer1K()</code> reads live pricing cache for <span class="tag">cheapest</span> / <span class="tag">balanced</span> goals</li>
+            <li><code>GET /routing-policies/catalog</code> exposes the list to the dashboard (with cost scores)</li>
+            <li>Validates preferred models, input-token pins, and budget fallback models</li>
+            <li>Regenerated via <code>scripts/generate-catalog.mjs</code> after pricing sync changes</li>
+          </ul>
+        </div>
+        <div class="subsection">
+          <h4 class="subsection-title">Deep dive</h4>
+          <p class="feature-summary"><a href="013_routingCatalog.html">Routing Model Catalog workflow guide →</a></p>
         </div>
       </section>
 
