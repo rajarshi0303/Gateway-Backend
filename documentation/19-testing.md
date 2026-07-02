@@ -374,6 +374,8 @@ concrete model leaves the response and log fields untouched.
 | `routing/engine.ts` | goal ranking, candidate scoping, feature/default/hardcoded policy resolution, required-capability filter, preferred soft narrowing, input-token pin, live-metrics integration (fastest/best_quality/balanced + fail-open) | high |
 | `services/routing-metrics.service.ts` | Map shape + typing, cache hit / TTL re-fetch, fail-open empty Map (not cached), sweep RPC call / cache invalidation / error throw | high |
 | `routes/routing-policies.route.ts` | CRUD, Zod validation, 409 on duplicate feature/second default, catalog endpoint | high |
+| `services/whatif.service.ts` | counterfactual arithmetic (real `calculateCostUsd`), signed savings, `unpriced_target` short-circuit, empty-slice + RPC-error fail-safe zeros, facet mapping/fail-open | high |
+| `routes/whatif.route.ts` | 200 shape, 400 on missing/invalid query, 422 on unpriced target, 401 unauthenticated, org from session | high |
 | `lib/fetch-retry.ts` | retryable-status/network classification, backoff schedule, `Retry-After` (numeric + HTTP-date), abort, body cancel | 100% |
 | `lib/fallback.ts` | pure helpers; orchestration: preflight, success, terminal 401/500 (breaker), failover, circuit-open skip, chain-exhausted re-surface, validation handling | high |
 | `routes/proxy-shared.ts` | `extractStreamedAssistantText`, total/per-attempt timeout resolution, `createAttemptDeadline` (timer/parent-abort/dispose), `PerAttemptTimeoutError` | high |

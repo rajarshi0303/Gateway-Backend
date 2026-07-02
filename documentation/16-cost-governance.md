@@ -4,6 +4,11 @@ V1 of cost governance: organization-level monthly budgets with enforcement,
 threshold alert emails, and dashboard visibility. Project- and API-key-level
 budgets are out of scope.
 
+> Related read-only tooling in the same dashboard area:
+> [Cost Forecast](17-cost-forecast.md), [Cost Anomaly Detection](20-cost-anomaly.md),
+> and the [What-If Cost Calculator](21-whatif-calculator.md) (simulate a
+> model swap's savings from historical logs).
+
 ## Mental model
 
 Each org optionally has a **monthly budget** (USD). The gateway tracks recorded

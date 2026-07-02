@@ -124,6 +124,7 @@
     <a href="#monthly-spend">Monthly Spend</a>
     <a href="#database">Database</a>
     <a href="#dashboard">Dashboard</a>
+    <a href="#what-if">What-If Calculator</a>
     <a href="#summary">Summary</a>
   </nav>
 </div>
@@ -330,6 +331,18 @@ New Spend = $105</pre>
     <li>Review billing history</li>
     <li>See budget alerts and actions</li>
   </ul>
+</section>
+
+<section id="what-if">
+  <h2>7. What-If Cost Calculator</h2>
+  <p>A read-only simulation that estimates savings from switching a feature's traffic to a different model &mdash; for example, <em>"if all <strong>chat</strong> traffic on GPT-5 had run on GPT-4.1 Mini, how much would we have saved this month?"</em> It runs entirely over historical <strong>request_logs</strong> and never touches the request path.</p>
+  <p>How it works:</p>
+  <ol>
+    <li>Aggregate the chosen slice in Postgres (<strong>whatif_token_sums</strong>): the actual spend plus the billed token totals for the successful requests that ran on the current model for that feature, within the selected window.</li>
+    <li>Re-price those token totals against the target model using the <em>same</em> cost function the gateway bills with. Because cost is proportional to token counts, pricing the totals once equals re-pricing every request &mdash; so it stays fast and cannot drift from real billing.</li>
+    <li>Report <strong>baseline</strong> (what was paid), <strong>projected</strong> cost, and the <strong>savings</strong> (negative when the target is more expensive, shown as extra cost).</li>
+  </ol>
+  <p>The current-model and feature dropdowns list only what actually ran (via <strong>whatif_facets</strong>). Ranges are <code>7d</code>, <code>30d</code>, <code>90d</code>, and <code>this_month</code> (UTC). This is a directional estimate: token counts are reused as-is across models, so for reasoning-model sources the target cost is slightly overstated and real savings are at least what's shown. Endpoints: <code>GET /whatif</code> and <code>GET /whatif/facets</code> (admin session).</p>
 </section>
 
 <section id="summary">

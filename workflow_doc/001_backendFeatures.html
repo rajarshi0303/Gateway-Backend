@@ -661,6 +661,7 @@
         <a class="nav-link" href="#cost-governance">Cost Governance</a>
         <a class="nav-link" href="#cost-forecast">Cost Forecast</a>
         <a class="nav-link" href="#cost-anomaly">Cost Anomaly Detection</a>
+        <a class="nav-link" href="#what-if">What-If Cost Calculator</a>
         <a class="nav-link" href="#pricing-sync">Pricing Sync</a>
         <a class="nav-link" href="#dashboard-analytics">Dashboard Analytics</a>
         <a class="nav-link" href="#performance">Performance</a>
@@ -1244,6 +1245,37 @@
             <li>Daily anomaly job is off by default; enable on exactly one instance (dedup is not cross-instance atomic)</li>
             <li>Alert emails require Resend configuration</li>
             <li>Adds zero request-path latency — reads <strong>request_logs</strong> in the background</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="section" id="what-if">
+        <div class="section-header">
+          <div class="section-icon">
+            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 7h6m-6 4h6m-6 4h4M5 3h14a2 2 0 012 2v14a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2z"/></svg>
+          </div>
+          <div>
+            <h3 class="section-title">What-If Cost Calculator</h3>
+            <p class="section-subtitle">Simulate savings from a model swap</p>
+          </div>
+        </div>
+        <p class="feature-summary">A read-only simulation that estimates savings from re-routing a feature's traffic to a different model ("if all chat traffic on GPT-5 had run on GPT-4.1 Mini, how much would we have saved this month?"). It aggregates the historical slice's token totals in Postgres and re-prices them against the target model with the same cost function the gateway bills with.</p>
+        <div class="subsection">
+          <h4 class="subsection-title">Capabilities</h4>
+          <ul class="feature-list">
+            <li>Slices <strong>request_logs</strong> by feature + the model that actually ran (<strong>whatif_token_sums</strong>), over <code>7d</code>/<code>30d</code>/<code>90d</code>/<code>this_month</code> windows</li>
+            <li>Re-prices the aggregated token totals once via <strong>calculateCostUsd</strong> — exploits cost-linearity, so estimates never drift from real billing</li>
+            <li>Returns baseline, projected cost, and signed savings (a dearer target shows as extra cost)</li>
+            <li>Feature + current-model dropdowns list only what actually ran (<strong>whatif_facets</strong>)</li>
+            <li>Endpoints <code>GET /whatif</code> and <code>GET /whatif/facets</code> (admin session)</li>
+          </ul>
+        </div>
+        <div class="subsection">
+          <h4 class="subsection-title">Notes</h4>
+          <ul class="feature-list">
+            <li>Adds zero request-path latency and no schema changes — reads <strong>request_logs</strong> after the fact</li>
+            <li>Directional estimate: token counts are reused as-is across models, so reasoning-model sources slightly overstate the target cost (real savings ≥ shown)</li>
+            <li>Unpriced target model → <strong>422</strong>; empty slice → $0 result</li>
           </ul>
         </div>
       </section>

@@ -10,6 +10,7 @@ import apiKeysRouter from "./routes/api-keys.route";
 import routingPoliciesRouter from "./routes/routing-policies.route";
 import guardrailsRouter from "./routes/guardrails.route";
 import budgetsRouter from "./routes/budgets.route";
+import whatifRouter from "./routes/whatif.route";
 import openaiProxyRouter from "./routes/openai-proxy.route";
 import openaiResponsesRouter from "./routes/openai-responses.route";
 import openaiModelsRouter from "./routes/openai-models.route";
@@ -88,6 +89,7 @@ app.use("/api-keys", apiKeysRouter);
 app.use("/routing-policies", routingPoliciesRouter);
 app.use("/guardrails", guardrailsRouter);
 app.use("/budgets", budgetsRouter);
+app.use("/whatif", whatifRouter);
 // Authenticate the whole /openai surface once. Mounting several routers on the
 // same path runs each router's middleware until a route matches, so a per-router
 // requireGatewayAuth ran 1–3× per request (3× for /v1/models). One mount here
