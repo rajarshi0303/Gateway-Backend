@@ -9,6 +9,7 @@ import {
   upsertBudgetSettings,
   getCurrentPeriodSpend,
   listRecentBudgetActions,
+  listRecentAnomalies,
 } from "../services/budget.service";
 
 const router = Router();
@@ -36,10 +37,11 @@ router.get("/", async (req: Request, res: Response, next: NextFunction) => {
   try {
     const orgId = req.gateway!.orgId;
     const signal = res.locals.abortSignal;
-    const [settings, spend, recentActions] = await Promise.all([
+    const [settings, spend, recentActions, recentAnomalies] = await Promise.all([
       getBudgetSettings(orgId, signal),
       getCurrentPeriodSpend(orgId),
       listRecentBudgetActions(orgId, 10, signal),
+      listRecentAnomalies(orgId, 10, signal),
     ]);
 
     const limit = settings.monthly_limit_usd;
@@ -63,6 +65,7 @@ router.get("/", async (req: Request, res: Response, next: NextFunction) => {
           policy: settings.enforcement_policy,
         },
         recentActions,
+        recentAnomalies,
       },
     });
   } catch (err) {

@@ -29,6 +29,12 @@ export const budgetConfigSchema = z
       .transform((arr) => Array.from(new Set(arr)).sort((a, b) => a - b)),
     fallback_provider: z.string().trim().min(1).nullable().optional(),
     fallback_model: z.string().trim().min(1).nullable().optional(),
+    // Cost anomaly detection — configured alongside budgets but independent of the
+    // monthly limit (an org can detect spikes without setting a budget). Defaulted
+    // so existing PUT bodies that omit them stay valid.
+    anomaly_enabled: z.boolean().default(false),
+    anomaly_threshold_multiplier: z.number().min(1).max(1000).default(3),
+    anomaly_min_daily_spend_usd: z.number().min(0).max(1_000_000).default(1),
   })
   .refine(
     (c) => !c.enabled || c.monthly_limit_usd != null,
@@ -275,7 +281,7 @@ function budgetAlertHtml(p: {
 export async function recordBudgetAction(params: {
   orgId: string;
   periodStart: string;
-  action: "alert_sent" | "fallback_applied" | "request_blocked" | "forecast_alert";
+  action: "alert_sent" | "fallback_applied" | "request_blocked" | "forecast_alert" | "anomaly_detected";
   threshold?: number;
   detail?: string;
 }): Promise<void> {
@@ -310,7 +316,7 @@ export function recordSpendInBackground(params: {
 export function recordBudgetActionInBackground(params: {
   orgId: string;
   periodStart: string;
-  action: "alert_sent" | "fallback_applied" | "request_blocked" | "forecast_alert";
+  action: "alert_sent" | "fallback_applied" | "request_blocked" | "forecast_alert" | "anomaly_detected";
   threshold?: number;
   detail?: string;
 }): void {
@@ -329,6 +335,9 @@ export interface BudgetSettings {
   alert_thresholds: number[];
   fallback_provider: string | null;
   fallback_model: string | null;
+  anomaly_enabled: boolean;
+  anomaly_threshold_multiplier: number;
+  anomaly_min_daily_spend_usd: number;
 }
 
 const DEFAULT_SETTINGS: BudgetSettings = {
@@ -338,7 +347,31 @@ const DEFAULT_SETTINGS: BudgetSettings = {
   alert_thresholds: [80, 90, 100],
   fallback_provider: null,
   fallback_model: null,
+  anomaly_enabled: false,
+  anomaly_threshold_multiplier: 3,
+  anomaly_min_daily_spend_usd: 1,
 };
+
+const SETTINGS_COLUMNS =
+  "enabled, monthly_limit_usd, enforcement_policy, alert_thresholds, fallback_provider, fallback_model, anomaly_enabled, anomaly_threshold_multiplier, anomaly_min_daily_spend_usd";
+
+// Map a raw org_budgets row to the normalized BudgetSettings shape (numerics arrive
+// as strings from PostgREST). Shared by getBudgetSettings and upsertBudgetSettings.
+function rowToSettings(data: Record<string, unknown>): BudgetSettings {
+  return {
+    enabled: data.enabled === true,
+    monthly_limit_usd: data.monthly_limit_usd != null ? Number(data.monthly_limit_usd) : null,
+    enforcement_policy: data.enforcement_policy as EnforcementPolicy,
+    alert_thresholds: (data.alert_thresholds as number[]) ?? [80, 90, 100],
+    fallback_provider: (data.fallback_provider as string | null) ?? null,
+    fallback_model: (data.fallback_model as string | null) ?? null,
+    anomaly_enabled: data.anomaly_enabled === true,
+    anomaly_threshold_multiplier:
+      data.anomaly_threshold_multiplier != null ? Number(data.anomaly_threshold_multiplier) : 3,
+    anomaly_min_daily_spend_usd:
+      data.anomaly_min_daily_spend_usd != null ? Number(data.anomaly_min_daily_spend_usd) : 1,
+  };
+}
 
 export async function getBudgetSettings(
   orgId: string,
@@ -346,23 +379,14 @@ export async function getBudgetSettings(
 ): Promise<BudgetSettings> {
   const query = supabase
     .from("org_budgets")
-    .select(
-      "enabled, monthly_limit_usd, enforcement_policy, alert_thresholds, fallback_provider, fallback_model",
-    )
+    .select(SETTINGS_COLUMNS)
     .eq("clerk_org_id", orgId);
 
   const { data, error } = await (signal ? query.abortSignal(signal) : query).maybeSingle();
   if (error) throw error;
   if (!data) return { ...DEFAULT_SETTINGS };
 
-  return {
-    enabled: data.enabled === true,
-    monthly_limit_usd: data.monthly_limit_usd != null ? Number(data.monthly_limit_usd) : null,
-    enforcement_policy: data.enforcement_policy as EnforcementPolicy,
-    alert_thresholds: (data.alert_thresholds as number[]) ?? [80, 90, 100],
-    fallback_provider: data.fallback_provider ?? null,
-    fallback_model: data.fallback_model ?? null,
-  };
+  return rowToSettings(data);
 }
 
 export async function upsertBudgetSettings(params: {
@@ -384,12 +408,13 @@ export async function upsertBudgetSettings(params: {
         alert_thresholds: c.alert_thresholds,
         fallback_provider: c.fallback_provider ?? null,
         fallback_model: c.fallback_model ?? null,
+        anomaly_enabled: c.anomaly_enabled,
+        anomaly_threshold_multiplier: c.anomaly_threshold_multiplier,
+        anomaly_min_daily_spend_usd: c.anomaly_min_daily_spend_usd,
       },
       { onConflict: "clerk_org_id" },
     )
-    .select(
-      "enabled, monthly_limit_usd, enforcement_policy, alert_thresholds, fallback_provider, fallback_model",
-    );
+    .select(SETTINGS_COLUMNS);
 
   const { data, error } = await (params.signal ? query.abortSignal(params.signal) : query).single();
   if (error) throw error;
@@ -397,14 +422,7 @@ export async function upsertBudgetSettings(params: {
   // Config changed — drop the hot-path cache so it takes effect immediately.
   invalidateActiveBudget(params.orgId);
 
-  return {
-    enabled: data.enabled === true,
-    monthly_limit_usd: data.monthly_limit_usd != null ? Number(data.monthly_limit_usd) : null,
-    enforcement_policy: data.enforcement_policy as EnforcementPolicy,
-    alert_thresholds: (data.alert_thresholds as number[]) ?? [80, 90, 100],
-    fallback_provider: data.fallback_provider ?? null,
-    fallback_model: data.fallback_model ?? null,
-  };
+  return rowToSettings(data);
 }
 
 // ── Current status + recent actions (dashboard read) ───────────────────────────
@@ -433,4 +451,78 @@ export async function listRecentBudgetActions(
   const { data, error } = await (signal ? query.abortSignal(signal) : query);
   if (error) throw error;
   return (data ?? []) as BudgetActionRow[];
+}
+
+// ── Cost anomaly config + reads ────────────────────────────────────────────────
+
+/** Per-org anomaly detection config (normalized). Read by the daily anomaly sweep. */
+export interface AnomalyConfig {
+  thresholdMultiplier: number;
+  minDailySpendUsd: number;
+}
+
+/**
+ * Read the org's anomaly detection config, or null when disabled/unconfigured (the
+ * sweep then skips the org). Not on the request hot path — read once per org per
+ * daily sweep — so no cache. Throws on a DB error so the sweep can count it.
+ */
+export async function getAnomalyConfig(orgId: string): Promise<AnomalyConfig | null> {
+  const { data, error } = await supabase
+    .from("org_budgets")
+    .select("anomaly_enabled, anomaly_threshold_multiplier, anomaly_min_daily_spend_usd")
+    .eq("clerk_org_id", orgId)
+    .maybeSingle();
+
+  if (error) throw error;
+  if (!data || data.anomaly_enabled !== true) return null;
+
+  return {
+    thresholdMultiplier:
+      data.anomaly_threshold_multiplier != null ? Number(data.anomaly_threshold_multiplier) : 3,
+    minDailySpendUsd:
+      data.anomaly_min_daily_spend_usd != null ? Number(data.anomaly_min_daily_spend_usd) : 1,
+  };
+}
+
+export interface CostAnomalyRow {
+  anomaly_date: string;
+  spend_usd: number;
+  baseline_avg_usd: number;
+  ratio: number | null;
+  threshold_multiplier: number;
+  lookback_days: number;
+  days_with_data: number;
+  breakdown: unknown;
+  created_at: string;
+}
+
+/** Most-recent detected anomalies for the dashboard. Throws on a DB error. */
+export async function listRecentAnomalies(
+  orgId: string,
+  limit = 10,
+  signal?: AbortSignal,
+): Promise<CostAnomalyRow[]> {
+  const query = supabase
+    .from("cost_anomalies")
+    .select(
+      "anomaly_date, spend_usd, baseline_avg_usd, ratio, threshold_multiplier, lookback_days, days_with_data, breakdown, created_at",
+    )
+    .eq("clerk_org_id", orgId)
+    .order("anomaly_date", { ascending: false })
+    .limit(Math.min(limit, 100));
+
+  const { data, error } = await (signal ? query.abortSignal(signal) : query);
+  if (error) throw error;
+
+  return (data ?? []).map((r) => ({
+    anomaly_date: r.anomaly_date as string,
+    spend_usd: Number(r.spend_usd),
+    baseline_avg_usd: Number(r.baseline_avg_usd),
+    ratio: r.ratio != null ? Number(r.ratio) : null,
+    threshold_multiplier: Number(r.threshold_multiplier),
+    lookback_days: Number(r.lookback_days),
+    days_with_data: Number(r.days_with_data),
+    breakdown: r.breakdown ?? {},
+    created_at: r.created_at as string,
+  }));
 }

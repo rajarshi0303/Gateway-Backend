@@ -660,6 +660,7 @@
         <a class="nav-link" href="#guardrails">Guardrails</a>
         <a class="nav-link" href="#cost-governance">Cost Governance</a>
         <a class="nav-link" href="#cost-forecast">Cost Forecast</a>
+        <a class="nav-link" href="#cost-anomaly">Cost Anomaly Detection</a>
         <a class="nav-link" href="#pricing-sync">Pricing Sync</a>
         <a class="nav-link" href="#dashboard-analytics">Dashboard Analytics</a>
         <a class="nav-link" href="#performance">Performance</a>
@@ -1210,6 +1211,39 @@
           <ul class="feature-list">
             <li>Daily forecast job is off by default; configurable via environment variables</li>
             <li>Alert emails require Resend configuration</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- Cost Anomaly Detection -->
+      <section class="section" id="cost-anomaly">
+        <div class="section-header">
+          <div class="section-icon">
+            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M4.93 19h14.14a2 2 0 001.74-3l-7.07-12a2 2 0 00-3.48 0l-7.07 12a2 2 0 001.74 3z"/></svg>
+          </div>
+          <div>
+            <h3 class="section-title">Cost Anomaly Detection</h3>
+            <p class="section-subtitle">Sudden daily spend-spike alerts</p>
+          </div>
+        </div>
+        <p class="feature-summary">A daily background sweep compares the previous complete UTC day's spend against the trailing 30-day calendar-day average and flags days that spike above a configurable multiple ("AI spending increased 23× compared to normal").</p>
+        <div class="subsection">
+          <h4 class="subsection-title">Capabilities</h4>
+          <ul class="feature-list">
+            <li>Per-org configurable threshold multiplier (default 3×) and minimum-daily-spend floor</li>
+            <li>Noise guards: minimum days-with-data and absolute spend floor suppress false positives</li>
+            <li>Detected anomalies persisted to <strong>cost_anomalies</strong> and shown in the dashboard</li>
+            <li>Admin email + <strong>anomaly_detected</strong> audit action reusing the budget alert plumbing</li>
+            <li>Works independently of a monthly budget; config shared in <strong>org_budgets</strong></li>
+            <li>Idempotent — at most one anomaly per org per day; re-runs never duplicate records, actions, or emails</li>
+          </ul>
+        </div>
+        <div class="subsection">
+          <h4 class="subsection-title">Notes</h4>
+          <ul class="feature-list">
+            <li>Daily anomaly job is off by default; enable on exactly one instance (dedup is not cross-instance atomic)</li>
+            <li>Alert emails require Resend configuration</li>
+            <li>Adds zero request-path latency — reads <strong>request_logs</strong> in the background</li>
           </ul>
         </div>
       </section>

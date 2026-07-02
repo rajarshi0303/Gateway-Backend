@@ -114,6 +114,7 @@
     <a href="011_responsesApi.html">Responses API</a>
     <a href="012_monitorRuntimeLogging.html">Monitor Runtime Logging</a>
     <a href="013_routingCatalog.html">Routing Catalog</a>
+    <a href="014_costAnomalyDetection.html">Anomaly Detection</a>
   </nav>
   <nav class="page-toc" aria-label="Page contents">
     <a href="#overview">Overview</a>
@@ -347,6 +348,10 @@ New Spend = $105</pre>
     </ol>
     <p>This approach provides accurate cost tracking, fast runtime enforcement, low request latency, and complete visibility into AI spending.</p>
   </div>
+
+  <div class="callout">
+    <strong>Related cost features.</strong> <a href="009_costForecast.html" style="color:var(--accent)">Cost Forecast</a> predicts month-end spend and warns before a budget is exceeded; <a href="014_costAnomalyDetection.html" style="color:var(--accent)">Cost Anomaly Detection</a> catches sudden daily spend-spikes (e.g. 23× your typical day). Both reuse <code>org_budgets</code> config and add no request-path latency.
+  </div>
 </section>
 
 </main>
@@ -354,6 +359,8 @@ New Spend = $105</pre>
 <footer>
   AI Gateway — Cost Governance &nbsp;·&nbsp;
   <a href="002_gatewayFlow.html" style="color:var(--accent)">Backend Flow Guide</a>
+  &nbsp;·&nbsp;
+  <a href="014_costAnomalyDetection.html" style="color:var(--accent)">Anomaly Detection</a>
 </footer>
 
 </body>

@@ -30,6 +30,10 @@ Reference for the Postgres (Supabase) schema, migration conventions, and indexes
 | `pricing_sync_logs` | 021 | audit log for each pricing sync run | — |
 | `cost_forecasts` | 027 | daily spend-forecast snapshot per org | cascade |
 | `routing_metrics` | 032 | live latency/success/availability per `(provider, model)` — global, not org-scoped | — |
+| `org_budgets` | 024, 034 | per-org budget + anomaly-detection config (singleton) | PK |
+| `budget_periods` | 024, 027 | per-org per-month spend + alert dedup | cascade |
+| `budget_actions` | 024, 027, 034 | budget/forecast/anomaly audit trail | cascade |
+| `cost_anomalies` | 034 | detected daily spend-spike per org (one per `anomaly_date`) | cascade |
 
 ## `request_logs` (current shape)
 PK `id` uuid. Tenant `clerk_org_id` (FK cascade), `clerk_user_id` (FK set null).
@@ -108,6 +112,12 @@ index would mostly store nulls.
   The forecast sweep persists snapshots to `cost_forecasts` and dedups its alerts
   via `budget_periods.forecast_alerts_sent` (027); see
   [17-cost-forecast.md](17-cost-forecast.md).
+- `cost_anomaly_scan(p_org_id, p_target_date, p_lookback_days)` — STABLE,
+  read-only. Aggregates a target UTC day's spend and its dense trailing calendar-day
+  baseline from `request_logs`, returning `{ spend_usd, baseline_avg_usd, ratio,
+  days_with_data, by_provider, by_model }` (migration 034). The anomaly sweep
+  applies the threshold/guards and persists to `cost_anomalies`; see
+  [20-cost-anomaly.md](20-cost-anomaly.md).
 - `refresh_routing_metrics(p_window_hours int default 24)` — VOLATILE, migration
   032. Single-pass aggregation of `request_logs` over the trailing window,
   upserted into `routing_metrics` (`on conflict (provider, model)`); returns the

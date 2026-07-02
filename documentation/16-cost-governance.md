@@ -21,7 +21,10 @@ reconciliation.
   `enforcement_policy` (`notify_only` | `hard_stop` | `fallback_model`),
   `alert_thresholds` (int[], default `{80,90,100}`), `fallback_provider` /
   `fallback_model`. Read on the hot path via the 60s-cached `getActiveBudget`
-  (null → enforcement skipped entirely, mirroring guardrails).
+  (null → enforcement skipped entirely, mirroring guardrails). Migration `034` adds
+  `anomaly_enabled` / `anomaly_threshold_multiplier` / `anomaly_min_daily_spend_usd`
+  — [Cost Anomaly Detection](20-cost-anomaly.md) config, independent of the monthly
+  limit and read off the hot path by the daily anomaly sweep.
 - **`budget_periods`** — `(clerk_org_id, period_start)` PK, `spend_usd`,
   `alerts_sent` (jsonb array of thresholds already alerted this period),
   `over_budget`. `period_start` is the first day of the calendar month (UTC). A
@@ -29,9 +32,10 @@ reconciliation.
   Migration `027` adds `forecast_alerts_sent` (sibling dedup array used by the
   forecast sweep, see [Cost Forecast](17-cost-forecast.md)).
 - **`budget_actions`** — audit trail (`alert_sent` | `fallback_applied` |
-  `request_blocked` | `forecast_alert`), powers the dashboard "Recent Alerts"
-  widget. `forecast_alert` is added by the forecast sweep (migration `027`, see
-  [Cost Forecast](17-cost-forecast.md)).
+  `request_blocked` | `forecast_alert` | `anomaly_detected`), powers the dashboard
+  "Recent Alerts" widget. `forecast_alert` is added by the forecast sweep (migration
+  `027`); `anomaly_detected` by the anomaly sweep (migration `034`, see
+  [Cost Anomaly Detection](20-cost-anomaly.md)).
 - **`request_logs`** gains `budget_limit_usd`, `budget_usage_percent`,
   `budget_policy`, `budget_action` (all null for orgs without budgets enabled).
 - **RPC `increment_org_spend(...)`** — atomically adds a request's cost to the
