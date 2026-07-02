@@ -18,6 +18,7 @@ import { loadPricingCache } from "./services/pricing.service";
 import { drainBackgroundTasks } from "./lib/background-tasks";
 import { startForecastCron } from "./jobs/forecast-cron";
 import { startRoutingMetricsCron } from "./jobs/routing-metrics-cron";
+import { startAnomalyCron } from "./jobs/anomaly-cron";
 import type { ScheduledTask } from "node-cron";
 import { createLogger } from "./lib/logger";
 
@@ -132,14 +133,16 @@ let shuttingDown = false;
 let server: ReturnType<typeof app.listen>;
 let forecastCron: ScheduledTask | null = null;
 let routingMetricsCron: ScheduledTask | null = null;
+let anomalyCron: ScheduledTask | null = null;
 
 async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return; // ignore a second signal
   shuttingDown = true;
   log.info("shutdown", "Signal received: closing server and draining background tasks", { signal });
-  // Stop the forecast and routing-metrics schedulers so no new sweep starts mid-shutdown.
+  // Stop the forecast, routing-metrics, and anomaly schedulers so no new sweep starts mid-shutdown.
   forecastCron?.stop();
   routingMetricsCron?.stop();
+  anomalyCron?.stop();
   // Stop accepting new connections; existing ones are allowed to finish (or are
   // cut off when we exit below). We don't await the callback — the drain window
   // is the authoritative shutdown bound.
@@ -164,6 +167,11 @@ async function start(): Promise<void> {
   // request_logs into routing_metrics to provide live latency/reliability signals for
   // the intelligent routing engine. Enable on ONE instance only.
   routingMetricsCron = startRoutingMetricsCron();
+
+  // Daily cost-anomaly sweep (no-op unless ANOMALY_SWEEP_ENABLED). Compares the
+  // previous complete UTC day's spend against a trailing baseline and flags spikes.
+  // Enable on ONE instance only (dedup is not cross-instance atomic).
+  anomalyCron = startAnomalyCron();
 
   server = app.listen(env.PORT, () => {
     log.info("startup", "Server running", { port: env.PORT });

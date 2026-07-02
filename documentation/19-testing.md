@@ -110,6 +110,22 @@ The test suite is built **incrementally**.
   The `openai-proxy.routing.test.ts` + `e2e-smoke.test.ts` harnesses gained a
   `getRoutingMetrics` mock so the new engine dependency stays off the network.
 
+- **Increment 14** — **cost anomaly detection**
+  (`services/cost-anomaly.service.test.ts` + `routes/budgets.route.test.ts`):
+  the anomaly sweep's decision contract (Supabase + env + budget-service seams
+  mocked) — flags a day when spend ≥ multiplier × baseline with all guards passing
+  (asserts the `cost_anomalies` upsert, `anomaly_detected` action, and one email),
+  and does **not** flag when the ratio is under the multiplier, the day is below the
+  min-spend floor, `days_with_data` is under the minimum, or the baseline is zero;
+  disabled orgs skip the scan entirely; **idempotency** — a pre-existing row for the
+  day still upserts but fires no duplicate action/email; per-org failures are
+  isolated and counted; and the org-listing failure path. The budgets route tests
+  cover `GET /budgets` returning `recentAnomalies`, `PUT /budgets` round-tripping the
+  anomaly fields (and applying defaults when omitted), and a sub-1× multiplier → 400
+  with the service untouched. The `cost_anomaly_scan` SQL function is exercised
+  indirectly (RPC result mocked) — it can't run under Vitest without a DB; it's
+  covered by the manual verification in [20-cost-anomaly.md](../documentation/20-cost-anomaly.md).
+
 CI and the remaining surfaces are still deferred — see *Out of scope* below.
 
 ## Framework

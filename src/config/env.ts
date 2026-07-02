@@ -47,6 +47,19 @@ const envSchema = z.object({
   ROUTING_METRICS_WINDOW_HOURS: z.coerce.number().int().positive().default(24),
   ROUTING_METRICS_MIN_REQUEST_COUNT: z.coerce.number().int().positive().default(100),
   ROUTING_METRICS_CACHE_TTL_MS: z.coerce.number().int().positive().default(30_000),
+
+  // Cost anomaly sweep (daily, in-process node-cron). Evaluates the previous complete
+  // UTC day's spend against a trailing calendar-day baseline and flags spikes.
+  // Disabled by default; enable on exactly ONE instance (the anomaly dedup is a
+  // read-modify-write, not cross-instance atomic — see cost-anomaly.service.ts).
+  // ANOMALY_MIN_DAYS_WITH_DATA suppresses false positives for new/sporadic orgs.
+  ANOMALY_SWEEP_ENABLED: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
+  ANOMALY_SWEEP_CRON: z.string().default("30 6 * * *"), // 06:30 UTC daily (after the forecast sweep)
+  ANOMALY_LOOKBACK_DAYS: z.coerce.number().int().positive().default(30),
+  ANOMALY_MIN_DAYS_WITH_DATA: z.coerce.number().int().positive().default(7),
 });
 
 const parsed = envSchema.safeParse(process.env);

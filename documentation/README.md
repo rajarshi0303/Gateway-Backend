@@ -30,6 +30,7 @@ cost. Read these instead of the whole codebase to get productive fast.
 | 17 | [Cost Forecast](17-cost-forecast.md) | daily spend prediction: run-rate + trend, snapshots, projected-overage alerts |
 | 18 | [Structured Logging](18-logging.md) | the `logger`, step taxonomy, log levels, env-aware format, `x-gateway-request-id` |
 | 19 | [Automated Testing](19-testing.md) | Vitest harness, test env injection, conventions, what's covered vs deferred |
+| 20 | [Cost Anomaly Detection](20-cost-anomaly.md) | daily spend-spike detection: baseline vs day, guards, `cost_anomalies`, anomaly alerts |
 
 ## The one-paragraph mental model
 A client calls `POST /openai/v1/chat/completions` with an OpenAI body and an
