@@ -26,6 +26,7 @@ const violationsQuerySchema = z.object({
       "prompt_injection",
       "keyword_blocking",
       "max_input_tokens",
+      "content_moderation",
     ])
     .optional(),
   page: z.coerce.number().int().min(1).optional(),

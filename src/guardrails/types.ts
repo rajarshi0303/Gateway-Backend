@@ -16,12 +16,34 @@ export type GuardrailType =
   | "pii"
   | "prompt_injection"
   | "keyword_blocking"
-  | "max_input_tokens";
+  | "max_input_tokens"
+  | "content_moderation";
 
 export type GuardrailPhase = "safety" | "output";
 
 export const PII_TYPES = ["email", "phone", "ssn", "credit_card", "ip"] as const;
 export type PiiType = (typeof PII_TYPES)[number];
+
+// Canonical moderation categories — OpenAI's omni-moderation category keys used
+// verbatim so the score lookup needs no name mapping. "extremism" is not a native
+// category; it's covered by "hate/threatening" + "illicit/violent" (documented in
+// documentation/15-guardrails.md so the dashboard labels it honestly).
+export const MODERATION_CATEGORIES = [
+  "hate",
+  "hate/threatening",
+  "harassment",
+  "harassment/threatening",
+  "self-harm",
+  "self-harm/intent",
+  "self-harm/instructions",
+  "sexual",
+  "sexual/minors",
+  "violence",
+  "violence/graphic",
+  "illicit",
+  "illicit/violent",
+] as const;
+export type ModerationCategory = (typeof MODERATION_CATEGORIES)[number];
 
 // ---- Canonical config schema (single source of truth) -------------------
 // Used both to validate dashboard input (routes/guardrails.route.ts) and to
@@ -50,12 +72,22 @@ const maxInputTokensConfigSchema = z.object({
   limit: z.number().int().positive(),
 });
 
+const contentModerationConfigSchema = z.object({
+  action: z.enum(["disabled", "detect", "block"]),
+  // Which categories to enforce; defaults to all when omitted.
+  categories: z.array(z.enum(MODERATION_CATEGORIES)).nonempty().optional(),
+  // Score at/above which a category counts as flagged (0–1). OpenAI returns a
+  // per-category confidence score; this is the org's tunable sensitivity.
+  threshold: z.number().min(0).max(1).default(0.5),
+});
+
 export const guardrailConfigSchema = z
   .object({
     pii: piiConfigSchema.optional(),
     prompt_injection: promptInjectionConfigSchema.optional(),
     keyword_blocking: keywordBlockingConfigSchema.optional(),
     max_input_tokens: maxInputTokensConfigSchema.optional(),
+    content_moderation: contentModerationConfigSchema.optional(),
   })
   .strict();
 
@@ -64,6 +96,7 @@ export type PiiConfig = z.infer<typeof piiConfigSchema>;
 export type PromptInjectionConfig = z.infer<typeof promptInjectionConfigSchema>;
 export type KeywordBlockingConfig = z.infer<typeof keywordBlockingConfigSchema>;
 export type MaxInputTokensConfig = z.infer<typeof maxInputTokensConfigSchema>;
+export type ContentModerationConfig = z.infer<typeof contentModerationConfigSchema>;
 
 // ---- Engine result + context types --------------------------------------
 

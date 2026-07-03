@@ -285,9 +285,11 @@ Skip    Inspect Request
     <tr><td>Prompt Injection</td><td>Detect jailbreak or prompt injection attempts</td><td>Warn, Block</td></tr>
     <tr><td>Keyword Blocking</td><td>Block forbidden words or phrases</td><td>Warn, Block</td></tr>
     <tr><td>Max Input Tokens</td><td>Reject overly large prompts</td><td>Block</td></tr>
+    <tr><td>Content Moderation</td><td>Detect hate, violence, sexual, harassment, self-harm and related content in requests (OpenAI moderations)</td><td>Detect, Block</td></tr>
     <tr><td>PII Output</td><td>Detect sensitive information in AI responses</td><td>Detect, Mask, Block*</td></tr>
   </table>
   <p><em>*Streaming responses support Detect only.</em></p>
+  <p><em>Content Moderation is a platform feature (gateway-level key, not billed to the org) and <strong>fails open</strong> — if the moderation key is unset or the classifier is unreachable, the request proceeds. It sends request content to OpenAI's moderations endpoint; every other guardrail runs locally in-process.</em></p>
 </section>
 
 <section id="flow">
@@ -314,6 +316,7 @@ Load Guardrail Configuration
 • Prompt Injection
 • Keyword Blocking
 • Max Input Tokens
+• Content Moderation
 
 If blocked:
 ✓ No AI request
@@ -359,7 +362,7 @@ Return Response</pre>
     <tr><th>Checkpoint</th><th>Guardrails</th><th>Why Here?</th></tr>
     <tr>
       <td>Safety Check</td>
-      <td>PII Input, Prompt Injection, Keyword Blocking, Max Input Tokens</td>
+      <td>PII Input, Prompt Injection, Keyword Blocking, Max Input Tokens, Content Moderation</td>
       <td>These only need the user's request, so unsafe requests can be blocked before any AI cost is incurred.</td>
     </tr>
     <tr>
@@ -378,6 +381,7 @@ Return Response</pre>
     <li>Prompt Injection</li>
     <li>Keyword Blocking</li>
     <li>Max Input Tokens</li>
+    <li>Content Moderation</li>
     <li>PII Output</li>
   </ol>
   <p>This order is important because earlier Guardrails may modify the request (for example, masking sensitive data) before later Guardrails inspect it.</p>
@@ -417,6 +421,7 @@ Return Response</pre>
   <h2>Current Limitations</h2>
   <ul>
     <li>PII detection currently uses regular expressions.</li>
+    <li>Content Moderation is input-only, depends on OpenAI's classifier (detection, not a guarantee), adds a short network hop, and sends request content off-box. It fails open on any error.</li>
     <li>Streaming responses support <strong>Detect</strong> only.</li>
     <li>Token and cost calculations are estimates.</li>
     <li>Requests blocked before reaching an AI provider are not stored in <code>request_logs</code> (only in <code>guardrail_violations</code>).</li>

@@ -129,6 +129,22 @@ describe("guardrails — safety phase (pre-routing)", () => {
     expect(mockedExec.mock.calls[0][0].cleanBody.messages).toEqual(masked);
   });
 
+  it("blocks a content-moderation violation with 403 and code content_moderation", async () => {
+    mockedGuardrails.mockResolvedValue({ content_moderation: { action: "block", threshold: 0.5 } } as never);
+    mockedSafety.mockResolvedValue({
+      blocked: true,
+      violations: [{ guardrailType: "content_moderation", phase: "safety", action: "block", reason: "content flagged: hate(0.91)" }],
+      content: [{ role: "user", content: "hi" }],
+    });
+
+    const { res } = await invokeChat(chat());
+
+    expect(res.statusCode).toBe(403);
+    expect((res.jsonBody as any).error.type).toBe("guardrail_blocked");
+    expect((res.jsonBody as any).error.code).toBe("content_moderation");
+    expect(mockedExec).not.toHaveBeenCalled();
+  });
+
   it("blocks an over-limit request with 400 guardrail_limit_exceeded (max_input_tokens)", async () => {
     mockedGuardrails.mockResolvedValue({ max_input_tokens: { limit: 100 } } as never);
     mockedSafety.mockResolvedValue({
