@@ -32,6 +32,7 @@ cost. Read these instead of the whole codebase to get productive fast.
 | 19 | [Automated Testing](19-testing.md) | Vitest harness, test env injection, conventions, what's covered vs deferred |
 | 20 | [Cost Anomaly Detection](20-cost-anomaly.md) | daily spend-spike detection: baseline vs day, guards, `cost_anomalies`, anomaly alerts |
 | 21 | [What-If Cost Calculator](21-whatif-calculator.md) | offline cost simulation: re-price a feature's logged traffic against another model, `whatif_*` RPCs |
+| 22 | [Hallucination Detection](22-hallucination.md) | async LLM-as-a-Judge: confidence/risk/explanation on `request_logs`, org config + sampling, platform key |
 
 ## The one-paragraph mental model
 A client calls `POST /openai/v1/chat/completions` with an OpenAI body and an

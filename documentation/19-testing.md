@@ -384,6 +384,11 @@ concrete model leaves the response and log fields untouched.
 | `lib/fetch-retry.ts` | retryable-status/network classification, backoff schedule, `Retry-After` (numeric + HTTP-date), abort, body cancel | 100% |
 | `lib/fallback.ts` | pure helpers; orchestration: preflight, success, terminal 401/500 (breaker), failover, circuit-open skip, chain-exhausted re-surface, validation handling | high |
 | `routes/proxy-shared.ts` | `extractStreamedAssistantText`, total/per-attempt timeout resolution, `createAttemptDeadline` (timer/parent-abort/dispose), `PerAttemptTimeoutError` | high |
+| `hallucination/judge.ts` | verdict parse/validate/clamp, fail-open (unset key / empty completion / non-2xx / network throw / non-JSON / invalid verdict / out-of-range confidence), platform-key + judge-model call shape | high |
+| `hallucination/evaluate.ts` | verdict → `request_logs` UPDATE by `gateway_request_id`; judge-null → no write; DB-error / 0-rows never throw; `extractMessagesText` (string + multimodal parts) / `extractChatCompletionText` | high |
+| `services/hallucination.service.ts` | active-config read (enabled + valid rate), fail-closed on error (not cached), TTL cache, defaults, upsert + cache invalidation | high |
+| `routes/hallucination.route.ts` | GET settings, PUT valid config, Zod rejects bad/missing `sampleRate`, accepts every allowed rate | high |
+| `routes/openai-proxy.hallucination.test.ts` | route wiring: sampled → background eval with prompt+completion; disabled/not-sampled → skipped; sampling boundary via `Math.random` spy; response unchanged | high |
 
 > **Coverage display quirk:** the `text` reporter cosmetically omits some
 > 100%-covered TS files from its table (same on the v8 and istanbul providers).

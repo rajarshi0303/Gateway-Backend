@@ -47,6 +47,12 @@ import {
 } from "../guardrails/engine";
 import type { GuardrailConfig, Violation } from "../guardrails/types";
 import { logGuardrailViolationsInBackground } from "../logging/guardrail-violation-log";
+import { getActiveHallucinationConfig } from "../services/hallucination.service";
+import {
+  evaluateHallucinationInBackground,
+  extractMessagesText,
+  extractChatCompletionText,
+} from "../hallucination/evaluate";
 
 const router = Router();
 
@@ -166,6 +172,12 @@ router.post(
     // (zero overhead, mirroring guardrails).
     const budgetPromise = getActiveBudget(orgId);
 
+    // Per-org Hallucination Detection config, read on every request via the same
+    // 60s-cached lookup (fails closed → null). Kicked off concurrently with the
+    // reads above; awaited at the sampling-decision point below. null → detection
+    // is off for this org and the feature is skipped entirely (zero overhead).
+    const hallucinationConfigPromise = getActiveHallucinationConfig(orgId);
+
     // Single AbortController governs every upstream attempt + the stream reader.
     // Trips on either: the shared timeout deadline (covering the primary and all
     // fallback attempts), or the client disconnecting. `timedOut` is set
@@ -214,6 +226,16 @@ router.post(
         guardrails.pii &&
         guardrails.pii.action !== "disabled"
       );
+
+      // Hallucination Detection sampling decision (hot path, cheap: one cached
+      // read + one dice roll). cfg is null when the feature is off for the org.
+      // When sampled we (a) force the streamed assistant text to be captured
+      // below via shouldCapture, and (b) enqueue the async LLM-as-a-Judge after
+      // the response is flushed. Rolled ONCE so both uses agree. Nothing here can
+      // block or alter the response.
+      const hallucinationCfg = await hallucinationConfigPromise;
+      const hallucinationSampled =
+        !!hallucinationCfg && Math.random() * 100 < hallucinationCfg.sampleRate;
       if (guardrails) {
         const safety = await runSafetyGuardrails(guardrails, {
           body: cleanBody,
@@ -686,7 +708,8 @@ router.post(
         // capped at MAX_PAYLOAD_CAPTURE_CHARS so a long stream can't grow memory
         // or the stored jsonb row without bound. Past the cap we stop
         // accumulating and flag the payload `truncated`.
-        const shouldCapture = logPayloads || outputGuardrailsActive;
+        const shouldCapture =
+          logPayloads || outputGuardrailsActive || hallucinationSampled;
         const responseParts: string[] = [];
         let responseChars = 0;
         let responseTruncated = false;
@@ -976,6 +999,18 @@ router.post(
         if (budgetConfig && !clientGone && !streamError && lastCostUsd != null) {
           recordSpendInBackground({ orgId, costUsd: lastCostUsd, config: budgetConfig });
         }
+        // Hallucination Detection (background, after the response is flushed) on
+        // a sampled, successful stream only. Judges the assembled assistant text
+        // (captured above because shouldCapture included hallucinationSampled)
+        // against the prompt, using the platform OpenAI key. Never blocks/alters.
+        if (hallucinationSampled && !clientGone && !streamError) {
+          evaluateHallucinationInBackground({
+            requestId,
+            orgId,
+            prompt: extractMessagesText(cleanBody.messages),
+            completion: extractStreamedAssistantText(responseParts.join("")),
+          });
+        }
         return;
       }
 
@@ -1099,6 +1134,19 @@ router.post(
       // check and any threshold alerts.
       if (budgetConfig && costUsd != null) {
         recordSpendInBackground({ orgId, costUsd, config: budgetConfig });
+      }
+      // Hallucination Detection (background, after the response is flushed) on a
+      // sampled, successful, delivered response only. Skipped when an output
+      // guardrail blocked the body (the client received a 403, not the response).
+      // Judges the assistant text the client received; uses the platform OpenAI
+      // key; never blocks/alters.
+      if (hallucinationSampled && !outputBlocked) {
+        evaluateHallucinationInBackground({
+          requestId,
+          orgId,
+          prompt: extractMessagesText(cleanBody.messages),
+          completion: extractChatCompletionText(openaiJson),
+        });
       }
     } catch (err) {
       const aborted = controller.signal.aborted;

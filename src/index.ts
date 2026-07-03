@@ -10,6 +10,7 @@ import apiKeysRouter from "./routes/api-keys.route";
 import routingPoliciesRouter from "./routes/routing-policies.route";
 import guardrailsRouter from "./routes/guardrails.route";
 import budgetsRouter from "./routes/budgets.route";
+import hallucinationRouter from "./routes/hallucination.route";
 import whatifRouter from "./routes/whatif.route";
 import openaiProxyRouter from "./routes/openai-proxy.route";
 import openaiResponsesRouter from "./routes/openai-responses.route";
@@ -89,6 +90,7 @@ app.use("/api-keys", apiKeysRouter);
 app.use("/routing-policies", routingPoliciesRouter);
 app.use("/guardrails", guardrailsRouter);
 app.use("/budgets", budgetsRouter);
+app.use("/hallucination", hallucinationRouter);
 app.use("/whatif", whatifRouter);
 // Authenticate the whole /openai surface once. Mounting several routers on the
 // same path runs each router's middleware until a route matches, so a per-router

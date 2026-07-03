@@ -18,6 +18,9 @@ vi.mock("../services/org-settings.service", () => ({
   getOrgLogPayloads: vi.fn().mockResolvedValue(false),
 }));
 vi.mock("../services/guardrails.service", () => ({ getActiveGuardrails: vi.fn() }));
+vi.mock("../services/hallucination.service", () => ({
+  getActiveHallucinationConfig: vi.fn().mockResolvedValue(null),
+}));
 vi.mock("../services/budget.service", () => ({
   getActiveBudget: vi.fn(),
   getCurrentPeriodSpend: vi.fn(),
