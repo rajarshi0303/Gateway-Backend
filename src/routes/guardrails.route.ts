@@ -3,6 +3,9 @@ import { z } from "zod";
 import { requireOrg } from "../middleware/clerk-auth";
 import { createLogger } from "../lib/logger";
 import { guardrailConfigSchema } from "../guardrails/types";
+import type { OpenAIShapedRequest } from "../providers/types";
+import { hasAnyActiveGuardrail } from "../guardrails/engine";
+import { simulateGuardrails } from "../guardrails/simulator";
 import {
   getGuardrailSettings,
   upsertGuardrailSettings,
@@ -15,6 +18,13 @@ const router = Router();
 const putBodySchema = z.object({
   enabled: z.boolean(),
   config: guardrailConfigSchema,
+});
+
+// Cap the prompt to bound the moderation call cost/latency (the only guardrail
+// that leaves the box). Generous enough for realistic prompts.
+const MAX_SIMULATE_PROMPT_LEN = 50_000;
+const simulateBodySchema = z.object({
+  prompt: z.string().min(1).max(MAX_SIMULATE_PROMPT_LEN),
 });
 
 const violationsQuerySchema = z.object({
@@ -116,6 +126,45 @@ router.get("/violations", async (req: Request, res: Response, next: NextFunction
       pageSize: result.pageSize,
       totalPages: result.totalPages,
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Policy Simulator — run the org's SAVED guardrail config against a pasted prompt
+// and return the verdict of every active safety guardrail plus the overall
+// decision. Read-only: loads config, runs the pure simulator, logs nothing and
+// writes nothing. Off the request path (no gateway auth, no provider call).
+router.post("/simulate", async (req: Request, res: Response, next: NextFunction) => {
+  const parsed = simulateBodySchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res
+      .status(400)
+      .json({ error: "Invalid body", details: parsed.error.issues });
+  }
+
+  try {
+    const settings = await getGuardrailSettings(
+      req.gateway!.orgId,
+      res.locals.abortSignal,
+    );
+
+    // Nothing to run: engine off or no active guardrail. Mirror the request-path
+    // skip so the UI can show a clear "engine disabled" state.
+    if (!settings.enabled || !hasAnyActiveGuardrail(settings.config)) {
+      return res.json({
+        data: { engineEnabled: false, decision: "allow", results: [] },
+      });
+    }
+
+    const messages = [{ role: "user", content: parsed.data.prompt }];
+    const body = { model: "simulator", messages } as OpenAIShapedRequest;
+    const result = await simulateGuardrails(settings.config, {
+      body,
+      content: messages,
+    });
+
+    res.json({ data: { engineEnabled: true, ...result } });
   } catch (err) {
     next(err);
   }

@@ -135,6 +135,32 @@ only) — never the matched PII value or blocked content.
 - `PUT /guardrails` → body `{ enabled, config }` (Zod-validated); upserts + invalidates
   the cache so changes take effect immediately. Invalid → `400 { error, details }`.
 - `GET /guardrails/violations?from=&to=&type=&limit=` → recent violations, org-scoped.
+- `POST /guardrails/simulate` → body `{ prompt }` (1–50 000 chars). Runs the Policy
+  Simulator (below) against the org's **saved** config. Returns
+  `{ data: { engineEnabled, decision: "allow"|"block", results: [{ guardrailType, status, reason }] } }`.
+  Invalid body → `400 { error, details }`.
+
+## Policy Simulator (`guardrails/simulator.ts`)
+
+A read-only, off-the-request-path tool for onboarding/testing/demos/debugging. An
+admin pastes a prompt and sees the verdict of **every active safety guardrail**
+(`pass | detect | mask | warn | block`), each one's redacted reason, and the overall
+decision.
+
+- **Reuses the plugin registry, not the engine.** `simulateGuardrails(config, ctx)`
+  iterates the same `GUARDRAILS` registry and calls each safety plugin's `checkInput`
+  directly, so any guardrail later added to the registry is included automatically
+  (safety phase only — a pasted prompt has no model response). Unlike the engine it
+  **does not short-circuit** at the first block: every active guardrail is evaluated
+  independently on the raw prompt so each row reflects that guardrail's own verdict.
+- **Zero impact on the request path.** No edits to `engine.ts`/`registry.ts`/plugins.
+  It logs nothing, writes nothing (no `guardrail_violations` rows), and never blocks —
+  the `decision` field (block iff any guardrail blocks) is for display only. It runs on
+  the control-plane `/guardrails` route (`requireOrg`), never inside the proxy.
+- **One external call, same as production.** `content_moderation` still calls OpenAI's
+  moderations endpoint (gateway key, not org-billed, fails open) so the simulation is
+  faithful. The prompt is capped at 50 000 chars to bound that call.
+- **Engine off / nothing enabled** → `{ engineEnabled: false, decision: "allow", results: [] }`.
 
 ## Error responses (on block)
 
