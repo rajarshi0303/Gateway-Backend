@@ -1,4 +1,5 @@
 import { z } from "zod";
+import safeRegex from "safe-regex";
 import type {
   NormalizedUsage,
   OpenAIShapedRequest,
@@ -17,7 +18,8 @@ export type GuardrailType =
   | "prompt_injection"
   | "keyword_blocking"
   | "max_input_tokens"
-  | "content_moderation";
+  | "content_moderation"
+  | "custom_regex";
 
 export type GuardrailPhase = "safety" | "output";
 
@@ -81,6 +83,63 @@ const contentModerationConfigSchema = z.object({
   threshold: z.number().min(0).max(1).default(0.5),
 });
 
+// ---- Custom regex rules -------------------------------------------------
+// Admin-defined patterns (Employee IDs, internal project names, API keys,
+// customer numbers, proprietary codes, …). Unlike the other guardrails this
+// block holds a LIST of rules, each with its own action — so one config can
+// mask Employee IDs while blocking API keys. Safety phase only.
+
+export const MAX_CUSTOM_REGEX_RULES = 50;
+export const MAX_CUSTOM_REGEX_PATTERN_LEN = 300;
+// Flags an admin may set. `g` is forced internally for the masking pass so it's
+// not required here. `y` (sticky) is excluded — it changes match semantics in a
+// whole-content scan in surprising ways.
+const CUSTOM_REGEX_FLAGS_RE = /^[gimsu]*$/;
+
+const customRegexRuleSchema = z
+  .object({
+    // Stable id (dashboard uses it for editing; not surfaced in logs).
+    id: z.string().trim().min(1),
+    // Human label — also the source of the [REDACTED_<LABEL>] mask placeholder
+    // and the redacted violation reason. Never the matched value.
+    label: z.string().trim().min(1).max(64),
+    pattern: z.string().min(1).max(MAX_CUSTOM_REGEX_PATTERN_LEN),
+    flags: z.string().max(8).regex(CUSTOM_REGEX_FLAGS_RE).optional(),
+    action: z.enum(["detect", "mask", "block"]),
+    enabled: z.boolean().default(true),
+  })
+  .superRefine((rule, ctx) => {
+    // (a) Must compile — rejects invalid syntax at save time (400) so a broken
+    // pattern never reaches the request hot path.
+    try {
+      new RegExp(rule.pattern, rule.flags);
+    } catch (err) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["pattern"],
+        message: `Invalid regular expression: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      });
+      return;
+    }
+    // (b) ReDoS guard — reject catastrophic-backtracking-prone patterns. Runs on
+    // save AND on the defensive hot-path re-parse of the stored row (a stored
+    // config that no longer passes is treated as off, per the fail-open service).
+    if (!safeRegex(rule.pattern)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["pattern"],
+        message:
+          "Pattern is too complex or unsafe (possible catastrophic backtracking)",
+      });
+    }
+  });
+
+const customRegexConfigSchema = z.object({
+  rules: z.array(customRegexRuleSchema).max(MAX_CUSTOM_REGEX_RULES).default([]),
+});
+
 export const guardrailConfigSchema = z
   .object({
     pii: piiConfigSchema.optional(),
@@ -88,6 +147,7 @@ export const guardrailConfigSchema = z
     keyword_blocking: keywordBlockingConfigSchema.optional(),
     max_input_tokens: maxInputTokensConfigSchema.optional(),
     content_moderation: contentModerationConfigSchema.optional(),
+    custom_regex: customRegexConfigSchema.optional(),
   })
   .strict();
 
@@ -97,6 +157,8 @@ export type PromptInjectionConfig = z.infer<typeof promptInjectionConfigSchema>;
 export type KeywordBlockingConfig = z.infer<typeof keywordBlockingConfigSchema>;
 export type MaxInputTokensConfig = z.infer<typeof maxInputTokensConfigSchema>;
 export type ContentModerationConfig = z.infer<typeof contentModerationConfigSchema>;
+export type CustomRegexConfig = z.infer<typeof customRegexConfigSchema>;
+export type CustomRegexRule = z.infer<typeof customRegexRuleSchema>;
 
 // ---- Engine result + context types --------------------------------------
 

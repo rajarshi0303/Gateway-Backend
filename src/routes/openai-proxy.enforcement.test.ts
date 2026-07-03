@@ -145,6 +145,24 @@ describe("guardrails — safety phase (pre-routing)", () => {
     expect(mockedExec).not.toHaveBeenCalled();
   });
 
+  it("blocks a custom-regex violation with 403 and code custom_regex", async () => {
+    mockedGuardrails.mockResolvedValue({
+      custom_regex: { rules: [{ id: "api", label: "API Key", pattern: "sk-[a-z0-9]+", action: "block", enabled: true }] },
+    } as never);
+    mockedSafety.mockResolvedValue({
+      blocked: true,
+      violations: [{ guardrailType: "custom_regex", phase: "safety", action: "block", reason: "custom rule(s) matched: API Key (1)" }],
+      content: [{ role: "user", content: "hi" }],
+    });
+
+    const { res } = await invokeChat(chat());
+
+    expect(res.statusCode).toBe(403);
+    expect((res.jsonBody as any).error.type).toBe("guardrail_blocked");
+    expect((res.jsonBody as any).error.code).toBe("custom_regex");
+    expect(mockedExec).not.toHaveBeenCalled();
+  });
+
   it("blocks an over-limit request with 400 guardrail_limit_exceeded (max_input_tokens)", async () => {
     mockedGuardrails.mockResolvedValue({ max_input_tokens: { limit: 100 } } as never);
     mockedSafety.mockResolvedValue({

@@ -286,10 +286,12 @@ Skip    Inspect Request
     <tr><td>Keyword Blocking</td><td>Block forbidden words or phrases</td><td>Warn, Block</td></tr>
     <tr><td>Max Input Tokens</td><td>Reject overly large prompts</td><td>Block</td></tr>
     <tr><td>Content Moderation</td><td>Detect hate, violence, sexual, harassment, self-harm and related content in requests (OpenAI moderations)</td><td>Detect, Block</td></tr>
+    <tr><td>Custom Regex Rules</td><td>Admin-defined patterns for org-specific tokens (Employee IDs, project names, API keys, customer numbers, proprietary codes) — added from the dashboard, no code change</td><td>Detect, Mask, Block (per rule)</td></tr>
     <tr><td>PII Output</td><td>Detect sensitive information in AI responses</td><td>Detect, Mask, Block*</td></tr>
   </table>
   <p><em>*Streaming responses support Detect only.</em></p>
   <p><em>Content Moderation is a platform feature (gateway-level key, not billed to the org) and <strong>fails open</strong> — if the moderation key is unset or the classifier is unreachable, the request proceeds. It sends request content to OpenAI's moderations endpoint; every other guardrail runs locally in-process.</em></p>
+  <p><em>Custom Regex Rules hold a list of rules, each with its own action (block &gt; mask &gt; detect). Patterns are validated at save time — must compile and pass a <strong>safe-regex</strong> catastrophic-backtracking check, with caps (≤ 50 rules, pattern ≤ 300 chars, flags <code>g i m s u</code>) — so a bad pattern never reaches the request path. Masks redact to <code>[REDACTED_&lt;LABEL&gt;]</code>. Runs locally in-process.</em></p>
 </section>
 
 <section id="flow">
@@ -315,6 +317,7 @@ Load Guardrail Configuration
 • PII Input
 • Prompt Injection
 • Keyword Blocking
+• Custom Regex Rules
 • Max Input Tokens
 • Content Moderation
 
@@ -362,7 +365,7 @@ Return Response</pre>
     <tr><th>Checkpoint</th><th>Guardrails</th><th>Why Here?</th></tr>
     <tr>
       <td>Safety Check</td>
-      <td>PII Input, Prompt Injection, Keyword Blocking, Max Input Tokens, Content Moderation</td>
+      <td>PII Input, Prompt Injection, Keyword Blocking, Custom Regex Rules, Max Input Tokens, Content Moderation</td>
       <td>These only need the user's request, so unsafe requests can be blocked before any AI cost is incurred.</td>
     </tr>
     <tr>
@@ -380,6 +383,7 @@ Return Response</pre>
     <li>PII Input</li>
     <li>Prompt Injection</li>
     <li>Keyword Blocking</li>
+    <li>Custom Regex Rules</li>
     <li>Max Input Tokens</li>
     <li>Content Moderation</li>
     <li>PII Output</li>
@@ -422,6 +426,7 @@ Return Response</pre>
   <ul>
     <li>PII detection currently uses regular expressions.</li>
     <li>Content Moderation is input-only, depends on OpenAI's classifier (detection, not a guarantee), adds a short network hop, and sends request content off-box. It fails open on any error.</li>
+    <li>Custom Regex Rules are input-only and ReDoS-guarded (safe-regex + caps at save time), a strong heuristic rather than a formal linear-time guarantee. Masking is sequential, so one rule could in theory match another rule's <code>[REDACTED_…]</code> placeholder.</li>
     <li>Streaming responses support <strong>Detect</strong> only.</li>
     <li>Token and cost calculations are estimates.</li>
     <li>Requests blocked before reaching an AI provider are not stored in <code>request_logs</code> (only in <code>guardrail_violations</code>).</li>
