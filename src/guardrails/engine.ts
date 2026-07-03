@@ -38,8 +38,16 @@ export interface OutputPhaseResult {
 // presence alone means active.
 function isActive(block: unknown): boolean {
   if (block === undefined || block === null) return false;
-  if (typeof block === "object" && "action" in block) {
-    return (block as { action?: string }).action !== "disabled";
+  if (typeof block === "object") {
+    if ("action" in block) {
+      return (block as { action?: string }).action !== "disabled";
+    }
+    // List-based blocks (custom_regex): active only when at least one rule is
+    // enabled. Keeps the zero-overhead skip correct for an empty/all-off list.
+    const rules = (block as { rules?: unknown }).rules;
+    if (Array.isArray(rules)) {
+      return rules.some((r) => (r as { enabled?: boolean })?.enabled !== false);
+    }
   }
   return true;
 }

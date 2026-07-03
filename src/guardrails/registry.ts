@@ -4,6 +4,7 @@ import { promptInjectionGuardrail } from "./plugins/prompt-injection";
 import { keywordBlockingGuardrail } from "./plugins/keyword-blocking";
 import { maxInputTokensGuardrail } from "./plugins/max-input-tokens";
 import { contentModerationGuardrail } from "./plugins/content-moderation";
+import { customRegexGuardrail } from "./plugins/custom-regex";
 
 // The plugin registry. Adding a guardrail = implement the Guardrail interface
 // and add it here (tagged with its phase). The engine iterates this list,
@@ -14,6 +15,7 @@ export const GUARDRAILS: Guardrail[] = [
   piiInputGuardrail,
   promptInjectionGuardrail,
   keywordBlockingGuardrail,
+  customRegexGuardrail,
   maxInputTokensGuardrail,
   contentModerationGuardrail,
   // ── Output phase (after the provider response) ──

@@ -1131,7 +1131,7 @@
             <p class="section-subtitle">Safety checks and usage limits</p>
           </div>
         </div>
-        <p class="feature-summary">Rules scan requests and responses for PII, prompt injection, blocked keywords, usage limits, and unsafe content (moderation). When guardrails are off, they are skipped entirely.</p>
+        <p class="feature-summary">Rules scan requests and responses for PII, prompt injection, blocked keywords, usage limits, unsafe content (moderation), and admin-defined custom regex patterns. When guardrails are off, they are skipped entirely.</p>
         <div class="subsection">
           <h4 class="subsection-title">Capabilities</h4>
           <ul class="feature-list">
@@ -1140,6 +1140,7 @@
             <li>Prompt injection detection — warn or block</li>
             <li>Keyword blocking — configurable list; warn or block</li>
             <li>Content moderation (hate, violence, sexual, harassment, self-harm, and related) via OpenAI moderations — per-category selection + score threshold; actions: <span class="tag">detect</span> <span class="tag">block</span></li>
+            <li>Custom regex rules — admin-defined patterns (Employee IDs, project names, API keys, customer numbers, proprietary codes); a list of rules, each with its own action: <span class="tag">detect</span> <span class="tag">mask</span> <span class="tag">block</span>. ReDoS-guarded (safe-regex + caps) at save time</li>
             <li>Usage limits: <strong>max_input_tokens</strong> (pre-routing)</li>
             <li>Violation audit log</li>
             <li>Two enforcement phases: safety (pre-routing) → output (post-response)</li>

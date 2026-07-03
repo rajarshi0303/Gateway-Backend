@@ -373,6 +373,9 @@ concrete model leaves the response and log fields untouched.
 | `guardrails/detectors/pii.ts` | `scanPii` (string) + `scanPiiInContent` (messages / Responses input): redaction, counts/total accuracy (regression guard), non-text parts untouched | high |
 | `guardrails/detectors/moderation.ts` | threshold filtering, category selection, fail-open (unset key / empty text / non-2xx / network throw / malformed body), redacted `describeModerationFlags` (names + scores, no content) | high |
 | `guardrails/plugins/content-moderation.ts` | detect vs block, empty scan → no violation, reason redaction (no user text leaks); detector mocked as the seam | high |
+| `guardrails/detectors/custom-regex.ts` | per-rule detect/mask/block, match counting, `[REDACTED_<LABEL>]` masking, content-walk (chat `messages` + Responses `input`, non-text parts untouched), per-rule flags, redacted `describe()` | high |
+| `guardrails/plugins/custom-regex.ts` | plugin decisions (no-rules/no-match → no violation, detect/mask/block, block > mask precedence, redacted reason) + write-time schema validation (invalid regex, ReDoS `safe-regex` reject, flag allowlist, rule-count + pattern-length caps); real detector | high |
+| `guardrails/engine.ts` | `isActive`/`hasAnyActiveGuardrail` for list-based `custom_regex` (empty/all-disabled → inactive), end-to-end mask + block through the real registry | high |
 | `routing/engine.ts` | goal ranking, candidate scoping, feature/default/hardcoded policy resolution, required-capability filter, preferred soft narrowing, input-token pin, live-metrics integration (fastest/best_quality/balanced + fail-open) | high |
 | `services/routing-metrics.service.ts` | Map shape + typing, cache hit / TTL re-fetch, fail-open empty Map (not cached), sweep RPC call / cache invalidation / error throw | high |
 | `routes/routing-policies.route.ts` | CRUD, Zod validation, 409 on duplicate feature/second default, catalog endpoint | high |

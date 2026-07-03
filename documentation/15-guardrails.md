@@ -15,8 +15,8 @@ request → SAFETY (pre-routing) → Intelligent Routing → provider call
 
 - **Safety** (`guardrails/plugins/*`, phase `safety`) — runs before routing, so it
   needs no provider/model. PII detection, prompt-injection, keyword blocking, max
-  input tokens, content moderation. A block here rejects the request before any
-  provider cost.
+  input tokens, content moderation, custom regex rules. A block here rejects the
+  request before any provider cost.
 - **Output** (phase `output`) — runs after the provider response. PII only in V1.
   Non-streaming: mask/block. Streaming: **detect-only** (bytes already sent can't be
   retracted).
@@ -47,8 +47,9 @@ violation logging.
   at the first guardrail that blocks.
 - Detectors: `detectors/pii.ts` (regex: email, phone, SSN, credit-card+Luhn, IP),
   `detectors/prompt-injection.ts` (heuristic phrase list), `detectors/moderation.ts`
-  (OpenAI moderations endpoint). Content-shape-agnostic: they handle both chat
-  `messages` and the Responses API `input` (via the shared `collectText` helper).
+  (OpenAI moderations endpoint), `detectors/custom-regex.ts` (admin-defined patterns).
+  Content-shape-agnostic: they handle both chat `messages` and the Responses API
+  `input` (via the shared `collectText` helper / the same content-walk shape).
 
 PII runs in two phases, so it's registered as two entries (`piiInputGuardrail`
 safety, `piiOutputGuardrail` output) sharing one detector.
@@ -78,6 +79,32 @@ related categories via OpenAI's `omni-moderation-latest` endpoint
 - **"Extremism"** is not a native OpenAI category; it's approximated by
   `hate/threatening` + `illicit/violent`. Label it accordingly in the dashboard.
 
+### Custom regex rules (`custom_regex`, safety phase)
+
+Admin-defined regex patterns for org-specific sensitive tokens — Employee IDs,
+internal project names, API keys, customer numbers, proprietary codes — added from
+the dashboard with **no code change** (`detectors/custom-regex.ts` +
+`plugins/custom-regex.ts`). Input-only. Fully local (in-process, zero network).
+
+- **List of rules, per-rule action.** Unlike the other blocks, `custom_regex` holds a
+  `rules[]` array; each rule is `{ id, label, pattern, flags?, action, enabled }` with
+  its own action. One config can `mask` Employee IDs while it `block`s API keys.
+  Precedence when several match: **block > mask > detect**.
+- **Masking uses the rule label.** A `mask` match is replaced with
+  `[REDACTED_<LABEL>]` (label uppercased, non-alphanumerics → `_`, e.g.
+  `[REDACTED_EMPLOYEE_ID]`). The engine writes the masked content back to the request.
+- **ReDoS-safe by construction at save time.** Patterns are validated in the Zod
+  schema (`guardrails/types.ts`): they must compile, and they must pass the
+  `safe-regex` catastrophic-backtracking check. Hard caps apply — ≤ 50 rules, pattern
+  ≤ 300 chars, flags restricted to `g i m s u` (sticky `y` rejected; `g` is forced
+  internally). An invalid/unsafe pattern is rejected with `400` at save and never
+  reaches the request hot path. The same validation re-runs on the defensive hot-path
+  re-parse, so a stored config that no longer passes is treated as off (fail-open).
+- **Privacy.** The violation `reason` is redacted — rule labels + counts only (e.g.
+  `custom rule(s) matched: Employee ID (2), API Key (1)`), never the matched value.
+- **Zero overhead when empty.** `isActive` treats a `custom_regex` block with no
+  enabled rules as inactive, preserving the engine-skip fast path.
+
 ## Config (`org_guardrails` table — singleton per org)
 
 `{ clerk_org_id (PK), enabled, config jsonb, created_by, created_at, updated_at }`.
@@ -89,7 +116,8 @@ The `config` shape (each block independent; absent or `action:"disabled"` = off)
   "prompt_injection": { "action": "warn"|"block" },
   "keyword_blocking": { "action": "warn"|"block", "keywords": ["..."] },
   "max_input_tokens": { "limit": 20000 },
-  "content_moderation": { "action": "detect"|"block", "categories": ["hate","violence","sexual","harassment","self-harm",...], "threshold": 0.5 }
+  "content_moderation": { "action": "detect"|"block", "categories": ["hate","violence","sexual","harassment","self-harm",...], "threshold": 0.5 },
+  "custom_regex":       { "rules": [ { "id": "emp", "label": "Employee ID", "pattern": "EMP-\\d{6}", "flags": "i", "action": "mask", "enabled": true } ] }
 }
 ```
 
@@ -112,8 +140,8 @@ only) — never the matched PII value or blocked content.
 
 Reuses the gateway envelope:
 
-- Safety/policy block (PII / prompt-injection / keyword / content moderation) → **403**
-  `{ error: { message, type: "guardrail_blocked", code: <type> } }`
+- Safety/policy block (PII / prompt-injection / keyword / content moderation /
+  custom regex) → **403** `{ error: { message, type: "guardrail_blocked", code: <type> } }`
 - Token limit block (max input tokens) → **400**
   `{ error: { message, type: "guardrail_limit_exceeded", code: <type> } }`
 - Output block (non-streaming PII) → **403** `guardrail_blocked`. The provider call
@@ -137,6 +165,11 @@ generates a `requestId` (`crypto.randomUUID()`) per request to correlate violati
 - **Content moderation is input-only and detection, not a guarantee** — recall
   depends on OpenAI's classifier, it adds a network hop (~50–150ms, bounded by
   `MODERATION_TIMEOUT_MS`, fails open), and it sends request content off-box.
+- **Custom regex is input-only and ReDoS-guarded, not ReDoS-proof.** `safe-regex` +
+  caps reject pathological patterns at save time; it's a strong heuristic, not a
+  formal linear-time guarantee (RE2 is a future upgrade path). Sequential masking can
+  in theory let one rule match another rule's `[REDACTED_…]` placeholder (accepted
+  edge, mirrors PII).
 - Guardrail-blocked requests are recorded in `guardrail_violations`, not as
   `request_logs` rows (so request-count dashboards don't include pure blocks).
 - Subresource routes (retrieve/cancel/delete responses) carry no user input and are
