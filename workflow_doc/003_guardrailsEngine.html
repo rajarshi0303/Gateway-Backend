@@ -136,6 +136,7 @@
     <a href="#plugin-order">Plugin Order</a>
     <a href="#decisions">Design Decisions</a>
     <a href="#extend">Adding a Guardrail</a>
+    <a href="#simulator">Policy Simulator</a>
     <a href="#limitations">Limitations</a>
     <a href="#summary">Summary</a>
   </nav>
@@ -418,6 +419,27 @@ Return Response</pre>
   </ol>
   <div class="callout">
     No changes to the Guardrails Engine are required.
+  </div>
+</section>
+
+<section id="simulator">
+  <h2>Policy Simulator</h2>
+  <p>
+    An admin can paste a prompt on the dashboard and instantly see how the org's
+    <strong>saved</strong> policy would judge it: the verdict of every active safety Guardrail
+    (<code>Pass</code> / <code>Detect</code> / <code>Mask</code> / <code>Warn</code> / <code>Block</code>),
+    each one's redacted reason, and the overall decision. It's built for onboarding, testing, demos, and debugging.
+  </p>
+  <p>
+    The simulator (<code>guardrails/simulator.ts</code>, exposed via <code>POST /guardrails/simulate</code>)
+    reuses the same plugin registry as the engine, so any Guardrail added to the registry appears in it
+    automatically. Unlike the engine it does <strong>not</strong> short-circuit at the first block — it runs
+    every active safety Guardrail independently on the raw prompt so each row shows that Guardrail's own verdict.
+  </p>
+  <div class="callout">
+    Zero impact on the request path: it logs nothing, writes no <code>guardrail_violations</code> rows,
+    and never blocks (the decision is for display only). It runs on the control-plane route, never inside
+    the proxy. Content Moderation still makes its usual external call so the simulation stays faithful.
   </div>
 </section>
 
