@@ -53,6 +53,16 @@ bounded, drained on shutdown — see [05-reliability.md](05-reliability.md)).
 | `requested_model` | the model the caller asked for (`"auto"` or concrete) | always |
 | `routing_goal` | the applied policy goal, or `"input_token"` when a token rule pinned the model | `model: "auto"` requests only |
 | `routing_reason` | human-readable why-this-model explanation | `model: "auto"` requests only |
+| `budget_*` | Cost Governance decision (limit/usage%/policy/action) | orgs with budgets enabled ([16](16-cost-governance.md)) |
+| `hallucination_confidence` | LLM-as-a-Judge score 0–100, HIGH = trustworthy | sampled + evaluated requests ([22](22-hallucination.md)) |
+| `hallucination_risk` | `low` / `medium` / `high` (inverse of confidence) | sampled + evaluated requests |
+| `hallucination_explanation` | short judge rationale | sampled + evaluated requests |
+| `hallucination_evaluated_at` | when the verdict was written (async, post-response) | sampled + evaluated requests |
+
+> Hallucination columns (migration 037) are written by a **background** job
+> *after* the response is returned — an `UPDATE` keyed on `gateway_request_id`.
+> All null unless the org enabled detection and the request was sampled and
+> successfully judged. See [22-hallucination.md](22-hallucination.md).
 
 > Routing columns (migration 020) capture intelligent-routing decisions
 > ([14-routing.md](14-routing.md)). The **resolved** provider/model live in the

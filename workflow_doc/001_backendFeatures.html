@@ -662,6 +662,7 @@
         <a class="nav-link" href="#cost-forecast">Cost Forecast</a>
         <a class="nav-link" href="#cost-anomaly">Cost Anomaly Detection</a>
         <a class="nav-link" href="#what-if">What-If Cost Calculator</a>
+        <a class="nav-link" href="#hallucination">Hallucination Detection</a>
         <a class="nav-link" href="#pricing-sync">Pricing Sync</a>
         <a class="nav-link" href="#dashboard-analytics">Dashboard Analytics</a>
         <a class="nav-link" href="#performance">Performance</a>
@@ -1280,6 +1281,38 @@
             <li>Adds zero request-path latency and no schema changes — reads <strong>request_logs</strong> after the fact</li>
             <li>Directional estimate: token counts are reused as-is across models, so reasoning-model sources slightly overstate the target cost (real savings ≥ shown)</li>
             <li>Unpriced target model → <strong>422</strong>; empty slice → $0 result</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- Hallucination Detection -->
+      <section class="section" id="hallucination">
+        <div class="section-header">
+          <div class="section-icon">
+            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+          </div>
+          <div>
+            <h3 class="section-title">Hallucination Detection</h3>
+            <p class="section-subtitle">Async LLM-as-a-Judge trust score</p>
+          </div>
+        </div>
+        <p class="feature-summary">An asynchronous, best-effort quality signal. For a sampled fraction of successful chat completions, an LLM-as-a-Judge rates how factually grounded the response was and records a <strong>Confidence Score (0–100)</strong>, a <strong>Risk Level</strong> (low/medium/high), and a short explanation on the request log. It runs <strong>after</strong> the client already has its response — it never blocks, modifies, or regenerates anything. HIGH confidence means trustworthy.</p>
+        <div class="subsection">
+          <h4 class="subsection-title">Capabilities</h4>
+          <ul class="feature-list">
+            <li>Per-org configurable — <strong>Enabled/Disabled</strong> + a sampling rate of any whole <code>1%</code>–<code>100%</code> (<code>1/5/10/25/50/100</code> offered as quick-picks) (<strong>org_hallucination_settings</strong>)</li>
+            <li>Runs the judge in a background task; the verdict is written to <strong>request_logs</strong> (<code>hallucination_confidence</code> / <code>_risk</code> / <code>_explanation</code> / <code>_evaluated_at</code>) via an UPDATE keyed on <code>gateway_request_id</code></li>
+            <li>Always uses the <strong>platform OpenAI key</strong> and the cheapest suitable model (<code>gpt-4o-mini</code>) — never an org's provider key or quota</li>
+            <li>Endpoints <code>GET /hallucination</code> and <code>PUT /hallucination</code> (admin session)</li>
+            <li>Extensible to Cross-Model Verification, Groundedness (RAG), and Citation Verification later</li>
+          </ul>
+        </div>
+        <div class="subsection">
+          <h4 class="subsection-title">Notes</h4>
+          <ul class="feature-list">
+            <li><strong>Zero request-path latency</strong>: one cached config read + a dice roll on the hot path; the judge call and DB write happen entirely after the response is flushed</li>
+            <li>Completely skipped when disabled or not sampled; <strong>fails open</strong> (stores nothing) when the platform key is unset or the judge call fails</li>
+            <li>The judge's own token cost is absorbed by the platform and is not recorded on <strong>request_logs</strong> in V1</li>
           </ul>
         </div>
       </section>

@@ -22,7 +22,7 @@ Reference for the Postgres (Supabase) schema, migration conventions, and indexes
 | `organizations` | 002 | mirror of Clerk orgs + `log_payloads` | PK |
 | `organization_members` | 002 | org membership + role | cascade |
 | `provider_keys` | 003, 008 | BYOK encrypted provider keys | cascade |
-| `request_logs` | 004, 006-007, 009-010, 013-016, 018, 020 | one row per request | cascade |
+| `request_logs` | 004, 006-007, 009-010, 013-016, 018, 020, 025, 028, 037 | one row per request | cascade |
 | `gateway_api_keys` | 005 | `ag_live_` keys (hashed) | cascade |
 | `request_log_payloads` | 012 | 1:1 full bodies (opt-in) | via request_logs cascade |
 | `feature_routing_policies` | 030 | one `model: "auto"` routing policy per feature (+ org default) | cascade |
@@ -34,6 +34,7 @@ Reference for the Postgres (Supabase) schema, migration conventions, and indexes
 | `budget_periods` | 024, 027 | per-org per-month spend + alert dedup | cascade |
 | `budget_actions` | 024, 027, 034 | budget/forecast/anomaly audit trail | cascade |
 | `cost_anomalies` | 034 | detected daily spend-spike per org (one per `anomaly_date`) | cascade |
+| `org_hallucination_settings` | 036, 038 | per-org Hallucination Detection config (enabled + sample_rate 1–100, singleton) | PK |
 
 ## `request_logs` (current shape)
 PK `id` uuid. Tenant `clerk_org_id` (FK cascade), `clerk_user_id` (FK set null).
@@ -41,8 +42,9 @@ PK `id` uuid. Tenant `clerk_org_id` (FK cascade), `clerk_user_id` (FK set null).
 `cached_input_tokens`, `reasoning_tokens`, `cache_creation_input_tokens`,
 `cost_usd numeric(12,6)` (nullable), `latency_ms`, `status` (CHECK `ok|error`),
 `error_message`, `provider_request_id`, `metadata jsonb`, `started_at`,
-`provider_status_code`, `error_type`, `rate_limit jsonb`. Column-by-column source
-in [06-request-logs.md](06-request-logs.md).
+`provider_status_code`, `error_type`, `rate_limit jsonb`, routing + budget
+columns, and the async `hallucination_*` verdict columns (037). Column-by-column
+source in [06-request-logs.md](06-request-logs.md).
 
 ### Notable schema history
 - 010 **dropped `feature`** (never written; replaced by `metadata.feature`).

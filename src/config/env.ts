@@ -34,6 +34,15 @@ const envSchema = z.object({
   MODERATION_MODEL: z.string().default("omni-moderation-latest"),
   MODERATION_TIMEOUT_MS: z.coerce.number().int().positive().default(3000),
 
+  // Hallucination Detection (V1: LLM-as-a-Judge). Reuses the platform OPENAI_API_KEY
+  // above — the judge NEVER uses an org's provider key. Runs asynchronously after
+  // the response is returned, so the timeout is generous (it's off the hot path).
+  // HALLUCINATION_MODEL defaults to OpenAI's cheapest suitable chat model. The
+  // feature is per-org configurable (org_hallucination_settings) and fails OPEN
+  // (no-op, nothing stored) when the key is absent or the judge call fails.
+  HALLUCINATION_MODEL: z.string().default("gpt-4o-mini"),
+  HALLUCINATION_TIMEOUT_MS: z.coerce.number().int().positive().default(15000),
+
   // Cost forecast sweep (daily, in-process node-cron). Disabled by default; enable
   // on exactly ONE instance (the dedup is not cross-instance atomic — see
   // cost-forecast.service.ts). FORECAST_SWEEP_CRON is a standard cron expression.
