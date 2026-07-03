@@ -25,6 +25,15 @@ const envSchema = z.object({
   RESEND_API_KEY: z.string().optional(),
   RESEND_FROM_EMAIL: z.string().email().optional(),
 
+  // Platform-level OpenAI key. Optional; today its only consumer is the
+  // content-moderation guardrail (the one gateway-owned OpenAI call — normal proxy
+  // traffic uses per-org provider keys, not this). The guardrail fails OPEN (no-op,
+  // request proceeds) when it's absent, so moderation is disabled until a key is set.
+  // The moderation call is bounded by MODERATION_TIMEOUT_MS.
+  OPENAI_API_KEY: z.string().optional(),
+  MODERATION_MODEL: z.string().default("omni-moderation-latest"),
+  MODERATION_TIMEOUT_MS: z.coerce.number().int().positive().default(3000),
+
   // Cost forecast sweep (daily, in-process node-cron). Disabled by default; enable
   // on exactly ONE instance (the dedup is not cross-instance atomic — see
   // cost-forecast.service.ts). FORECAST_SWEEP_CRON is a standard cron expression.

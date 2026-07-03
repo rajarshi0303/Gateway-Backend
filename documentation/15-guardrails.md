@@ -15,7 +15,8 @@ request → SAFETY (pre-routing) → Intelligent Routing → provider call
 
 - **Safety** (`guardrails/plugins/*`, phase `safety`) — runs before routing, so it
   needs no provider/model. PII detection, prompt-injection, keyword blocking, max
-  input tokens. A block here rejects the request before any provider cost.
+  input tokens, content moderation. A block here rejects the request before any
+  provider cost.
 - **Output** (phase `output`) — runs after the provider response. PII only in V1.
   Non-streaming: mask/block. Streaming: **detect-only** (bytes already sent can't be
   retracted).
@@ -45,11 +46,37 @@ violation logging.
   absent/`disabled`, thread the (possibly PII-masked) content/text through, and stop
   at the first guardrail that blocks.
 - Detectors: `detectors/pii.ts` (regex: email, phone, SSN, credit-card+Luhn, IP),
-  `detectors/prompt-injection.ts` (heuristic phrase list). Content-shape-agnostic:
-  they handle both chat `messages` and the Responses API `input`.
+  `detectors/prompt-injection.ts` (heuristic phrase list), `detectors/moderation.ts`
+  (OpenAI moderations endpoint). Content-shape-agnostic: they handle both chat
+  `messages` and the Responses API `input` (via the shared `collectText` helper).
 
 PII runs in two phases, so it's registered as two entries (`piiInputGuardrail`
 safety, `piiOutputGuardrail` output) sharing one detector.
+
+### Content moderation (`content_moderation`, safety phase)
+
+Classifies request content for hate, violence, sexual, harassment, self-harm, and
+related categories via OpenAI's `omni-moderation-latest` endpoint
+(`detectors/moderation.ts` + `plugins/content-moderation.ts`). Input-only in V1.
+
+- **Classifier is a platform feature, not billed to the org.** It uses the
+  gateway-level `OPENAI_API_KEY` (env) — the one gateway-owned OpenAI call; normal
+  proxy traffic uses per-org provider keys, never this. Model and per-call timeout are
+  `MODERATION_MODEL` / `MODERATION_TIMEOUT_MS`.
+- **Fails open.** If `OPENAI_API_KEY` is unset, or the call errors / times out /
+  returns non-2xx / returns a malformed body, the detector returns "nothing flagged"
+  and the request proceeds. A moderation outage never hard-fails traffic (same spirit
+  as `getActiveGuardrails`). When the key is unset the feature is fully disabled.
+- **Per-category + threshold.** The org picks which categories to enforce (default:
+  all) and one score threshold (0–1); a category counts as flagged when its returned
+  score is `>=` the threshold. One action (`detect` | `block`) applies to any flag.
+- **Privacy.** Only category names + scores appear in the violation `reason` (e.g.
+  `content flagged: hate(0.91)`). The scanned text is sent to OpenAI's moderations
+  endpoint — this is the **one** guardrail that inspects content off-box (PII,
+  prompt-injection, and keyword checks are all local, in-process). Worth flagging for
+  privacy-sensitive orgs.
+- **"Extremism"** is not a native OpenAI category; it's approximated by
+  `hate/threatening` + `illicit/violent`. Label it accordingly in the dashboard.
 
 ## Config (`org_guardrails` table — singleton per org)
 
@@ -61,7 +88,8 @@ The `config` shape (each block independent; absent or `action:"disabled"` = off)
   "pii":              { "action": "detect"|"mask"|"block", "types": ["email","phone","ssn","credit_card","ip"] },
   "prompt_injection": { "action": "warn"|"block" },
   "keyword_blocking": { "action": "warn"|"block", "keywords": ["..."] },
-  "max_input_tokens": { "limit": 20000 }
+  "max_input_tokens": { "limit": 20000 },
+  "content_moderation": { "action": "detect"|"block", "categories": ["hate","violence","sexual","harassment","self-harm",...], "threshold": 0.5 }
 }
 ```
 
@@ -84,7 +112,7 @@ only) — never the matched PII value or blocked content.
 
 Reuses the gateway envelope:
 
-- Safety/policy block (PII / prompt-injection / keyword) → **403**
+- Safety/policy block (PII / prompt-injection / keyword / content moderation) → **403**
   `{ error: { message, type: "guardrail_blocked", code: <type> } }`
 - Token limit block (max input tokens) → **400**
   `{ error: { message, type: "guardrail_limit_exceeded", code: <type> } }`
@@ -106,6 +134,9 @@ generates a `requestId` (`crypto.randomUUID()`) per request to correlate violati
 - **Regex PII** has lower recall on names/addresses than NER.
 - **Token limits are pre-call estimates** (~4 chars/token via
   `estimatePromptTokens`); not exact provider counts.
+- **Content moderation is input-only and detection, not a guarantee** — recall
+  depends on OpenAI's classifier, it adds a network hop (~50–150ms, bounded by
+  `MODERATION_TIMEOUT_MS`, fails open), and it sends request content off-box.
 - Guardrail-blocked requests are recorded in `guardrail_violations`, not as
   `request_logs` rows (so request-count dashboards don't include pure blocks).
 - Subresource routes (retrieve/cancel/delete responses) carry no user input and are

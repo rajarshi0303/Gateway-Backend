@@ -371,6 +371,8 @@ concrete model leaves the response and log fields untouched.
 | `routes/openai-models.route.ts` | verbatim list passthrough, missing-key 400, bad-key 401 passthrough, network→502 | high |
 | `e2e-smoke.test.ts` (full stack) | real HTTP through auth + route + routing + fallback + adapters + cost, mocking only global `fetch`: OpenAI/Anthropic success, gateway-key + Clerk-session auth, 401/preflight/upstream-error, 429 failover, `auto` routing, budget hard-stop + `fallback_model`, PII mask + output block, rate-limit headers, payload logging, `/v1/responses` + `/v1/models` | end-to-end |
 | `guardrails/detectors/pii.ts` | `scanPii` (string) + `scanPiiInContent` (messages / Responses input): redaction, counts/total accuracy (regression guard), non-text parts untouched | high |
+| `guardrails/detectors/moderation.ts` | threshold filtering, category selection, fail-open (unset key / empty text / non-2xx / network throw / malformed body), redacted `describeModerationFlags` (names + scores, no content) | high |
+| `guardrails/plugins/content-moderation.ts` | detect vs block, empty scan → no violation, reason redaction (no user text leaks); detector mocked as the seam | high |
 | `routing/engine.ts` | goal ranking, candidate scoping, feature/default/hardcoded policy resolution, required-capability filter, preferred soft narrowing, input-token pin, live-metrics integration (fastest/best_quality/balanced + fail-open) | high |
 | `services/routing-metrics.service.ts` | Map shape + typing, cache hit / TTL re-fetch, fail-open empty Map (not cached), sweep RPC call / cache invalidation / error throw | high |
 | `routes/routing-policies.route.ts` | CRUD, Zod validation, 409 on duplicate feature/second default, catalog endpoint | high |

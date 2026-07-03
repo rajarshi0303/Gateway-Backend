@@ -293,7 +293,7 @@ req.gateway { orgId, userId, authType }
     <span class="step-num">Step 3</span>
     <h3>Guardrails &amp; Budget</h3>
     <p>Before any provider call, the gateway enforces org policies:</p>
-    <pre class="flow">Safety guardrails (PII, injection, keywords, token limit)
+    <pre class="flow">Safety guardrails (PII, injection, keywords, token limit, content moderation)
       │ block → 403/400 + return
       ▼
 Budget check (monthly spend vs limit)

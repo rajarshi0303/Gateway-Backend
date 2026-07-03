@@ -1131,7 +1131,7 @@
             <p class="section-subtitle">Safety checks and usage limits</p>
           </div>
         </div>
-        <p class="feature-summary">Rules scan requests and responses for PII, prompt injection, blocked keywords, and usage limits. When guardrails are off, they are skipped entirely.</p>
+        <p class="feature-summary">Rules scan requests and responses for PII, prompt injection, blocked keywords, usage limits, and unsafe content (moderation). When guardrails are off, they are skipped entirely.</p>
         <div class="subsection">
           <h4 class="subsection-title">Capabilities</h4>
           <ul class="feature-list">
@@ -1139,6 +1139,7 @@
             <li>PII detection (email, phone, SSN, credit card, IP) — actions: <span class="tag">detect</span> <span class="tag">mask</span> <span class="tag">block</span></li>
             <li>Prompt injection detection — warn or block</li>
             <li>Keyword blocking — configurable list; warn or block</li>
+            <li>Content moderation (hate, violence, sexual, harassment, self-harm, and related) via OpenAI moderations — per-category selection + score threshold; actions: <span class="tag">detect</span> <span class="tag">block</span></li>
             <li>Usage limits: <strong>max_input_tokens</strong> (pre-routing)</li>
             <li>Violation audit log</li>
             <li>Two enforcement phases: safety (pre-routing) → output (post-response)</li>
@@ -1152,6 +1153,7 @@
             <li>Pre-upstream blocks skip the provider call (zero tokens and cost)</li>
             <li>Safety blocks → <strong>403</strong> <code>guardrail_blocked</code> · usage blocks → <strong>400</strong> <code>guardrail_limit_exceeded</code></li>
             <li>Streaming output: PII detect-only</li>
+            <li>Content moderation is a platform feature (gateway-level key, not billed to the org) and <strong>fails open</strong> — unset key or an unreachable classifier lets the request proceed; it is input-only and sends request content to OpenAI's moderations endpoint</li>
             <li>Non-streaming output blocks still record provider cost when the upstream call completed</li>
           </ul>
         </div>
