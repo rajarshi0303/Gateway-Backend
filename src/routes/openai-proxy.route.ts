@@ -984,6 +984,9 @@ router.post(
           budgetUsagePercent,
           budgetPolicy,
           budgetAction,
+          // Score this row (base: reliability + latency) only on a delivered
+          // response — same predicate that gates cost + hallucination below.
+          scoreResponse: !clientGone && !streamError,
           requestBody,
           responseBody: logPayloads
             ? {
@@ -1009,6 +1012,12 @@ router.post(
             orgId,
             prompt: extractMessagesText(cleanBody.messages),
             completion: extractStreamedAssistantText(responseParts.join("")),
+            // Fold trustworthiness into the row's Response Score once judged.
+            scoreInput: {
+              status: "ok",
+              latencyMs: upstreamLatencyMs(),
+              retryCount: ctx.retryEvents.length,
+            },
           });
         }
         return;
@@ -1122,6 +1131,9 @@ router.post(
         budgetUsagePercent,
         budgetPolicy,
         budgetAction,
+        // Score this row (base: reliability + latency) only when the response was
+        // delivered — an output-guardrail block sent the client a 403 instead.
+        scoreResponse: !outputBlocked,
         requestBody,
         responseBody: logPayloads
           ? outputBlocked
@@ -1146,6 +1158,12 @@ router.post(
           orgId,
           prompt: extractMessagesText(cleanBody.messages),
           completion: extractChatCompletionText(openaiJson),
+          // Fold trustworthiness into the row's Response Score once judged.
+          scoreInput: {
+            status: "ok",
+            latencyMs: upstreamLatencyMs(),
+            retryCount: ctx.retryEvents.length,
+          },
         });
       }
     } catch (err) {

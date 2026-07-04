@@ -4,6 +4,7 @@ import { runBackgroundTask } from "../lib/background-tasks";
 import { createLogger } from "../lib/logger";
 import type { ErrorType, RateLimitSnapshot } from "../lib/rate-limit";
 import type { RetryEvent } from "../lib/fetch-retry";
+import { computeResponseScore } from "../scoring/response-score";
 
 const log = createLogger();
 
@@ -88,6 +89,13 @@ export interface RequestLogEntry {
   budgetUsagePercent?: number | null;
   budgetPolicy?: string;
   budgetAction?: string;
+  // When true, compute and store a base Response Score (reliability + latency)
+  // for this row from status/latencyMs/retryCount. Set only by the chat route's
+  // terminal success sites for a delivered response — omitted for intermediate
+  // failover, error, preflight, and budget-block rows (they stay unscored/NULL).
+  // Trustworthiness is folded in later by the async hallucination job. See
+  // src/scoring/response-score.ts.
+  scoreResponse?: boolean;
 }
 
 export async function logRequest(entry: RequestLogEntry): Promise<void> {
@@ -116,6 +124,26 @@ export async function logRequest(entry: RequestLogEntry): Promise<void> {
           cacheCreation1hInputTokens: entry.cacheCreation1hInputTokens,
         })
       : null;
+
+  // Base Response Score (reliability + latency), written on the same insert so it
+  // never races the row's creation. Only for rows the route flagged as a delivered
+  // response; the async hallucination job re-writes it with trustworthiness folded
+  // in for sampled requests. Best-effort like everything else here.
+  const scoreCols =
+    entry.scoreResponse === true
+      ? (() => {
+          const { score, breakdown } = computeResponseScore({
+            status: entry.status,
+            latencyMs: entry.latencyMs,
+            retryCount: entry.retryCount ?? 0,
+          });
+          return {
+            response_score: score,
+            response_score_breakdown: breakdown,
+            response_scored_at: new Date().toISOString(),
+          };
+        })()
+      : {};
 
   const { data, error } = await supabase
     .from("request_logs")
@@ -152,6 +180,7 @@ export async function logRequest(entry: RequestLogEntry): Promise<void> {
       budget_usage_percent: entry.budgetUsagePercent ?? null,
       budget_policy: entry.budgetPolicy ?? null,
       budget_action: entry.budgetAction ?? null,
+      ...scoreCols,
     })
     .select("id")
     .single();

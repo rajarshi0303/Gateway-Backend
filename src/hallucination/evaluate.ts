@@ -2,6 +2,7 @@ import { supabase } from "../config/supabase";
 import { createLogger } from "../lib/logger";
 import { runBackgroundTask } from "../lib/background-tasks";
 import { judgeHallucination } from "./judge";
+import { computeResponseScore, type ResponseStatus } from "../scoring/response-score";
 
 const log = createLogger();
 
@@ -13,6 +14,11 @@ export interface HallucinationEvalInput {
   prompt: string;
   // Assistant response text the client received.
   completion: string;
+  // Reliability + latency signals for this response. When present, the verdict
+  // UPDATE also re-writes response_score with trustworthiness folded in — using
+  // the same pure scoring function as the terminal insert. Omitted → the row's
+  // base Response Score (written on insert) is left untouched.
+  scoreInput?: { status: ResponseStatus; latencyMs: number; retryCount: number };
 }
 
 // Run the judge and persist the verdict onto the request_logs row. Best-effort:
@@ -22,8 +28,27 @@ export interface HallucinationEvalInput {
 // log and drop — detection is observability, never worth surfacing to anyone.
 async function evaluate(input: HallucinationEvalInput): Promise<void> {
   const verdict = await judgeHallucination(input.prompt, input.completion);
-  // Judge failed open (no key, error, timeout, unparseable) → store nothing.
+  // Judge failed open (no key, error, timeout, unparseable) → store nothing (the
+  // base Response Score written on insert stands untouched).
   if (!verdict) return;
+
+  // Re-write the Response Score with trustworthiness folded in, in the SAME UPDATE
+  // as the verdict. Same pure function as the insert-time base score, so this is
+  // the enriched score for a sampled request. Omitted when the route didn't pass
+  // reliability/latency signals.
+  const scoreCols = input.scoreInput
+    ? (() => {
+        const { score, breakdown } = computeResponseScore({
+          ...input.scoreInput!,
+          hallucinationConfidence: verdict.confidence,
+        });
+        return {
+          response_score: score,
+          response_score_breakdown: breakdown,
+          response_scored_at: new Date().toISOString(),
+        };
+      })()
+    : {};
 
   const { data, error } = await supabase
     .from("request_logs")
@@ -32,6 +57,7 @@ async function evaluate(input: HallucinationEvalInput): Promise<void> {
       hallucination_risk: verdict.risk,
       hallucination_explanation: verdict.explanation,
       hallucination_evaluated_at: new Date().toISOString(),
+      ...scoreCols,
     })
     .eq("gateway_request_id", input.requestId)
     .eq("clerk_org_id", input.orgId)
