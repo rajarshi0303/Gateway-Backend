@@ -664,6 +664,7 @@
         <a class="nav-link" href="#what-if">What-If Cost Calculator</a>
         <a class="nav-link" href="#hallucination">Hallucination Detection</a>
         <a class="nav-link" href="#response-score">Response Score</a>
+        <a class="nav-link" href="#org-ai-quality-score">Organization AI Quality Score</a>
         <a class="nav-link" href="#pricing-sync">Pricing Sync</a>
         <a class="nav-link" href="#dashboard-analytics">Dashboard Analytics</a>
         <a class="nav-link" href="#performance">Performance</a>
@@ -1346,6 +1347,38 @@
             <li><strong>Zero request-path latency</strong>: computed from data already in hand; the client always has its response before any score is written</li>
             <li>A missing signal is <strong>never zero-filled</strong> — the blend re-normalizes, so an unsampled response isn't penalized for a check that didn't run</li>
             <li>Only delivered chat responses are scored; errored / blocked / preflight / disconnected rows stay <strong>NULL</strong> ("not scored"). <strong>Fails open</strong> and is backward compatible (no backfill)</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- Organization AI Quality Score -->
+      <section class="section" id="org-ai-quality-score">
+        <div class="section-header">
+          <div class="section-icon">
+            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+          </div>
+          <div>
+            <h3 class="section-title">Organization AI Quality Score</h3>
+            <p class="section-subtitle">Org-scoped 0–100 KPI, aggregated from Response Score</p>
+          </div>
+        </div>
+        <p class="feature-summary">The dashboard's primary AI-quality KPI: an org-scoped <strong>0–100 rollup</strong> of the existing Response Score, with drilldowns by model, provider, and feature-tag, and Today / 7-Day / 30-Day trend. <strong>No new LLM calls, no new per-response computation</strong> — a pure background aggregation of <code>request_logs.response_score</code>.</p>
+        <div class="subsection">
+          <h4 class="subsection-title">Capabilities</h4>
+          <ul class="feature-list">
+            <li>Daily cron (<code>refresh_org_quality_scores</code>) aggregates <code>response_score</code> in one <strong>GROUPING SETS</strong> pass into <code>org_quality_scores</code>, across four dimensions: <strong>organization</strong>, <strong>model</strong>, <strong>provider</strong>, and <strong>feature-tag</strong> (<code>metadata.feature</code>)</li>
+            <li>Three rolling windows per dimension — <strong>Today</strong> (trailing 24h), <strong>7 Days</strong>, <strong>30 Days</strong> — each stored alongside the immediately preceding equal-length period for a ready-made trend delta</li>
+            <li>Coverage-aware: stores both <code>scored_count</code> and <code>sample_count</code> so a low-volume org/model/feature can be flagged as "not enough data" rather than shown a misleadingly confident number</li>
+            <li>Read via a single <code>GET /quality</code> call returning the org KPI plus all drilldowns and all three windows in one response</li>
+            <li>Same derivation-seam pattern as Live Quality Score: today the score is <code>avg(response_score)</code> alone; future signals blend into the same expression without a schema change</li>
+          </ul>
+        </div>
+        <div class="subsection">
+          <h4 class="subsection-title">Notes</h4>
+          <ul class="feature-list">
+            <li><strong>Zero request-path impact</strong>: pure daily cron + a dashboard-only read route, nothing runs during <code>/openai/*</code> request handling</li>
+            <li>Distinct from the per-<em>(provider, model)</em>, non-org-scoped <strong>Live Quality Score</strong> on <code>routing_metrics</code> — complementary signals, not duplicates</li>
+            <li><strong>Fails open</strong>: a sweep failure leaves stale-but-present data; a read failure returns a "no data" shape rather than an error. Backward compatible, no backfill</li>
           </ul>
         </div>
       </section>

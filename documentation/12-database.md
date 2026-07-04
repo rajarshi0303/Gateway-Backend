@@ -35,6 +35,7 @@ Reference for the Postgres (Supabase) schema, migration conventions, and indexes
 | `budget_actions` | 024, 027, 034 | budget/forecast/anomaly audit trail | cascade |
 | `cost_anomalies` | 034 | detected daily spend-spike per org (one per `anomaly_date`) | cascade |
 | `org_hallucination_settings` | 036, 038 | per-org Hallucination Detection config (enabled + sample_rate 1–100, singleton) | PK |
+| `org_quality_scores` | 041 | org-scoped rollup of `response_score` per dimension (org/model/provider/feature) x window (1/7/30d), the dashboard's primary AI-quality KPI | cascade |
 
 ## `request_logs` (current shape)
 PK `id` uuid. Tenant `clerk_org_id` (FK cascade), `clerk_user_id` (FK set null).
@@ -83,6 +84,22 @@ evaluated). All defaulted/nullable, so existing rows stay valid with no backfill
 Read via `getRoutingMetrics()` (30s cache) and written by the sweep — see
 [14-routing.md](14-routing.md).
 
+## `org_quality_scores` (migration 041)
+Org-scoped rollup of `request_logs.response_score` (the existing
+[Response Score](23-response-score.md)) — **not** the same as `routing_metrics`
+above, which is global and derived from `hallucination_confidence` instead. One
+row per `(clerk_org_id, dimension_type, dimension_value, window_days)`:
+`dimension_type` is `org`/`model`/`provider`/`feature`, `dimension_value` is
+`''` (sentinel) for the `org` row else the model/provider/feature-tag value,
+`window_days` is `1` (rolling 24h)/`7`/`30`. `quality_score numeric(5,2)`
+(nullable — null when `scored_count = 0`), `scored_count`/`sample_count int`
+(current-period scored rows / all rows), `prev_quality_score
+numeric(5,2)`/`prev_scored_count int` (same metrics, immediately preceding
+equal-length period), `computed_at timestamptz`. `unique (clerk_org_id,
+dimension_type, dimension_value, window_days)` backs the sweep's upsert. Written
+by the daily sweep (`refresh_org_quality_scores`, see below); read by `GET
+/quality` — see [24-org-quality-score.md](24-org-quality-score.md).
+
 ## `model_pricing` (migration 021)
 PK `model_name` text (LiteLLM registry key, e.g. `gpt-4o`, `claude-sonnet-4-6`).
 `provider` text (`openai` | `anthropic`), `mode` text (default `chat`).
@@ -111,6 +128,8 @@ Both are null when no changes were detected.
 | `organizations_slug_idx`, `users_username_idx` | — | lookups |
 | `model_pricing_provider_idx` (provider) | model_pricing | filter by provider during sync |
 | `routing_metrics_provider_model_idx` (provider, model) | routing_metrics | engine lookups + the unique-constraint upsert |
+| `request_logs_started_at_idx` (started_at desc) | request_logs | the org-quality sweep's all-org, time-bounded scan |
+| `org_quality_scores_org_idx` (clerk_org_id) | org_quality_scores | dashboard read — all rows for one org in one query |
 
 Most analytics-supporting indexes are **partial** — the filtered column (429,
 error_type, metadata, provider_request_id) is null/absent on most rows, so a full
@@ -151,6 +170,13 @@ index would mostly store nulls.
   `live_quality_score`). Uses `date_trunc('hour', …)` + `FILTER (WHERE …)` +
   `ON CONFLICT`, which PostgREST can't express — invoked via `supabase.rpc`.
   See [14-routing.md](14-routing.md).
+- `refresh_org_quality_scores(p_window_days int)` — VOLATILE, migration 041.
+  Single-pass `GROUPING SETS` aggregation of `request_logs.response_score` across
+  every org/model/provider/feature for one window width, computing the current AND
+  immediately-preceding period in the same scan via disjoint `FILTER` predicates;
+  upserted into `org_quality_scores` (`on conflict (clerk_org_id, dimension_type,
+  dimension_value, window_days)`). Called 3x per sweep (`p_window_days` = 1, 7, 30).
+  See [24-org-quality-score.md](24-org-quality-score.md).
 
 ## Referential integrity highlights
 - `organizations.created_by` → `users` **restrict** (can't delete a founding

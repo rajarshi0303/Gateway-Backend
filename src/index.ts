@@ -12,6 +12,7 @@ import guardrailsRouter from "./routes/guardrails.route";
 import budgetsRouter from "./routes/budgets.route";
 import hallucinationRouter from "./routes/hallucination.route";
 import whatifRouter from "./routes/whatif.route";
+import orgQualityRouter from "./routes/org-quality.route";
 import openaiProxyRouter from "./routes/openai-proxy.route";
 import openaiResponsesRouter from "./routes/openai-responses.route";
 import openaiModelsRouter from "./routes/openai-models.route";
@@ -21,6 +22,7 @@ import { drainBackgroundTasks } from "./lib/background-tasks";
 import { startForecastCron } from "./jobs/forecast-cron";
 import { startRoutingMetricsCron } from "./jobs/routing-metrics-cron";
 import { startAnomalyCron } from "./jobs/anomaly-cron";
+import { startOrgQualityCron } from "./jobs/org-quality-cron";
 import type { ScheduledTask } from "node-cron";
 import { createLogger } from "./lib/logger";
 
@@ -92,6 +94,7 @@ app.use("/guardrails", guardrailsRouter);
 app.use("/budgets", budgetsRouter);
 app.use("/hallucination", hallucinationRouter);
 app.use("/whatif", whatifRouter);
+app.use("/quality", orgQualityRouter);
 // Authenticate the whole /openai surface once. Mounting several routers on the
 // same path runs each router's middleware until a route matches, so a per-router
 // requireGatewayAuth ran 1–3× per request (3× for /v1/models). One mount here
@@ -138,15 +141,18 @@ let server: ReturnType<typeof app.listen>;
 let forecastCron: ScheduledTask | null = null;
 let routingMetricsCron: ScheduledTask | null = null;
 let anomalyCron: ScheduledTask | null = null;
+let orgQualityCron: ScheduledTask | null = null;
 
 async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return; // ignore a second signal
   shuttingDown = true;
   log.info("shutdown", "Signal received: closing server and draining background tasks", { signal });
-  // Stop the forecast, routing-metrics, and anomaly schedulers so no new sweep starts mid-shutdown.
+  // Stop the forecast, routing-metrics, anomaly, and org-quality schedulers so no
+  // new sweep starts mid-shutdown.
   forecastCron?.stop();
   routingMetricsCron?.stop();
   anomalyCron?.stop();
+  orgQualityCron?.stop();
   // Stop accepting new connections; existing ones are allowed to finish (or are
   // cut off when we exit below). We don't await the callback — the drain window
   // is the authoritative shutdown bound.
@@ -176,6 +182,11 @@ async function start(): Promise<void> {
   // previous complete UTC day's spend against a trailing baseline and flags spikes.
   // Enable on ONE instance only (dedup is not cross-instance atomic).
   anomalyCron = startAnomalyCron();
+
+  // Daily org-quality-score sweep (no-op unless ORG_QUALITY_SWEEP_ENABLED). Aggregates
+  // request_logs.response_score into org_quality_scores — the dashboard's primary
+  // AI-quality KPI. Enable on ONE instance only.
+  orgQualityCron = startOrgQualityCron();
 
   server = app.listen(env.PORT, () => {
     log.info("startup", "Server running", { port: env.PORT });
