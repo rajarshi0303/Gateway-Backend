@@ -1,7 +1,8 @@
 # 12 — Database
 
 ## Purpose
-Reference for the Postgres (Supabase) schema, migration conventions, and indexes.
+Reference for the Postgres (Supabase) schema, migration conventions, indexes, and
+seed data. This repo is the **single source of truth** for both migrations and seed.
 
 ## Conventions
 - **Engine**: Supabase Postgres. The server connects with the **service-role
@@ -14,6 +15,25 @@ Reference for the Postgres (Supabase) schema, migration conventions, and indexes
 - `updated_at` is auto-maintained by a shared `set_updated_at()` trigger
   (defined in 001).
 - Tenant key is `clerk_org_id` (text, Clerk's id) on every tenant-scoped table.
+
+## Seed data
+Comprehensive E2E test data for one tenant lives in this repo (moved here from the
+frontend — this is now the only copy):
+
+- `seed/seed.sql` — idempotent seed for org `org_3E8gh2R55tXz1luHBdAKWJG6pIL`.
+  Wrapped in a single `begin/commit`; deletes that org's rows (children → parents,
+  FK cascades do the rest) then re-inserts. Global catalog tables (`model_pricing`,
+  `pricing_sync_logs`) use `on conflict`. Timestamps are `now() ± interval` so the
+  data stays fresh for the analytics 24h/7d/30d/90d windows. Safe to run repeatedly.
+- `seed/verify.sql` — standalone `psql` per-page row-count checks (uses `\set`).
+- `scripts/seed.mjs` — the runner. `npm run seed` applies `seed.sql`, then always
+  prints a row-count + analytics-window summary (seed + verify in one command).
+
+**Connection**: the seed uses `pg` with `SUPABASE_DB_URL` — the Supabase
+transaction pooler (port 6543), a **direct Postgres connection, not
+PostgREST/supabase-js** — so it can run the raw DELETE/INSERT transaction. That env
+var is used **only** by the seed, never at runtime, and isn't needed to boot the API.
+The seed lives only in this repo; the frontend has no seed tooling.
 
 ## Tables
 | Table | Migration | Purpose | Tenant FK |

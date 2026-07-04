@@ -9,7 +9,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "gen:catalog": "node scripts/generate-catalog.mjs"
+    "gen:catalog": "node scripts/generate-catalog.mjs",
+    "seed": "node scripts/seed.mjs"
   },
   "keywords": [],
   "author": "",
@@ -22,6 +23,7 @@
     "dotenv": "^17.4.0",
     "express": "^5.2.1",
     "node-cron": "^3.0.3",
+    "pg": "^8.22.0",
     "resend": "^4.8.0",
     "safe-regex": "^2.1.1",
     "zod": "^4.3.6"
