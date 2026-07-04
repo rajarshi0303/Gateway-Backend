@@ -26,8 +26,8 @@ frontend — this is now the only copy):
   `pricing_sync_logs`) use `on conflict`. Timestamps are `now() ± interval` so the
   data stays fresh for the analytics 24h/7d/30d/90d windows. Safe to run repeatedly.
 - `seed/verify.sql` — standalone `psql` per-page row-count checks (uses `\set`).
-- `scripts/seed.mjs` — the runner. `npm run seed` applies `seed.sql`; `npm run
-  seed:verify` also prints a row-count + analytics-window summary.
+- `scripts/seed.mjs` — the runner. `npm run seed` applies `seed.sql`, then always
+  prints a row-count + analytics-window summary (seed + verify in one command).
 
 **Connection**: the seed uses `pg` with `SUPABASE_DB_URL` — the Supabase
 transaction pooler (port 6543), a **direct Postgres connection, not

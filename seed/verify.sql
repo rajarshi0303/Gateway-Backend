@@ -20,8 +20,12 @@ union all select 'org_budgets',           count(*) from public.org_budgets where
 union all select 'budget_periods',        count(*) from public.budget_periods where clerk_org_id = :org
 union all select 'budget_actions',        count(*) from public.budget_actions where clerk_org_id = :org
 union all select 'cost_forecasts',        count(*) from public.cost_forecasts where clerk_org_id = :org
+union all select 'cost_anomalies',        count(*) from public.cost_anomalies where clerk_org_id = :org
+union all select 'org_hallucination_settings', count(*) from public.org_hallucination_settings where clerk_org_id = :org
+union all select 'org_quality_scores',    count(*) from public.org_quality_scores where clerk_org_id = :org
 union all select 'model_pricing',         count(*) from public.model_pricing
 union all select 'pricing_sync_logs',     count(*) from public.pricing_sync_logs
+union all select 'routing_metrics (global)', count(*) from public.routing_metrics
 order by 1;
 
 -- ── /dashboard (Analytics): window coverage 24h / 7d / 30d / 90d must all be > 0
@@ -58,6 +62,28 @@ select count(*) auto_routed   from public.request_logs where clerk_org_id = :org
 select count(*) with_retries  from public.request_logs where clerk_org_id = :org and retry_count > 0;
 select count(*) with_cache    from public.request_logs where clerk_org_id = :org and cached_input_tokens > 0;
 select count(*) with_reasoning from public.request_logs where clerk_org_id = :org and reasoning_tokens > 0;
+
+-- ── /dashboard/request-logs: Response Score + Hallucination verdict coverage ──
+select count(*) scored_ok         from public.request_logs where clerk_org_id = :org and response_score is not null;
+select count(*) unscored_errors   from public.request_logs where clerk_org_id = :org and status = 'error' and response_score is not null;  -- expect 0
+select hallucination_risk, count(*), round(avg(hallucination_confidence),1) avg_conf
+  from public.request_logs where clerk_org_id = :org and hallucination_confidence is not null group by 1 order by 1;
+select count(*) with_gateway_id   from public.request_logs where clerk_org_id = :org and gateway_request_id is not null;
+
+-- ── Intelligent Routing: pinned_model policy + live routing_metrics (global) ───
+select feature, goal, pinned_model, enabled from public.feature_routing_policies where clerk_org_id = :org order by is_default desc, feature;
+select provider, model, average_latency_ms, success_rate, request_count, evaluation_count, live_quality_score
+  from public.routing_metrics order by provider, model;
+
+-- ── /dashboard/quality: Org AI Quality Score rollups (org + drilldowns × windows)
+select dimension_type, count(*) rows, count(distinct window_days) windows
+  from public.org_quality_scores where clerk_org_id = :org group by 1 order by 1;
+select window_days, quality_score, scored_count, sample_count, prev_quality_score
+  from public.org_quality_scores where clerk_org_id = :org and dimension_type = 'org' order by window_days;
+
+-- ── /dashboard/cost-governance: anomaly detection config + detected anomalies ──
+select anomaly_enabled, anomaly_threshold_multiplier, anomaly_min_daily_spend_usd from public.org_budgets where clerk_org_id = :org;
+select anomaly_date, spend_usd, baseline_avg_usd, ratio, days_with_data from public.cost_anomalies where clerk_org_id = :org order by anomaly_date desc;
 
 -- ── /dashboard/cost-governance: budget config + 12 periods + recent alerts ───
 select monthly_limit_usd, enforcement_policy, alert_thresholds, fallback_model from public.org_budgets where clerk_org_id = :org;

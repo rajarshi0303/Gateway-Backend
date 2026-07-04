@@ -26,22 +26,21 @@ delete from public.guardrail_violations where clerk_org_id = 'org_3E8gh2R55tXz1l
 delete from public.budget_actions      where clerk_org_id = 'org_3E8gh2R55tXz1luHBdAKWJG6pIL';
 delete from public.budget_periods      where clerk_org_id = 'org_3E8gh2R55tXz1luHBdAKWJG6pIL';
 delete from public.cost_forecasts      where clerk_org_id = 'org_3E8gh2R55tXz1luHBdAKWJG6pIL';
+delete from public.cost_anomalies      where clerk_org_id = 'org_3E8gh2R55tXz1luHBdAKWJG6pIL';
+delete from public.org_quality_scores  where clerk_org_id = 'org_3E8gh2R55tXz1luHBdAKWJG6pIL';
 delete from public.feature_routing_policies where clerk_org_id = 'org_3E8gh2R55tXz1luHBdAKWJG6pIL';
 delete from public.prompt_templates    where clerk_org_id = 'org_3E8gh2R55tXz1luHBdAKWJG6pIL';
 delete from public.gateway_api_keys    where clerk_org_id = 'org_3E8gh2R55tXz1luHBdAKWJG6pIL';
 delete from public.provider_keys       where clerk_org_id = 'org_3E8gh2R55tXz1luHBdAKWJG6pIL';
 delete from public.org_guardrails      where clerk_org_id = 'org_3E8gh2R55tXz1luHBdAKWJG6pIL';
+delete from public.org_hallucination_settings where clerk_org_id = 'org_3E8gh2R55tXz1luHBdAKWJG6pIL';
 delete from public.org_budgets         where clerk_org_id = 'org_3E8gh2R55tXz1luHBdAKWJG6pIL';
 
 -- =============================================================================
 -- 1. users  (PK clerk_user_id) — primary admin + team members for the org page
 -- =============================================================================
 insert into public.users (clerk_user_id, email, first_name, last_name, image_url, username, role, created_at, updated_at) values
-  ('user_3E8ggWPpgnBYn3F9H0yT8OTTMUb', 'rajarshipatel@100xhospitality.com', 'Rajarshi', 'Patel', 'https://i.pravatar.cc/150?u=rajarshi', 'rajarshi',  'admin', now() - interval '180 days', now() - interval '2 days'),
-  ('user_member_bob_4xK2',             'bob.chen@acme.test',                'Bob',      'Chen',   'https://i.pravatar.cc/150?u=bob',      'bobchen',   'user',  now() - interval '120 days', now() - interval '10 days'),
-  ('user_member_carol_9pQ7',           'carol.diaz@acme.test',              'Carol',    'Diaz',   'https://i.pravatar.cc/150?u=carol',    'caroldiaz', 'user',  now() - interval '90 days',  now() - interval '5 days'),
-  ('user_member_dave_2mB5',            'dave.kumar@acme.test',              'Dave',     'Kumar',  null,                                   'davek',     'user',  now() - interval '45 days',  now() - interval '1 day'),
-  ('user_member_erin_7nF1',            'erin.osei@acme.test',               'Erin',     'Osei',   'https://i.pravatar.cc/150?u=erin',     'erino',     'user',  now() - interval '14 days',  now() - interval '14 days')
+  ('user_3E8ggWPpgnBYn3F9H0yT8OTTMUb', 'rajarshipatel@100xhospitality.com', 'Rajarshi', 'Patel', 'https://i.pravatar.cc/150?u=rajarshi', 'rajarshi',  'admin', now() - interval '180 days', now() - interval '2 days')
 on conflict (clerk_user_id) do update
   set email = excluded.email, first_name = excluded.first_name, last_name = excluded.last_name,
       image_url = excluded.image_url, username = excluded.username, role = excluded.role;
@@ -56,14 +55,10 @@ on conflict (clerk_org_id) do update
       log_payloads = excluded.log_payloads;
 
 -- =============================================================================
--- 3. organization_members  (FK org + user) — one admin + four members
+-- 3. organization_members  (FK org + user) — single admin member
 -- =============================================================================
 insert into public.organization_members (clerk_org_id, clerk_user_id, role, created_at, updated_at) values
-  ('org_3E8gh2R55tXz1luHBdAKWJG6pIL', 'user_3E8ggWPpgnBYn3F9H0yT8OTTMUb', 'admin',  now() - interval '180 days', now() - interval '180 days'),
-  ('org_3E8gh2R55tXz1luHBdAKWJG6pIL', 'user_member_bob_4xK2',             'member', now() - interval '120 days', now() - interval '120 days'),
-  ('org_3E8gh2R55tXz1luHBdAKWJG6pIL', 'user_member_carol_9pQ7',           'member', now() - interval '90 days',  now() - interval '90 days'),
-  ('org_3E8gh2R55tXz1luHBdAKWJG6pIL', 'user_member_dave_2mB5',            'member', now() - interval '45 days',  now() - interval '45 days'),
-  ('org_3E8gh2R55tXz1luHBdAKWJG6pIL', 'user_member_erin_7nF1',            'member', now() - interval '14 days',  now() - interval '14 days')
+  ('org_3E8gh2R55tXz1luHBdAKWJG6pIL', 'user_3E8ggWPpgnBYn3F9H0yT8OTTMUb', 'admin',  now() - interval '180 days', now() - interval '180 days')
 on conflict (clerk_org_id, clerk_user_id) do update set role = excluded.role;
 
 -- =============================================================================
@@ -79,7 +74,7 @@ insert into public.provider_keys (clerk_org_id, provider, encrypted_key, key_iv,
 insert into public.gateway_api_keys (clerk_org_id, name, key_hash, key_prefix, last4, created_by, created_at, last_used_at, revoked_at) values
   ('org_3E8gh2R55tXz1luHBdAKWJG6pIL', 'Production',        'sha256_hash_prod_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'ag_live_pa1', 'k3Qz', 'user_3E8ggWPpgnBYn3F9H0yT8OTTMUb', now() - interval '160 days', now() - interval '4 minutes', null),
   ('org_3E8gh2R55tXz1luHBdAKWJG6pIL', 'Staging',           'sha256_hash_stag_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'ag_live_st2', 'm7Lp', 'user_3E8ggWPpgnBYn3F9H0yT8OTTMUb', now() - interval '60 days',  now() - interval '3 hours',   null),
-  ('org_3E8gh2R55tXz1luHBdAKWJG6pIL', 'CI / E2E (unused)', 'sha256_hash_ci00_cccccccccccccccccccccccccccccccc', 'ag_live_ci3', 'w2Rt', 'user_member_bob_4xK2',             now() - interval '20 days',  null,                         null),
+  ('org_3E8gh2R55tXz1luHBdAKWJG6pIL', 'CI / E2E (unused)', 'sha256_hash_ci00_cccccccccccccccccccccccccccccccc', 'ag_live_ci3', 'w2Rt', 'user_3E8ggWPpgnBYn3F9H0yT8OTTMUb', now() - interval '20 days',  null,                         null),
   ('org_3E8gh2R55tXz1luHBdAKWJG6pIL', 'Legacy (revoked)',  'sha256_hash_oldk_dddddddddddddddddddddddddddddddd', 'ag_live_lg4', 'p9Yx', 'user_3E8ggWPpgnBYn3F9H0yT8OTTMUb', now() - interval '140 days', now() - interval '50 days',   now() - interval '40 days');
 
 -- =============================================================================
@@ -126,7 +121,12 @@ on conflict (id) do nothing;
 -- 7. request_logs  (the analytics workhorse) — ~1500 rows over the last 90 days
 --    Covers: both providers & 7 models, ok/error, all error_types, 200/4xx/429/5xx,
 --    cached + reasoning + cache-creation tokens, retries, intelligent routing,
---    budget metadata, rate-limit snapshots, and env/feature/customer_user_id metadata.
+--    budget metadata, rate-limit snapshots, env/feature/customer_user_id metadata,
+--    gateway_request_id (mig 028), the async Hallucination Detection verdict
+--    (mig 037) on ~25% of successful rows, and the per-response Response Score
+--    (mig 040) on every successful row — computed exactly as
+--    src/scoring/response-score.ts does (Reliability 0.45 + Latency 0.20 +
+--    Trustworthiness 0.35, re-normalized over present components).
 -- =============================================================================
 with catalog(provider, model, in_cost, out_cost) as (
   values
@@ -151,9 +151,15 @@ gen as (
     random()                 as r_route,
     floor(random() * 5)::int as goal_pick,
     random()                 as r_retry,
+    floor(random() * 3)::int as retry_extra,               -- 0..2 extra HTTP retries
     random()                 as r_cache,
     random()                 as r_rl,
+    random()                 as r_hall,                     -- Hallucination sampling roll
+    (55 + floor(random() * 44))::int as hall_base,         -- judge confidence 55..98
     floor(random() * 5)::int as user_pick,
+    (250   + floor(random() * 3800))::int as lat_ok,        -- success latency band
+    (80    + floor(random() * 600))::int  as lat_err_fast,  -- fail-early errors
+    (20000 + floor(random() * 15000))::int as lat_err_slow, -- timeout errors
     (array['production','production','production','staging','development'])[1 + floor(random() * 5)::int] as env,
     (array['chat','summarize','search','classify','embeddings','agent','rag'])[1 + floor(random() * 7)::int] as feature
   from generate_series(1, 1500) as g(n)
@@ -165,24 +171,59 @@ calc as (
     (input_tokens + output_tokens)                    as total_tokens,
     case when r_cache < 0.30 then floor(input_tokens * random() * 0.5)::int else 0 end as cached_input_tokens,
     case when model = 'o3-mini' then floor(output_tokens * random() * 0.6)::int else 0 end as reasoning_tokens,
-    case when provider = 'anthropic' and r_cache < 0.18 then floor(random() * 800)::int else 0 end as cache_creation_input_tokens
+    case when provider = 'anthropic' and r_cache < 0.18 then floor(random() * 800)::int else 0 end as cache_creation_input_tokens,
+    case when r_retry < 0.10 then 1 + retry_extra else 0 end as retry_count,
+    case when (r_err < 0.085) and err_pick = 4 then lat_err_slow
+         when (r_err < 0.085)                 then lat_err_fast
+         else lat_ok end                              as latency_ms
   from gen
+),
+scored as (
+  select *,
+    -- Hallucination Detection: the LLM-as-a-Judge samples ~25% of successful
+    -- responses (org sample_rate = 25). Confidence is HIGH = trustworthy.
+    case when not is_error and r_hall < 0.25 then hall_base else null end as hall_conf
+  from calc
+),
+scored2 as (
+  select *,
+    -- Risk is the inverse of confidence (see documentation/22-hallucination.md).
+    case when hall_conf is null   then null
+         when hall_conf >= 80     then 'low'
+         when hall_conf >= 60     then 'medium'
+         else                          'high' end as hall_risk,
+    -- Response Score components (src/scoring/response-score.ts):
+    greatest(40, 100 - 20 * retry_count)          as rel_score,
+    case when latency_ms <= 2000  then 100
+         when latency_ms >= 60000 then 40
+         else round(100 - ((latency_ms - 2000)::numeric / 58000) * 60)::int end as lat_score
+  from scored
+),
+scored3 as (
+  select *,
+    -- final = round( Σ(componentᵢ·weightᵢ) / Σ(weightᵢ present) ); errors are unscored.
+    case when is_error then null
+         when hall_conf is not null
+           then round(rel_score * 0.45 + lat_score * 0.20 + hall_conf * 0.35)::int
+         else round((rel_score * 0.45 + lat_score * 0.20) / 0.65)::int end as resp_score
+  from scored2
 )
 insert into public.request_logs (
   clerk_org_id, clerk_user_id, provider, model,
   input_tokens, output_tokens, total_tokens,
   cached_input_tokens, reasoning_tokens, cache_creation_input_tokens,
   cost_usd, latency_ms, status, error_message, error_type, provider_status_code,
-  provider_request_id, rate_limit, metadata, started_at,
+  provider_request_id, gateway_request_id, rate_limit, metadata, started_at,
   retry_count, retry_events,
   requested_model, routing_goal, routing_reason,
-  budget_limit_usd, budget_usage_percent, budget_policy, budget_action
+  budget_limit_usd, budget_usage_percent, budget_policy, budget_action,
+  hallucination_confidence, hallucination_risk, hallucination_explanation, hallucination_evaluated_at,
+  response_score, response_score_breakdown, response_scored_at
 )
 select
   'org_3E8gh2R55tXz1luHBdAKWJG6pIL',
-  -- ~6% unattributed (user deleted → set null); rest spread across the 5 users
-  case when user_pick = 4 and random() < 0.3 then null
-       else (array['user_3E8ggWPpgnBYn3F9H0yT8OTTMUb','user_member_bob_4xK2','user_member_carol_9pQ7','user_member_dave_2mB5','user_member_erin_7nF1'])[1 + user_pick] end,
+  -- every row is attributed to the single seeded admin user (never null)
+  'user_3E8ggWPpgnBYn3F9H0yT8OTTMUb',
   provider, model,
   input_tokens, output_tokens, total_tokens,
   cached_input_tokens, reasoning_tokens, cache_creation_input_tokens,
@@ -192,10 +233,7 @@ select
                    + cached_input_tokens * in_cost * 0.5
                    + output_tokens * out_cost
                    + cache_creation_input_tokens * in_cost * 1.25)::numeric, 6) end,
-  -- latency: successes 250–4000ms; errors skew fast (fail early) or slow (timeout)
-  case when is_error and err_pick = 4 then 20000 + floor(random() * 15000)::int
-       when is_error then 80 + floor(random() * 600)::int
-       else 250 + floor(random() * 3800)::int end,
+  latency_ms,
   case when is_error then 'error' else 'ok' end,
   case when is_error then
     (array['Rate limit reached for requests','Upstream provider error (500)','Service unavailable (503)','Invalid request: messages array empty','Upstream request timed out'])[1 + err_pick]
@@ -213,6 +251,8 @@ select
        when err_pick = 3 then 400
        else null end,
   case when is_error and err_pick = 4 then null else 'req_' || substr(md5(random()::text), 1, 24) end,
+  -- gateway_request_id: the req_<uuid> minted at entry (mig 028), returned as x-gateway-request-id
+  'req_' || replace(gen_random_uuid()::text, '-', ''),
   -- rate_limit snapshot: on 429s and ~25% of OpenAI/Anthropic successes (headroom dashboards)
   case when (is_error and err_pick = 0) or (not is_error and r_rl < 0.25) then
     jsonb_build_object(
@@ -225,8 +265,8 @@ select
     'feature', feature,
     'customer_user_id', (array['usr_alice_8a92','usr_bob_4xk2','usr_carol_9pq7','usr_dave_2mb5','usr_erin_7nf1'])[1 + user_pick]),
   started_at,
-  case when r_retry < 0.10 then 1 + floor(random() * 3)::int else 0 end,
-  case when r_retry < 0.10 then
+  retry_count,
+  case when retry_count > 0 then
     jsonb_build_array(jsonb_build_object('attempt', 1, 'status', (array[429,500,503,null])[1 + floor(random()*4)::int], 'delayMs', floor(random() * 2000 + 200)::int))
   else null end,
   -- intelligent routing on ~22% of requests (requested_model = 'auto')
@@ -241,40 +281,85 @@ select
   case when started_at >= date_trunc('month', now()) then 'fallback_model' else null end,
   case when started_at >= date_trunc('month', now()) then
     (array['none','none','none','none','none','none','none','none','alert_sent','fallback_applied'])[1 + floor(random() * 10)::int]
-  else null end
-from calc;
+  else null end,
+  -- Hallucination Detection verdict (mig 037): null unless sampled + successful
+  hall_conf,
+  hall_risk,
+  case when hall_conf is null then null
+       when hall_conf >= 80 then 'Response is well-grounded in the provided context; claims are verifiable.'
+       when hall_conf >= 60 then 'Mostly grounded, but one or more statements could not be fully verified.'
+       else 'Several claims appear unsupported or fabricated relative to the source material.' end,
+  case when hall_conf is null then null else started_at + interval '4 seconds' end,
+  -- Response Score (mig 040): base written on insert; re-written with trustworthiness
+  -- folded in when a hallucination verdict exists. Null on errored/unscored rows.
+  resp_score,
+  case when is_error then null else
+    jsonb_build_object(
+      'version', 1,
+      'score', resp_score,
+      'components',
+        jsonb_build_object(
+          'reliability', jsonb_build_object('value', rel_score, 'weight', 0.45),
+          'latency',     jsonb_build_object('value', lat_score, 'weight', 0.20))
+        || case when hall_conf is not null
+                then jsonb_build_object('trustworthiness', jsonb_build_object('value', hall_conf, 'weight', 0.35))
+                else '{}'::jsonb end,
+      'coverage', case when hall_conf is not null
+                       then '["reliability","latency","trustworthiness"]'::jsonb
+                       else '["reliability","latency"]'::jsonb end,
+      'inputs',
+        jsonb_build_object('status', 'ok', 'latencyMs', latency_ms, 'retryCount', retry_count)
+        || case when hall_conf is not null
+                then jsonb_build_object('hallucinationConfidence', hall_conf)
+                else '{}'::jsonb end)
+  end,
+  case when is_error then null
+       when hall_conf is not null then started_at + interval '4 seconds'
+       else started_at end
+from scored3;
 
 -- 7b. Guaranteed last-hour rate-limit rows so the "headroom" widget (now()-1h
 --     window, DISTINCT ON provider) always renders for BOTH providers.
 insert into public.request_logs (
   clerk_org_id, clerk_user_id, provider, model, input_tokens, output_tokens, total_tokens,
-  cost_usd, latency_ms, status, provider_status_code, provider_request_id, rate_limit, metadata, started_at,
-  budget_limit_usd, budget_usage_percent, budget_policy, budget_action
+  cost_usd, latency_ms, status, provider_status_code, provider_request_id, gateway_request_id, rate_limit, metadata, started_at,
+  budget_limit_usd, budget_usage_percent, budget_policy, budget_action,
+  response_score, response_score_breakdown, response_scored_at
 ) values
   ('org_3E8gh2R55tXz1luHBdAKWJG6pIL','user_3E8ggWPpgnBYn3F9H0yT8OTTMUb','openai','gpt-4o',1200,640,1840,
-     0.0094, 1320, 'ok', 200, 'req_headroom_openai_001',
+     0.0094, 1320, 'ok', 200, 'req_headroom_openai_001', 'req_gw_headroom_openai_001',
      '{"requests":{"limit":10000,"remaining":8740,"resetAt":"2099-01-01T00:00:00Z"},"tokens":{"limit":2000000,"remaining":1540000,"resetAt":"2099-01-01T00:00:00Z"}}'::jsonb,
-     jsonb_build_object('env','production','feature','chat','customer_user_id','usr_alice_8a92'), now() - interval '12 minutes', 500.00, 41.20, 'fallback_model', 'none'),
+     jsonb_build_object('env','production','feature','chat','customer_user_id','usr_alice_8a92'), now() - interval '12 minutes', 500.00, 41.20, 'fallback_model', 'none',
+     100, '{"version":1,"score":100,"components":{"reliability":{"value":100,"weight":0.45},"latency":{"value":100,"weight":0.20}},"coverage":["reliability","latency"],"inputs":{"status":"ok","latencyMs":1320,"retryCount":0}}'::jsonb, now() - interval '12 minutes'),
   ('org_3E8gh2R55tXz1luHBdAKWJG6pIL','user_3E8ggWPpgnBYn3F9H0yT8OTTMUb','anthropic','claude-3-5-sonnet-20241022',2100,900,3000,
-     0.0198, 1880, 'ok', 200, 'req_headroom_anthropic_001',
+     0.0198, 1880, 'ok', 200, 'req_headroom_anthropic_001', 'req_gw_headroom_anthropic_001',
      '{"requests":{"limit":4000,"remaining":1220,"resetAt":"2099-01-01T00:00:00Z"},"tokens":{"limit":400000,"remaining":86000,"resetAt":"2099-01-01T00:00:00Z"},"inputTokens":{"limit":200000,"remaining":40000},"outputTokens":{"limit":80000,"remaining":12000}}'::jsonb,
-     jsonb_build_object('env','production','feature','rag','customer_user_id','usr_bob_4xk2'), now() - interval '7 minutes', 500.00, 41.20, 'fallback_model', 'none');
+     jsonb_build_object('env','production','feature','rag','customer_user_id','usr_bob_4xk2'), now() - interval '7 minutes', 500.00, 41.20, 'fallback_model', 'none',
+     100, '{"version":1,"score":100,"components":{"reliability":{"value":100,"weight":0.45},"latency":{"value":100,"weight":0.20}},"coverage":["reliability","latency"],"inputs":{"status":"ok","latencyMs":1880,"retryCount":0}}'::jsonb, now() - interval '7 minutes');
 
 -- 7c. Hand-crafted edge cases for top-N widgets (most-expensive request, big reasoning spend)
 insert into public.request_logs (
   clerk_org_id, clerk_user_id, provider, model, input_tokens, output_tokens, total_tokens,
   cached_input_tokens, reasoning_tokens, cost_usd, latency_ms, status, provider_status_code,
-  provider_request_id, metadata, started_at, requested_model, routing_goal, routing_reason,
-  budget_limit_usd, budget_usage_percent, budget_policy, budget_action
+  provider_request_id, gateway_request_id, metadata, started_at, requested_model, routing_goal, routing_reason,
+  budget_limit_usd, budget_usage_percent, budget_policy, budget_action,
+  hallucination_confidence, hallucination_risk, hallucination_explanation, hallucination_evaluated_at,
+  response_score, response_score_breakdown, response_scored_at
 ) values
   ('org_3E8gh2R55tXz1luHBdAKWJG6pIL','user_3E8ggWPpgnBYn3F9H0yT8OTTMUb','anthropic','claude-3-opus-20240229',180000,4000,184000,
-     0, 0, 3.0000, 9400, 'ok', 200, 'req_most_expensive_opus',
+     0, 0, 3.0000, 9400, 'ok', 200, 'req_most_expensive_opus', 'req_gw_most_expensive_opus',
      jsonb_build_object('env','production','feature','agent','customer_user_id','usr_alice_8a92'), now() - interval '2 days',
-     'auto','best_quality','Highest quality tier selected for long-context agent run', 500.00, 88.50, 'fallback_model', 'alert_sent'),
-  ('org_3E8gh2R55tXz1luHBdAKWJG6pIL','user_member_carol_9pQ7','openai','o3-mini',12000,40000,52000,
-     0, 28000, 0.1893, 31000, 'ok', 200, 'req_big_reasoning_o3',
+     'auto','best_quality','Highest quality tier selected for long-context agent run', 500.00, 88.50, 'fallback_model', 'alert_sent',
+     -- sampled + judged: rel 100, lat 92 (9.4s), trust 82 → round(100*0.45+92*0.20+82*0.35)=92
+     82, 'low', 'Response is well-grounded in the provided context; claims are verifiable.', now() - interval '2 days' + interval '5 seconds',
+     92, '{"version":1,"score":92,"components":{"reliability":{"value":100,"weight":0.45},"latency":{"value":92,"weight":0.20},"trustworthiness":{"value":82,"weight":0.35}},"coverage":["reliability","latency","trustworthiness"],"inputs":{"status":"ok","latencyMs":9400,"retryCount":0,"hallucinationConfidence":82}}'::jsonb, now() - interval '2 days' + interval '5 seconds'),
+  ('org_3E8gh2R55tXz1luHBdAKWJG6pIL','user_3E8ggWPpgnBYn3F9H0yT8OTTMUb','openai','o3-mini',12000,40000,52000,
+     0, 28000, 0.1893, 31000, 'ok', 200, 'req_big_reasoning_o3', 'req_gw_big_reasoning_o3',
      jsonb_build_object('env','production','feature','agent','customer_user_id','usr_carol_9pq7'), now() - interval '5 hours',
-     null,null,null, 500.00, 72.10, 'fallback_model', 'none');
+     null,null,null, 500.00, 72.10, 'fallback_model', 'none',
+     null, null, null, null,
+     -- unsampled: rel 100, lat 70 (31s) → round((100*0.45+70*0.20)/0.65)=91
+     91, '{"version":1,"score":91,"components":{"reliability":{"value":100,"weight":0.45},"latency":{"value":70,"weight":0.20}},"coverage":["reliability","latency"],"inputs":{"status":"ok","latencyMs":31000,"retryCount":0}}'::jsonb, now() - interval '5 hours');
 
 -- =============================================================================
 -- 8. request_log_payloads  (1:1 with request_logs; org has log_payloads = true)
@@ -322,35 +407,40 @@ insert into public.prompt_templates (clerk_org_id, clerk_user_id, name, settings
   ('org_3E8gh2R55tXz1luHBdAKWJG6pIL','user_3E8ggWPpgnBYn3F9H0yT8OTTMUb','Long-doc summarizer',
      '{"model":"claude-3-5-sonnet-20241022","compareModels":["claude-3-5-sonnet-20241022","gpt-4o"],"system":"Summarize the document in bullet points.","temperature":"0.2","maxTokens":"2048","topP":"","retries":"","totalTimeoutSec":"120","perAttemptTimeoutSec":"","fallbackTargets":[{"provider":"openai","model":"gpt-4o"}],"responseFormatMode":"off","jsonSchemaName":"response","jsonSchemaText":"","tools":[],"toolChoice":"auto","extendedThinking":true,"thinkingBudget":"8000","topK":"","serviceTier":"","metadataTags":[],"apiMode":"chat","streamMode":true}'::jsonb,
      now() - interval '25 days', now() - interval '25 days'),
-  ('org_3E8gh2R55tXz1luHBdAKWJG6pIL','user_member_bob_4xK2','Code reviewer',
+  ('org_3E8gh2R55tXz1luHBdAKWJG6pIL','user_3E8ggWPpgnBYn3F9H0yT8OTTMUb','Code reviewer',
      '{"model":"o3-mini","compareModels":["o3-mini","claude-3-5-sonnet-20241022"],"system":"Review the diff for bugs.","temperature":"0.1","maxTokens":"4096","topP":"1","retries":"1","totalTimeoutSec":"","perAttemptTimeoutSec":"","fallbackTargets":[],"responseFormatMode":"off","jsonSchemaName":"response","jsonSchemaText":"","tools":[],"toolChoice":"auto","extendedThinking":false,"thinkingBudget":"5000","topK":"","serviceTier":"","metadataTags":[],"apiMode":"responses","streamMode":true}'::jsonb,
      now() - interval '12 days', now() - interval '1 day'),
-  ('org_3E8gh2R55tXz1luHBdAKWJG6pIL','user_member_carol_9pQ7','Cheap classifier',
+  ('org_3E8gh2R55tXz1luHBdAKWJG6pIL','user_3E8ggWPpgnBYn3F9H0yT8OTTMUb','Cheap classifier',
      '{"model":"gpt-4o-mini","compareModels":["gpt-4o-mini","claude-3-5-haiku-20241022"],"system":"Classify sentiment as pos/neg/neutral.","temperature":"0","maxTokens":"64","topP":"","retries":"","totalTimeoutSec":"","perAttemptTimeoutSec":"","fallbackTargets":[],"responseFormatMode":"json_object","jsonSchemaName":"sentiment","jsonSchemaText":"","tools":[],"toolChoice":"auto","extendedThinking":false,"thinkingBudget":"5000","topK":"","serviceTier":"","metadataTags":[{"key":"feature","value":"classify"}],"apiMode":"chat","streamMode":false}'::jsonb,
      now() - interval '6 days', now() - interval '6 days');
 
 -- =============================================================================
 -- 10. feature_routing_policies (FK org + created_by) — one policy per feature,
---     plus the org Default Routing Policy (feature = null, is_default = true)
+--     plus the org Default Routing Policy (feature = null, is_default = true).
+--     pinned_model (mig 033) forces a specific model, skipping the pipeline.
 -- =============================================================================
 insert into public.feature_routing_policies
-  (clerk_org_id, created_by, feature, is_default, goal, required_capabilities, preferred_providers, preferred_models, input_token, enabled, created_at, updated_at) values
+  (clerk_org_id, created_by, feature, is_default, goal, required_capabilities, preferred_providers, preferred_models, input_token, pinned_model, enabled, created_at, updated_at) values
   -- Default policy: balanced, prefer OpenAI.
   ('org_3E8gh2R55tXz1luHBdAKWJG6pIL','user_3E8ggWPpgnBYn3F9H0yT8OTTMUb', null, true,
-     'balanced', '[]'::jsonb, '["openai"]'::jsonb, '[]'::jsonb, null,
+     'balanced', '[]'::jsonb, '["openai"]'::jsonb, '[]'::jsonb, null, null,
      true, now() - interval '30 days', now() - interval '30 days'),
   -- Chat: fastest, tool calling required, prefer OpenAI.
   ('org_3E8gh2R55tXz1luHBdAKWJG6pIL','user_3E8ggWPpgnBYn3F9H0yT8OTTMUb', 'chat', false,
-     'fastest', '["tools"]'::jsonb, '["openai"]'::jsonb, '[]'::jsonb, null,
+     'fastest', '["tools"]'::jsonb, '["openai"]'::jsonb, '[]'::jsonb, null, null,
      true, now() - interval '28 days', now() - interval '5 days'),
   -- Code assistant: best quality, with an input-token rule pinning a large model.
-  ('org_3E8gh2R55tXz1luHBdAKWJG6pIL','user_member_bob_4xK2', 'code_assistant', false,
+  ('org_3E8gh2R55tXz1luHBdAKWJG6pIL','user_3E8ggWPpgnBYn3F9H0yT8OTTMUb', 'code_assistant', false,
      'best_quality', '["reasoning","coding"]'::jsonb, '["anthropic"]'::jsonb, '[]'::jsonb,
-     '{"operator":"gt","value":50000,"action":{"model":"claude-3-5-sonnet-20241022","provider":"anthropic"}}'::jsonb,
+     '{"operator":"gt","value":50000,"action":{"model":"claude-3-5-sonnet-20241022","provider":"anthropic"}}'::jsonb, null,
      true, now() - interval '20 days', now() - interval '20 days'),
+  -- Support: Pinned Model — always route to gpt-4o-mini, skipping the pipeline.
+  ('org_3E8gh2R55tXz1luHBdAKWJG6pIL','user_3E8ggWPpgnBYn3F9H0yT8OTTMUb', 'support', false,
+     'cheapest', '[]'::jsonb, '[]'::jsonb, '[]'::jsonb, null, 'gpt-4o-mini',
+     true, now() - interval '18 days', now() - interval '3 days'),
   -- Translation: cheapest (disabled to show the disabled state).
   ('org_3E8gh2R55tXz1luHBdAKWJG6pIL','user_3E8ggWPpgnBYn3F9H0yT8OTTMUb', 'translation', false,
-     'cheapest', '[]'::jsonb, '[]'::jsonb, '["gpt-4o-mini"]'::jsonb, null,
+     'cheapest', '[]'::jsonb, '[]'::jsonb, '["gpt-4o-mini"]'::jsonb, null, null,
      false, now() - interval '15 days', now() - interval '2 days');
 
 -- =============================================================================
@@ -389,13 +479,16 @@ select
 from t, generate_series(1, 6) g;   -- 60 rows total → pagination + charts
 
 -- =============================================================================
--- 13. org_budgets  (singleton) — enabled, fallback_model policy (exercises all cols)
+-- 13. org_budgets  (singleton) — enabled, fallback_model policy (exercises all cols).
+--     Cost Anomaly Detection config (mig 034) lives here too: enabled, 3x threshold,
+--     $5 min-daily-spend floor.
 -- =============================================================================
 insert into public.org_budgets
-  (clerk_org_id, enabled, monthly_limit_usd, enforcement_policy, alert_thresholds, fallback_provider, fallback_model, created_by, created_at, updated_at)
+  (clerk_org_id, enabled, monthly_limit_usd, enforcement_policy, alert_thresholds, fallback_provider, fallback_model,
+   anomaly_enabled, anomaly_threshold_multiplier, anomaly_min_daily_spend_usd, created_by, created_at, updated_at)
 values
   ('org_3E8gh2R55tXz1luHBdAKWJG6pIL', true, 500.00, 'fallback_model', '{80,90,100}', 'openai', 'gpt-4o-mini',
-   'user_3E8ggWPpgnBYn3F9H0yT8OTTMUb', now() - interval '70 days', now() - interval '1 day');
+   true, 3, 5, 'user_3E8ggWPpgnBYn3F9H0yT8OTTMUb', now() - interval '70 days', now() - interval '1 day');
 
 -- =============================================================================
 -- 14. budget_periods  (12 months of billing history; current month is live)
@@ -432,6 +525,7 @@ insert into public.budget_actions (clerk_org_id, period_start, action, threshold
   ('org_3E8gh2R55tXz1luHBdAKWJG6pIL', date_trunc('month', now())::date,                         'alert_sent',      90,   'Spend $450.00 of $500.00 (90%)',                       now() - interval '2 days'),
   ('org_3E8gh2R55tXz1luHBdAKWJG6pIL', date_trunc('month', now())::date,                         'forecast_alert',  100,  'Projected month-end $560.00 will exceed $500.00',      now() - interval '1 day'),
   ('org_3E8gh2R55tXz1luHBdAKWJG6pIL', date_trunc('month', now())::date,                         'fallback_applied', null,'Rerouted gpt-4o → gpt-4o-mini (over-budget request)',  now() - interval '5 hours'),
+  ('org_3E8gh2R55tXz1luHBdAKWJG6pIL', date_trunc('month', now())::date,                         'anomaly_detected', null,'Daily spend $198.40 is 11.8x the 30-day average ($16.80)', now() - interval '2 days'),
   ('org_3E8gh2R55tXz1luHBdAKWJG6pIL', (date_trunc('month', now()) - interval '1 month')::date,  'alert_sent',      100,  'Spend $512.00 of $500.00 (100%)',                      now() - interval '34 days'),
   ('org_3E8gh2R55tXz1luHBdAKWJG6pIL', (date_trunc('month', now()) - interval '1 month')::date,  'request_blocked', null, 'Blocked: hard_stop was in force this period',          now() - interval '33 days'),
   ('org_3E8gh2R55tXz1luHBdAKWJG6pIL', (date_trunc('month', now()) - interval '2 months')::date, 'alert_sent',      80,   'Spend $401.20 of $500.00 (80%)',                       now() - interval '66 days');
@@ -478,5 +572,66 @@ select
       jsonb_build_object('model','gpt-4o-mini',               'spend_to_date', round((spend_to_date*0.10)::numeric,6), 'projected_chosen', round((spend_to_date*0.10*1.62)::numeric,6)))),
   (now() at time zone 'utc')::date - d
 from snaps;
+
+-- =============================================================================
+-- 17. org_hallucination_settings  (singleton per org, mig 036/038) — Hallucination
+--     Detection ON, judge samples 25% of successful responses. This matches the
+--     ~25% of request_logs rows above that carry a hallucination verdict.
+-- =============================================================================
+insert into public.org_hallucination_settings (clerk_org_id, enabled, sample_rate, created_by, created_at, updated_at) values
+  ('org_3E8gh2R55tXz1luHBdAKWJG6pIL', true, 25, 'user_3E8ggWPpgnBYn3F9H0yT8OTTMUb', now() - interval '35 days', now() - interval '3 days');
+
+-- =============================================================================
+-- 18. cost_anomalies  (mig 034) — spend-spike history the dashboard reads.
+--     One recent spike (this month → shows in the AnomalyWidget) + one older one.
+--     breakdown = { by_provider, by_model } for the flagged day (see the sweep).
+-- =============================================================================
+insert into public.cost_anomalies
+  (clerk_org_id, anomaly_date, spend_usd, baseline_avg_usd, ratio, threshold_multiplier, lookback_days, days_with_data, breakdown, created_at)
+values
+  ('org_3E8gh2R55tXz1luHBdAKWJG6pIL', (now() - interval '2 days')::date, 198.400000, 16.800000, 11.81, 3, 30, 27,
+   jsonb_build_object(
+     'by_provider', jsonb_build_array(
+       jsonb_build_object('provider','anthropic','spend_usd', 132.400000),
+       jsonb_build_object('provider','openai',   'spend_usd', 66.000000)),
+     'by_model', jsonb_build_array(
+       jsonb_build_object('model','claude-3-opus-20240229',     'spend_usd', 110.000000),
+       jsonb_build_object('model','gpt-4o',                     'spend_usd', 38.000000),
+       jsonb_build_object('model','claude-3-5-sonnet-20241022', 'spend_usd', 22.400000),
+       jsonb_build_object('model','o3-mini',                    'spend_usd', 18.000000),
+       jsonb_build_object('model','gpt-4o-mini',                'spend_usd', 10.000000))),
+   now() - interval '1 day'),
+  ('org_3E8gh2R55tXz1luHBdAKWJG6pIL', (now() - interval '45 days')::date, 92.100000, 15.200000, 6.06, 3, 30, 24,
+   jsonb_build_object(
+     'by_provider', jsonb_build_array(
+       jsonb_build_object('provider','openai',   'spend_usd', 58.100000),
+       jsonb_build_object('provider','anthropic','spend_usd', 34.000000)),
+     'by_model', jsonb_build_array(
+       jsonb_build_object('model','gpt-4o',                     'spend_usd', 40.100000),
+       jsonb_build_object('model','claude-3-5-sonnet-20241022', 'spend_usd', 34.000000),
+       jsonb_build_object('model','gpt-4o-mini',                'spend_usd', 18.000000))),
+   now() - interval '44 days');
+
+-- =============================================================================
+-- 19. routing_metrics  (GLOBAL, not org-scoped; mig 032/039) — per-(provider,model)
+--     live latency / reliability / quality snapshot consumed by the routing engine.
+--     Populated the SAME way production does: run the refresh_routing_metrics()
+--     Postgres function over the trailing 24h of request_logs we just seeded, so
+--     the numbers are exactly what the routing-metrics cron would compute.
+--     Upserts on (provider, model) — safe to re-run.
+-- =============================================================================
+select public.refresh_routing_metrics(24);
+
+-- =============================================================================
+-- 20. org_quality_scores  (mig 041) — the Organization AI Quality Score KPI:
+--     an org-scoped rollup of request_logs.response_score by org / model / provider
+--     / feature over 1d / 7d / 30d windows (each with the preceding period for the
+--     trend delta). Populated the SAME way production does: run the
+--     refresh_org_quality_scores() function once per window. Upserts on
+--     (org, dimension_type, dimension_value, window_days) — safe to re-run.
+-- =============================================================================
+select public.refresh_org_quality_scores(1);
+select public.refresh_org_quality_scores(7);
+select public.refresh_org_quality_scores(30);
 
 commit;

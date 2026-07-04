@@ -56,8 +56,7 @@ dist/                   # tsc output (gitignored)
 - `npm test` — run the Vitest suite once (`vitest run`)
 - `npm run test:watch` — Vitest in watch mode
 - `npm run test:coverage` — Vitest with coverage (`coverage/coverage-summary.json` is the source of truth)
-- `npm run seed` — populate the DB with E2E test data for one tenant (re-runnable; resets that org's rows). Needs `SUPABASE_DB_URL` (see below).
-- `npm run seed:verify` — same, plus a per-table row-count + analytics-window summary
+- `npm run seed` — populate the DB with E2E test data for one tenant (re-runnable; resets that org's rows), then verify and print a per-table row-count + analytics-window summary. Needs `SUPABASE_DB_URL` (see below).
 
 Tests are Vitest, co-located as `src/**/*.test.ts`, excluded from the `dist/`
 build via `tsconfig`. No linter is configured.

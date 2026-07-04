@@ -1,7 +1,10 @@
 // scripts/seed.mjs — run the SQL seed against the Supabase database.
 //
-//   npm run seed              # populate the DB (re-runnable; resets this org's rows)
-//   npm run seed:verify       # also print a per-table row-count summary
+//   npm run seed              # seed (re-runnable; resets this org's rows), verify, and print a summary
+//
+// One command: it always applies seed.sql, then prints a per-table row-count +
+// analytics-window summary so you know the seed landed and every dashboard window
+// is populated.
 //
 // This is the single source of truth for database seed data (the frontend used
 // to own it; it now lives here alongside migrations/).
@@ -76,7 +79,7 @@ async function main() {
     await pool.query(sql);
     console.log(`✓ Seed applied in ${((Date.now() - started) / 1000).toFixed(1)}s`);
 
-    if (process.argv.includes("--verify")) await verify(pool);
+    await verify(pool);
   } catch (err) {
     console.error("\n✗ Seed failed:\n", err.message || err);
     process.exitCode = 1;
@@ -93,14 +96,18 @@ async function verify(pool) {
      union all select 'budget_periods',       count(*)::int from public.budget_periods       where clerk_org_id = $1
      union all select 'budget_actions',       count(*)::int from public.budget_actions       where clerk_org_id = $1
      union all select 'cost_forecasts',       count(*)::int from public.cost_forecasts       where clerk_org_id = $1
+     union all select 'cost_anomalies',       count(*)::int from public.cost_anomalies       where clerk_org_id = $1
      union all select 'feature_routing_policies', count(*)::int from public.feature_routing_policies where clerk_org_id = $1
      union all select 'prompt_templates',     count(*)::int from public.prompt_templates     where clerk_org_id = $1
      union all select 'gateway_api_keys',     count(*)::int from public.gateway_api_keys     where clerk_org_id = $1
      union all select 'provider_keys',        count(*)::int from public.provider_keys        where clerk_org_id = $1
      union all select 'organization_members', count(*)::int from public.organization_members where clerk_org_id = $1
      union all select 'org_guardrails',       count(*)::int from public.org_guardrails       where clerk_org_id = $1
+     union all select 'org_hallucination_settings', count(*)::int from public.org_hallucination_settings where clerk_org_id = $1
      union all select 'org_budgets',          count(*)::int from public.org_budgets          where clerk_org_id = $1
+     union all select 'org_quality_scores',   count(*)::int from public.org_quality_scores   where clerk_org_id = $1
      union all select 'model_pricing',        count(*)::int from public.model_pricing
+     union all select 'routing_metrics',      count(*)::int from public.routing_metrics
      order by t`,
     [ORG_ID],
   );

@@ -10,8 +10,7 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "gen:catalog": "node scripts/generate-catalog.mjs",
-    "seed": "node scripts/seed.mjs",
-    "seed:verify": "node scripts/seed.mjs --verify"
+    "seed": "node scripts/seed.mjs"
   },
   "keywords": [],
   "author": "",
