@@ -43,6 +43,8 @@ src/
     fetch-retry.ts      # retry wrapper around fetch (respects AbortSignal)
     pricing.ts          # per-provider/model token → USD cost table
 migrations/             # NNN_*.sql, applied manually in numeric order
+seed/                   # seed.sql (idempotent E2E test data) + verify.sql
+scripts/                # standalone .mjs tooling: seed.mjs, generate-catalog.mjs
 dist/                   # tsc output (gitignored)
 ```
 
@@ -54,11 +56,21 @@ dist/                   # tsc output (gitignored)
 - `npm test` — run the Vitest suite once (`vitest run`)
 - `npm run test:watch` — Vitest in watch mode
 - `npm run test:coverage` — Vitest with coverage (`coverage/coverage-summary.json` is the source of truth)
+- `npm run seed` — populate the DB with E2E test data for one tenant (re-runnable; resets that org's rows). Needs `SUPABASE_DB_URL` (see below).
+- `npm run seed:verify` — same, plus a per-table row-count + analytics-window summary
 
 Tests are Vitest, co-located as `src/**/*.test.ts`, excluded from the `dist/`
 build via `tsconfig`. No linter is configured.
 
-Migrations live in `migrations/NNN_*.sql` and are applied manually to Supabase in numeric order.
+This repo is the **single source of truth for database migrations and seed data.**
+Migrations live in `migrations/NNN_*.sql` and are applied manually to Supabase in
+numeric order. Seed data lives in `seed/seed.sql` (idempotent, one tenant) with a
+standalone `seed/verify.sql`; the runner is `scripts/seed.mjs`. The seed connects
+via `pg` using `SUPABASE_DB_URL` (Supabase transaction pooler, port 6543 — a direct
+Postgres connection, **not** PostgREST/supabase-js) so it can run the DELETE/INSERT
+seed as one transaction. `SUPABASE_DB_URL` is used **only** by the seed script,
+never at runtime, and is not required to boot the API. The seed lives **only** in
+this repo — the frontend has no seed files, scripts, or commands.
 
 ## Architecture
 
