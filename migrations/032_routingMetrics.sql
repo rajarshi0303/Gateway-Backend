@@ -8,11 +8,15 @@
 -- replace hand-curated catalog values with live latency and success rate:
 --   cheapest    → Live Pricing     (pricing.ts — unchanged)
 --   fastest     → Live Latency     (average_latency_ms; fallback: catalog.avgLatencyMs)
---   best_quality→ Quality × Live Success Rate
---   balanced    → Live Pricing + Live Latency + Quality Score + Live Success Rate
+--   best_quality→ Live Quality Score × Live Success Rate  (fallback: catalog.qualityScore)
+--   balanced    → Live Pricing + Live Latency + Live Quality Score + Live Success Rate
 --
 -- average_latency_ms is nullable: a model with zero successful requests in the
 -- window produces no avg (NULL) and the engine falls back to catalog.avgLatencyMs.
+--
+-- Migration 039 extends this table + refresh_routing_metrics with the live quality
+-- signal (average_confidence, evaluation_count, live_quality_score). This file's
+-- refresh_routing_metrics definition is superseded by 039's — apply both in order.
 -- =============================================================================
 
 create table if not exists public.routing_metrics (

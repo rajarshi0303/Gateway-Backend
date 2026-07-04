@@ -29,7 +29,7 @@ Reference for the Postgres (Supabase) schema, migration conventions, and indexes
 | `model_pricing` | 021 | per-token rates synced from LiteLLM registry | — |
 | `pricing_sync_logs` | 021 | audit log for each pricing sync run | — |
 | `cost_forecasts` | 027 | daily spend-forecast snapshot per org | cascade |
-| `routing_metrics` | 032 | live latency/success/availability per `(provider, model)` — global, not org-scoped | — |
+| `routing_metrics` | 032, 039 | live latency/success/availability + quality per `(provider, model)` — global, not org-scoped | — |
 | `org_budgets` | 024, 034 | per-org budget + anomaly-detection config (singleton) | PK |
 | `budget_periods` | 024, 027 | per-org per-month spend + alert dedup | cascade |
 | `budget_actions` | 024, 027, 034 | budget/forecast/anomaly audit trail | cascade |
@@ -60,16 +60,26 @@ source in [06-request-logs.md](06-request-logs.md).
 - 020 added `requested_model`, `routing_goal`, `routing_reason` (intelligent
   routing decisions; null on non-`auto` requests) — see [14-routing.md](14-routing.md).
 
-## `routing_metrics` (migration 032)
+## `routing_metrics` (migrations 032, 039)
 Live performance signals for the routing engine, aggregated from `request_logs`.
-**Global, not org-scoped** — latency/reliability are properties of the upstream
-provider/model, so one row serves all orgs. `unique (provider, model)` gives the
-sweep upsert semantics (one row per model, overwritten each run; `computed_at`
-shows freshness). Columns: `average_latency_ms int` (**nullable** — null when no
-`ok` rows in the window), `success_rate`/`error_rate`/`availability numeric(5,4)`
-(0–1; availability = fraction of UTC hours in the window with ≥1 successful
-request), `request_count int`, `window_hours int`, `computed_at timestamptz`. Read
-via `getRoutingMetrics()` (30s cache) and written by the sweep — see
+**Global, not org-scoped** — latency/reliability/quality are properties of the
+upstream provider/model, so one row serves all orgs. `unique (provider, model)`
+gives the sweep upsert semantics (one row per model, overwritten each run;
+`computed_at` shows freshness). Columns: `average_latency_ms int` (**nullable** —
+null when no `ok` rows in the window), `success_rate`/`error_rate`/`availability
+numeric(5,4)` (0–1; availability = fraction of UTC hours in the window with ≥1
+successful request), `request_count int`, `window_hours int`, `computed_at
+timestamptz`.
+
+Migration 039 adds the **live quality signal** (aggregated over the window's
+*evaluated* rows only — `request_logs.hallucination_confidence IS NOT NULL`):
+`average_confidence numeric(5,2)` (**nullable**), `evaluation_count int not null
+default 0`, `live_quality_score numeric(5,2)` (**nullable** — the engine's quality
+input, derived in `refresh_routing_metrics`; today = avg confidence),
+`quality_computed_at timestamptz` (**nullable** — set only when ≥1 row was
+evaluated). All defaulted/nullable, so existing rows stay valid with no backfill.
+
+Read via `getRoutingMetrics()` (30s cache) and written by the sweep — see
 [14-routing.md](14-routing.md).
 
 ## `model_pricing` (migration 021)
@@ -132,10 +142,12 @@ index would mostly store nulls.
 - `whatif_facets(p_org_id, p_from, p_to)` — STABLE, read-only. Distinct
   `(feature, models[])` pairs present in the window (migration 035), driving the
   What-If dropdowns.
-- `refresh_routing_metrics(p_window_hours int default 24)` — VOLATILE, migration
-  032. Single-pass aggregation of `request_logs` over the trailing window,
+- `refresh_routing_metrics(p_window_hours int default 24)` — VOLATILE, migrations
+  032 + 039. Single-pass aggregation of `request_logs` over the trailing window,
   upserted into `routing_metrics` (`on conflict (provider, model)`); returns the
-  number of rows upserted. Uses `date_trunc('hour', …)` + `FILTER (WHERE …)` +
+  number of rows upserted. Migration 039 re-creates it to also aggregate the live
+  quality signal (avg/count of `hallucination_confidence` over evaluated rows →
+  `live_quality_score`). Uses `date_trunc('hour', …)` + `FILTER (WHERE …)` +
   `ON CONFLICT`, which PostgREST can't express — invoked via `supabase.rpc`.
   See [14-routing.md](14-routing.md).
 

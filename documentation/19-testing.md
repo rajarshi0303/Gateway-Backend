@@ -126,6 +126,20 @@ The test suite is built **incrementally**.
   indirectly (RPC result mocked) — it can't run under Vitest without a DB; it's
   covered by the manual verification in [20-cost-anomaly.md](../documentation/20-cost-anomaly.md).
 
+- **Increment 15** — **live quality score** (extends `routing_metrics`;
+  `routing/engine.test.ts` + `services/routing-metrics.service.test.ts`): the
+  `metricsEntry` fixture gained the quality fields (defaulting to no live quality so
+  prior cases keep testing catalog fallback), and the service test asserts the new
+  `average_confidence`/`evaluation_count`/`live_quality_score` columns are selected
+  and mapped (numeric + null + count-defaults-0). Engine behavior cases:
+  `best_quality` prefers `live_quality_score` over catalog when
+  `evaluation_count >= ROUTING_QUALITY_MIN_EVAL_COUNT` (a low-catalog model wins) and
+  falls back to `catalog.qualityScore` below the threshold; `balanced` shifts its
+  winner when live quality diverges from catalog quality (two same-cost/latency/quality
+  variants where quality is the only non-uniform dimension). The SQL derivation in
+  `refresh_routing_metrics` (migration 039) is covered by the manual verification in
+  [14-routing.md](../documentation/14-routing.md).
+
 CI and the remaining surfaces are still deferred — see *Out of scope* below.
 
 ## Framework
@@ -335,7 +349,10 @@ the 20+ existing cases keep exercising catalog fallback) and adds a
 threshold and falls back to catalog below it (and on a null latency),
 `best_quality` scales by success rate and can flip the winner, `balanced` folds in
 the reliability dimension only when live data exists, and an empty Map proves the
-fail-open path uses catalog values without throwing.
+fail-open path uses catalog values without throwing. The **live quality**
+additions cover `best_quality`/`balanced` preferring `live_quality_score` over the
+catalog when `evaluation_count` meets `ROUTING_QUALITY_MIN_EVAL_COUNT`, and falling
+back to `catalog.qualityScore` below it.
 
 The service's own cache/sweep contract is covered separately in
 `services/routing-metrics.service.test.ts` (Supabase + env mocked): a Map keyed

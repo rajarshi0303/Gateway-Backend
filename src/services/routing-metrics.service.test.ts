@@ -49,6 +49,9 @@ const ROW_A = {
   error_rate: "0.0100",
   availability: "0.9500",
   request_count: 500,
+  average_confidence: "88.50",
+  evaluation_count: 42,
+  live_quality_score: "88.50",
 };
 
 const ROW_B = {
@@ -59,6 +62,10 @@ const ROW_B = {
   error_rate: "1.0000",
   availability: "0.0000",
   request_count: 120,
+  // No quality data yet — nothing evaluated in the window.
+  average_confidence: null,
+  evaluation_count: 0,
+  live_quality_score: null,
 };
 
 beforeEach(() => {
@@ -87,11 +94,17 @@ describe("getRoutingMetrics — cache", () => {
     expect(a?.errorRate).toBe(0.01);
     expect(a?.availability).toBe(0.95);
     expect(a?.requestCount).toBe(500);
+    expect(a?.averageConfidence).toBe(88.5);
+    expect(a?.evaluationCount).toBe(42);
+    expect(a?.liveQualityScore).toBe(88.5);
 
-    // ROW_B has null average_latency_ms.
+    // ROW_B has null average_latency_ms and no quality data.
     const b = map.get("anthropic:claude-haiku-4-5");
     expect(b?.averageLatencyMs).toBeNull();
     expect(b?.successRate).toBe(0);
+    expect(b?.averageConfidence).toBeNull();
+    expect(b?.evaluationCount).toBe(0);
+    expect(b?.liveQualityScore).toBeNull();
   });
 
   it("returns the cached Map on the second call without hitting the DB", async () => {

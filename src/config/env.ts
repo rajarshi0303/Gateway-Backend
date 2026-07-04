@@ -65,6 +65,10 @@ const envSchema = z.object({
   ROUTING_METRICS_WINDOW_HOURS: z.coerce.number().int().positive().default(24),
   ROUTING_METRICS_MIN_REQUEST_COUNT: z.coerce.number().int().positive().default(100),
   ROUTING_METRICS_CACHE_TTL_MS: z.coerce.number().int().positive().default(30_000),
+  // Minimum evaluated (quality-judged) samples before routing_metrics.live_quality_score
+  // overrides catalog.qualityScore. Gates on evaluation_count, not request_count —
+  // only a sampled fraction of requests get a quality verdict, so this is far lower.
+  ROUTING_QUALITY_MIN_EVAL_COUNT: z.coerce.number().int().positive().default(20),
 
   // Cost anomaly sweep (daily, in-process node-cron). Evaluates the previous complete
   // UTC day's spend against a trailing calendar-day baseline and flags spikes.

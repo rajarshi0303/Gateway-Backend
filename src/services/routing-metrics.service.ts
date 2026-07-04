@@ -25,6 +25,16 @@ export interface RoutingMetricsRow {
   errorRate: number;   // 0–1
   availability: number; // fraction of hours in window with >= 1 successful request
   requestCount: number;
+  // ── Live quality signal (see migration 039) ──────────────────────────────────
+  // null when no requests were evaluated for quality in the aggregation window.
+  averageConfidence: number | null;
+  // Count of evaluated (hallucination-judged) rows in the window. The engine gates
+  // on this before trusting liveQualityScore. 0 when nothing was evaluated.
+  evaluationCount: number;
+  // Derived live quality score (0–100, same scale as catalog.qualityScore). null
+  // when no evaluation data exists. The engine reads ONLY this — it stays unaware
+  // of how the score is derived (today: hallucination confidence).
+  liveQualityScore: number | null;
 }
 
 // Keyed by `${provider}:${model}` for O(1) engine lookups.
@@ -57,7 +67,7 @@ export async function getRoutingMetrics(): Promise<RoutingMetricsMap> {
     const { data, error } = await supabase
       .from("routing_metrics")
       .select(
-        "provider, model, average_latency_ms, success_rate, error_rate, availability, request_count",
+        "provider, model, average_latency_ms, success_rate, error_rate, availability, request_count, average_confidence, evaluation_count, live_quality_score",
       );
 
     if (error) {
@@ -79,6 +89,11 @@ export async function getRoutingMetrics(): Promise<RoutingMetricsMap> {
         errorRate: Number(row.error_rate),
         availability: Number(row.availability),
         requestCount: row.request_count,
+        averageConfidence:
+          row.average_confidence != null ? Number(row.average_confidence) : null,
+        evaluationCount: row.evaluation_count ?? 0,
+        liveQualityScore:
+          row.live_quality_score != null ? Number(row.live_quality_score) : null,
       });
     }
 

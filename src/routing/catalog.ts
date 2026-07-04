@@ -54,7 +54,9 @@ export interface CatalogEntry {
   model: string;
   // Representative steady-state latency in ms (relative ranking only).
   avgLatencyMs: number;
-  // Hand-curated quality rank, 0–100 (relative ranking only).
+  // Hand-curated quality rank, 0–100 (relative ranking only). Now the FALLBACK:
+  // the engine prefers routing_metrics.live_quality_score (derived from production
+  // quality signals) when a model has enough evaluated traffic — see engine.ts.
   qualityScore: number;
   contextWindow: number;
   capabilities: ModelCapabilities;
