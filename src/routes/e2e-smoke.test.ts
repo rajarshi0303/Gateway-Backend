@@ -648,6 +648,39 @@ describe("E2E smoke — /v1/responses route", () => {
   });
 });
 
+// ── 23. Response Score wiring ───────────────────────────────────────────────
+// The scoring math lives in src/scoring/response-score.ts (unit-tested there);
+// here we verify the route flags the terminal row so logRequest scores it — only
+// on a delivered response, never on an errored one.
+describe("E2E smoke — Response Score", () => {
+  it("flags a delivered non-streaming response for scoring (scoreResponse: true)", async () => {
+    mockedFetch.mockResolvedValue(openAICompletion());
+
+    await post({ model: "gpt-4o", messages: [{ role: "user", content: "hi" }] });
+
+    expect(mockedLog).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "ok", scoreResponse: true }),
+    );
+  });
+
+  it("does not flag an errored response for scoring", async () => {
+    mockedFetch.mockResolvedValue(
+      new Response(JSON.stringify({ error: { message: "Invalid API key" } }), {
+        status: 401,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+
+    await post({ model: "gpt-4o", messages: [{ role: "user", content: "hi" }] });
+
+    const errorEntry = mockedLog.mock.calls
+      .map((c) => c[0])
+      .find((e) => e.status === "error");
+    expect(errorEntry).toBeDefined();
+    expect(errorEntry?.scoreResponse).not.toBe(true);
+  });
+});
+
 // ── 21-22. GET /v1/models passthrough ───────────────────────────────────────
 describe("E2E smoke — /v1/models route", () => {
   it("forwards the upstream model list verbatim with a gateway request id", async () => {

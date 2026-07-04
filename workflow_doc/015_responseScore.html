@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Response Score — AI Gateway Documentation</title>
+  <style>
+    :root {
+      --bg: #0f1419; --surface: #1a2332; --surface2: #243044;
+      --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff;
+      --accent2: #3fb950; --border: #30363d; --code-bg: #161b22;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.65; font-size: 16px;
+    }
+    header {
+      background: linear-gradient(135deg, #1a2332 0%, #0d1117 100%);
+      border-bottom: 1px solid var(--border); padding: 2.5rem 2rem; text-align: center;
+    }
+    header h1 {
+      margin: 0 0 0.5rem; font-size: 2rem; font-weight: 700;
+      background: linear-gradient(90deg, var(--accent), var(--accent2));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+    }
+    header p { margin: 0; color: var(--muted); max-width: 720px; margin-inline: auto; }
+    .sticky-nav {
+      position: sticky; top: 0; z-index: 100; background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+    nav.doc-nav {
+      background: var(--surface2); border-bottom: 1px solid var(--border);
+      padding: 0.55rem 1.25rem; display: flex; flex-wrap: wrap; gap: 0.35rem 0.5rem;
+      justify-content: center; align-items: center;
+    }
+    nav.doc-nav .doc-nav-label {
+      font-size: 0.7rem; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.08em; color: var(--muted); margin-right: 0.15rem;
+    }
+    nav.doc-nav a {
+      color: var(--muted); text-decoration: none; font-size: 0.76rem; font-weight: 500;
+      padding: 0.22rem 0.5rem; border-radius: 6px; border: 1px solid transparent; white-space: nowrap;
+    }
+    nav.doc-nav a:hover { color: var(--accent); background: var(--surface); border-color: var(--border); }
+    nav.doc-nav a[aria-current="page"] {
+      color: var(--text); background: var(--surface); border-color: var(--accent); font-weight: 600;
+    }
+    nav.page-toc {
+      padding: 0.65rem 1.25rem; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; justify-content: center;
+    }
+    nav.page-toc a { color: var(--accent); text-decoration: none; font-size: 0.86rem; font-weight: 500; }
+    nav.page-toc a:hover { text-decoration: underline; }
+    main { max-width: 820px; margin: 0 auto; padding: 2rem 1.5rem 4rem; }
+    section { margin-bottom: 3rem; }
+    h2 {
+      font-size: 1.55rem; margin: 0 0 1rem; padding-bottom: 0.5rem;
+      border-bottom: 2px solid var(--accent);
+    }
+    h3 {
+      font-size: 1.1rem; margin: 2rem 0 0.6rem; color: var(--accent);
+    }
+    p { margin: 0.75rem 0; }
+    ul, ol { margin: 0.75rem 0; padding-left: 1.4rem; }
+    li { margin: 0.35rem 0; }
+    .summary {
+      background: var(--surface); border: 1px solid var(--accent2);
+      border-radius: 10px; padding: 1.25rem 1.5rem; margin: 1.5rem 0;
+      font-size: 1.05rem; line-height: 1.6;
+    }
+    .summary strong { color: var(--accent2); }
+    .flow, pre.flow {
+      background: var(--code-bg); border: 1px solid var(--border);
+      border-radius: 8px; padding: 1.1rem 1.25rem; overflow-x: auto;
+      font-family: "SF Mono", Consolas, monospace; font-size: 0.82rem;
+      line-height: 1.45; color: #c9d1d9; margin: 1rem 0; white-space: pre;
+    }
+    code {
+      font-family: "SF Mono", Consolas, monospace; font-size: 0.88em;
+      background: var(--code-bg); padding: 0.12em 0.35em; border-radius: 4px; color: #79c0ff;
+    }
+    .callout {
+      background: var(--surface); border-left: 4px solid var(--accent2);
+      padding: 0.85rem 1.15rem; margin: 1rem 0; border-radius: 0 8px 8px 0;
+      font-size: 0.93rem;
+    }
+    .callout-warn {
+      background: var(--surface); border-left: 4px solid #d29922;
+      padding: 0.85rem 1.15rem; margin: 1rem 0; border-radius: 0 8px 8px 0;
+      font-size: 0.93rem;
+    }
+    table {
+      width: 100%; border-collapse: collapse; margin: 1rem 0;
+      font-size: 0.92rem;
+    }
+    th, td {
+      border: 1px solid var(--border); padding: 0.65rem 0.85rem;
+      text-align: left; vertical-align: top;
+    }
+    th { background: var(--surface2); color: var(--accent); }
+    tr:nth-child(even) td { background: rgba(255,255,255,0.02); }
+    footer {
+      text-align: center; padding: 2rem; color: var(--muted);
+      font-size: 0.85rem; border-top: 1px solid var(--border);
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>Response Score</h1>
+  <p>A per-response 0–100 quality score for a single delivered chat completion — blending reliability, latency, and trustworthiness into one at-a-glance number, with zero gateway latency.</p>
+</header>
+
+<div class="sticky-nav">
+  <nav class="doc-nav" aria-label="Workflow documentation">
+    <span class="doc-nav-label">Docs</span>
+    <a href="001_backendFeatures.html">Features</a>
+    <a href="002_gatewayFlow.html">Gateway Flow</a>
+    <a href="003_guardrailsEngine.html">Guardrails</a>
+    <a href="004_intelligentRouting.html">Routing</a>
+    <a href="005_reliabilityEngine.html">Reliability</a>
+    <a href="006_costCalculation.html">Cost Calc</a>
+    <a href="008_costGovernance.html">Cost Gov</a>
+    <a href="009_costForecast.html">Forecast</a>
+    <a href="010_pricingSyncSystem.html">Pricing Sync</a>
+    <a href="011_responsesApi.html">Responses API</a>
+    <a href="012_monitorRuntimeLogging.html">Monitor Runtime Logging</a>
+    <a href="013_routingCatalog.html">Routing Catalog</a>
+    <a href="014_costAnomalyDetection.html">Anomaly Detection</a>
+    <a href="015_responseScore.html" aria-current="page">Response Score</a>
+    <a href="016_orgQualityScore.html">AI Quality Score</a>
+  </nav>
+  <nav class="page-toc" aria-label="Page contents">
+    <a href="#overview">Overview</a>
+    <a href="#why">Why It Exists</a>
+    <a href="#signals">The Signals</a>
+    <a href="#math">The Math</a>
+    <a href="#write">Write Model</a>
+    <a href="#extensibility">Extensibility</a>
+    <a href="#summary">Summary</a>
+  </nav>
+</div>
+
+<main>
+
+<section id="overview">
+  <h2>Overview</h2>
+  <p>Response Score answers one question per request: <em>"How good was this single AI response?"</em> It combines the quality signals the gateway already records into a single <strong>0–100 number</strong> (HIGH = better), shown on the request row.</p>
+  <div class="summary">
+    <p><strong>Response Score:</strong> per <em>single response</em> — reliability + latency + trustworthiness, on <code>request_logs</code>.</p>
+    <p><strong>Live Quality Score:</strong> per <em>(provider, model)</em> 24h <em>aggregate</em> on <code>routing_metrics</code>, consumed by the routing engine.</p>
+  </div>
+  <p>They're complementary — different granularity, different consumer. Response Score is the natural future feeder into the <a href="004_intelligentRouting.html" style="color:var(--accent)">Live Quality Score</a> derivation seam, but that wiring isn't built yet.</p>
+</section>
+
+<section id="why">
+  <h2>Why This Feature Exists</h2>
+  <p>Trust, latency, and reliability are each visible on their own, but a user scanning a list of requests has no single "was this a good response?" signal. Response Score rolls the existing per-request signals into one comparable number — no new external calls, no extra latency, and it's computed from data already on the row.</p>
+  <table>
+    <tr><th>Property</th><th>Response Score</th></tr>
+    <tr><td>Granularity</td><td>One delivered chat response</td></tr>
+    <tr><td>When computed</td><td>Base on the terminal log insert; enriched by the async hallucination job</td></tr>
+    <tr><td>Request latency</td><td><strong>Zero</strong> — a pure in-memory function on data in hand</td></tr>
+    <tr><td>Cost</td><td><strong>$0</strong> — deterministic, no LLM call</td></tr>
+    <tr><td>Enablement</td><td>Always on, no per-org config</td></tr>
+    <tr><td>Scope (V1)</td><td>Chat completions only (mirrors Hallucination Detection)</td></tr>
+  </table>
+</section>
+
+<section id="signals">
+  <h2>The Signals (V1)</h2>
+  <p>Three components, each 0–100, blended by weight and <strong>re-normalized over only the components present</strong> — so a signal that wasn't measured never lowers the score.</p>
+  <table>
+    <tr><th>Component</th><th>Source</th><th>Weight</th></tr>
+    <tr><td>Reliability</td><td><code>status</code> + <code>retry_count</code></td><td>0.45</td></tr>
+    <tr><td>Latency</td><td><code>latency_ms</code> vs a fixed band</td><td>0.20</td></tr>
+    <tr><td>Trustworthiness</td><td><code>hallucination_confidence</code> — only when sampled + judged</td><td>0.35</td></tr>
+  </table>
+  <div class="callout">
+    <strong>Guardrails are deferred to V2.</strong> A guardrail <em>block</em> never produces a <code>request_logs</code> row, and the softer detect/mask/warn actions add the most plumbing for the least signal.
+  </div>
+</section>
+
+<section id="math">
+  <h2>The Math</h2>
+  <pre class="flow">final = round( Σ(componentᵢ · weightᵢ) / Σ(weightᵢ present) )
+
+Reliability   ok → 100, −20 per retry, floor 40;  error → 0
+Latency       ≤ 2s → 100;  ≥ 60s → 40;  linear between
+Trustworthiness  hallucination confidence, clamped 0–100</pre>
+  <p>Example — a fast, first-try, delivered response with a trustworthiness verdict of 90:</p>
+  <pre class="flow">(100·0.45 + 100·0.20 + 90·0.35) / 1.0 = 96.5 → 97</pre>
+  <p>Same request <em>without</em> a trustworthiness verdict re-normalizes over the two present weights and still scores 100 — the missing signal isn't zero-filled.</p>
+  <div class="callout">
+    <strong>One pure function.</strong> The math lives in <code>src/scoring/response-score.ts</code> — no I/O, same spirit as the guardrails/routing engines. Weights and bands are named constants; <code>SCORE_VERSION</code> is stamped into every stored breakdown.
+  </div>
+</section>
+
+<section id="write">
+  <h2>Write Model — Two Sites, No New Background Task</h2>
+  <pre class="flow">Terminal SUCCESS (chat route)
+  │
+  ├─ logRequestInBackground({ …, scoreResponse: true })
+  │     └─ logRequest(): computeResponseScore(reliability + latency)
+  │           → INSERT row WITH response_score + breakdown        ← base, always
+  │
+  └─ if hallucination sampled: evaluateHallucinationInBackground({ …, scoreInput })
+        └─ judge (seconds later) → verdict
+              → computeResponseScore(… + confidence)
+              → UPDATE row SET hallucination_*, response_score     ← enriched</pre>
+  <p>The <strong>base score</strong> is written on the same INSERT that creates the row — so it never races the row's own creation. For sampled requests the async hallucination job <strong>re-writes</strong> the score with trustworthiness folded in, in the same UPDATE that stores the verdict (no extra query). Unsampled requests keep the base score; a judge that fails open leaves it untouched.</p>
+  <div class="callout-warn">
+    <strong>Only delivered responses are scored.</strong> Intermediate failover, preflight, budget-block, upstream-error, client-disconnect, and pre-existing rows stay <code>NULL</code> — read as "not scored".
+  </div>
+
+  <h3>Where it's stored</h3>
+  <table>
+    <tr><th>Column (migration 040)</th><th>Meaning</th></tr>
+    <tr><td><code>response_score</code></td><td>0–100 smallint, HIGH = better; NULL until scored</td></tr>
+    <tr><td><code>response_score_breakdown</code></td><td>jsonb: version, score, components, coverage, raw inputs</td></tr>
+    <tr><td><code>response_scored_at</code></td><td>when the score was last written</td></tr>
+  </table>
+  <p>The dashboard reads these columns directly on request-detail rows — no read endpoint, no <code>analytics_overview</code> change. <code>coverage</code> lets the UI say <em>"scored on reliability + latency"</em> vs all three.</p>
+</section>
+
+<section id="extensibility">
+  <h2>Extensibility</h2>
+  <p>New signals — Guardrails, Groundedness, Citation Verification, Cross-Model Verification, Human/AI evals — are added as new components + weights in the one pure function. Bump <code>SCORE_VERSION</code>; stored breakdowns carry the version and raw inputs so old scores stay interpretable. No schema change needed.</p>
+</section>
+
+<section id="summary">
+  <h2>Summary</h2>
+  <pre class="flow">AI Response  →  request_logs (base score on insert)  →  hallucination job (enriched)  →  Dashboard badge
+
+Response Score  =  "How good was this one response?"   (per response, $0, zero latency)
+Live Quality    =  "Which model is most trustworthy?"   (per model, 24h aggregate, routing)</pre>
+  <div class="summary">
+    <p>Response Score is a <strong>deterministic weighted blend</strong> of signals the gateway already records — reliability, latency, and trustworthiness — re-normalized over what's present. The base score rides the terminal insert; trustworthiness is folded in by the existing async hallucination UPDATE. Always on, backward compatible, fail-open, and off the request path.</p>
+  </div>
+  <p>Related: <a href="002_gatewayFlow.html" style="color:var(--accent)">Gateway Flow</a> · <a href="004_intelligentRouting.html" style="color:var(--accent)">Intelligent Routing</a> · <code>documentation/23-response-score.md</code></p>
+</section>
+
+</main>
+
+<footer>
+  AI Gateway — Response Score &nbsp;·&nbsp;
+  <a href="002_gatewayFlow.html" style="color:var(--accent)">Gateway Flow</a>
+</footer>
+
+</body>
+</html>

@@ -308,6 +308,24 @@ function liveFor(entry: CatalogEntry, metrics: RoutingMetricsMap): RoutingMetric
   return row && row.requestCount >= env.ROUTING_METRICS_MIN_REQUEST_COUNT ? row : null;
 }
 
+// Returns the live quality score for a catalog entry only when enough evaluated
+// samples exist (evaluation_count >= ROUTING_QUALITY_MIN_EVAL_COUNT). Gated
+// separately from liveFor(): quality is a sampled signal (only a fraction of
+// requests get a verdict), so it needs a lower, independent threshold than the
+// request-count gate used for latency/reliability. Returns null when there's no
+// data or it's insufficient — the caller falls back to catalog.qualityScore.
+//
+// The engine consumes ONLY this score and stays unaware of how it's derived
+// (today: hallucination confidence; see routing_metrics migration 039).
+function liveQualityFor(entry: CatalogEntry, metrics: RoutingMetricsMap): number | null {
+  const row = metrics.get(`${entry.provider}:${entry.model}`);
+  return row &&
+    row.liveQualityScore != null &&
+    row.evaluationCount >= env.ROUTING_QUALITY_MIN_EVAL_COUNT
+    ? row.liveQualityScore
+    : null;
+}
+
 // Rank candidates by the goal and return the winner. `candidates` is always
 // non-empty (the catalog is non-empty and the fallback path keeps it so).
 function pickByGoal(
@@ -359,37 +377,48 @@ function pickByGoal(
       return decide(best, "fastest", `lowest latency at ~${latMs}ms`);
     }
     case "best_quality": {
-      // Effective quality = qualityScore × successRate when live data is available.
-      // A high-quality model that is frequently failing ranks lower than a slightly
-      // lower-quality model that is reliably serving requests.
+      // Effective quality = (live_quality_score ?? catalog.qualityScore) × successRate
+      // when live reliability data is available. The quality base prefers the live
+      // score (derived from real production traffic) and falls back to the catalog
+      // value below the evaluation-sample threshold. The live success-rate multiplier
+      // still applies so a high-quality model that is frequently failing ranks lower
+      // than a slightly lower-quality model that is reliably serving requests.
       const best = candidates.reduce((a, b) => {
         const liveA = liveFor(a, metrics);
         const liveB = liveFor(b, metrics);
-        const effA = liveA != null ? a.qualityScore * liveA.successRate : a.qualityScore;
-        const effB = liveB != null ? b.qualityScore * liveB.successRate : b.qualityScore;
+        const baseA = liveQualityFor(a, metrics) ?? a.qualityScore;
+        const baseB = liveQualityFor(b, metrics) ?? b.qualityScore;
+        const effA = liveA != null ? baseA * liveA.successRate : baseA;
+        const effB = liveB != null ? baseB * liveB.successRate : baseB;
         return effB > effA ? b : a;
       });
       const live = liveFor(best, metrics);
+      const liveQuality = liveQualityFor(best, metrics);
+      const quality = liveQuality ?? best.qualityScore;
       log.info("routing", "Goal pick: best_quality", {
         provider: best.provider,
         model: best.model,
-        qualityScore: best.qualityScore,
+        qualityScore: quality,
+        qualitySource: liveQuality != null ? "live" : "catalog",
         successRate: live?.successRate ?? null,
         source: live != null ? "live" : "catalog",
         scored: candidates.length,
       });
-      return decide(best, "best_quality", `highest quality score (${best.qualityScore})`);
+      return decide(best, "best_quality", `highest quality score (${quality})`);
     }
     case "balanced":
     default: {
-      // Live Pricing + Live Latency + Manual Quality Score + Live Success Rate.
+      // Live Pricing + Live Latency + Live Quality Score + Live Success Rate.
       const best = pickBalanced(candidates, metrics, log);
       const live = liveFor(best, metrics);
       const latMs = live?.averageLatencyMs ?? best.avgLatencyMs;
+      const liveQuality = liveQualityFor(best, metrics);
+      const quality = liveQuality ?? best.qualityScore;
       log.info("routing", "Goal pick: balanced", {
         provider: best.provider,
         model: best.model,
-        qualityScore: best.qualityScore,
+        qualityScore: quality,
+        qualitySource: liveQuality != null ? "live" : "catalog",
         avgLatencyMs: latMs,
         successRate: live?.successRate ?? null,
         systemDefault: isDefault,
@@ -397,7 +426,7 @@ function pickByGoal(
       return decide(
         best,
         "balanced",
-        `${reasonPrefix}best cost/speed/quality tradeoff (quality ${best.qualityScore}, ~${latMs}ms)`,
+        `${reasonPrefix}best cost/speed/quality tradeoff (quality ${quality}, ~${latMs}ms)`,
       );
     }
   }
@@ -420,16 +449,17 @@ function withCost(
 //
 // When live metrics are available for at least one candidate:
 //   4-way blend: (cost + latency + quality + reliability) / 4
-//   - Live Pricing    from src/lib/pricing.ts (already live, unchanged)
-//   - Live Latency    from routing_metrics.average_latency_ms (fallback: catalog)
-//   - Quality Score   from catalog.qualityScore (hand-curated)
+//   - Live Pricing      from src/lib/pricing.ts (already live, unchanged)
+//   - Live Latency      from routing_metrics.average_latency_ms (fallback: catalog)
+//   - Live Quality Score from routing_metrics.live_quality_score (fallback: catalog.qualityScore)
 //   - Live Success Rate from routing_metrics.success_rate
 //
 // When no candidate meets the minimum request count threshold:
 //   3-way blend: (cost + latency + quality) / 3  ← existing behavior, backward compat
 //
-// Models without live data assume successRate = 1.0 (neutral — not penalized for
-// being new or low-traffic).
+// Quality prefers the live score (gated by evaluation_count) and falls back to the
+// catalog value per-candidate. Models without live data assume successRate = 1.0
+// (neutral — not penalized for being new or low-traffic).
 //
 // Candidates without a price are excluded (balanced weighs cost); if that leaves
 // nothing, fall back to the highest-quality candidate.
@@ -453,6 +483,9 @@ function pickBalanced(
       entry,
       cost,
       latency: live?.averageLatencyMs ?? entry.avgLatencyMs,
+      // Live quality score when above the evaluation-sample threshold, else the
+      // hand-curated catalog value (per-candidate fallback).
+      quality: liveQualityFor(entry, metrics) ?? entry.qualityScore,
       // null = below threshold; 1.0 neutral assumption applied during scoring.
       successRate: live?.successRate ?? null,
     };
@@ -463,7 +496,7 @@ function pickBalanced(
 
   const costs = resolved.map((c) => c.cost);
   const latencies = resolved.map((c) => c.latency);
-  const qualities = resolved.map((c) => c.entry.qualityScore);
+  const qualities = resolved.map((c) => c.quality);
 
   const minCost = Math.min(...costs);   const maxCost = Math.max(...costs);
   const minLat  = Math.min(...latencies); const maxLat  = Math.max(...latencies);
@@ -482,10 +515,10 @@ function pickBalanced(
 
   let best = resolved[0].entry;
   let bestScore = -Infinity;
-  for (const { entry, cost, latency, successRate } of resolved) {
+  for (const { entry, cost, latency, quality, successRate } of resolved) {
     const costScore = 1 - norm(cost, minCost, maxCost);      // cheaper is better
     const latScore  = 1 - norm(latency, minLat, maxLat);     // faster is better
-    const qualScore = norm(entry.qualityScore, minQual, maxQual); // higher is better
+    const qualScore = norm(quality, minQual, maxQual);       // higher is better
 
     let score: number;
     if (hasLive) {

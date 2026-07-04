@@ -58,11 +58,19 @@ bounded, drained on shutdown — see [05-reliability.md](05-reliability.md)).
 | `hallucination_risk` | `low` / `medium` / `high` (inverse of confidence) | sampled + evaluated requests |
 | `hallucination_explanation` | short judge rationale | sampled + evaluated requests |
 | `hallucination_evaluated_at` | when the verdict was written (async, post-response) | sampled + evaluated requests |
+| `response_score` | per-response 0–100 quality score, HIGH = better ([23](23-response-score.md)) | delivered chat responses |
+| `response_score_breakdown` | jsonb: component sub-scores + weights + coverage + raw inputs + version | delivered chat responses |
+| `response_scored_at` | when the score was last written | delivered chat responses |
 
 > Hallucination columns (migration 037) are written by a **background** job
 > *after* the response is returned — an `UPDATE` keyed on `gateway_request_id`.
 > All null unless the org enabled detection and the request was sampled and
 > successfully judged. See [22-hallucination.md](22-hallucination.md).
+
+> Response Score columns (migration 040) are written on the terminal **insert**
+> for a delivered chat response (base: reliability + latency), then re-written by
+> the async hallucination job with trustworthiness folded in for sampled requests.
+> All null on errored/blocked/unscored rows. See [23-response-score.md](23-response-score.md).
 
 > Routing columns (migration 020) capture intelligent-routing decisions
 > ([14-routing.md](14-routing.md)). The **resolved** provider/model live in the

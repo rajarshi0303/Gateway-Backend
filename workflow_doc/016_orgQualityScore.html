@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Organization AI Quality Score — AI Gateway Documentation</title>
+  <style>
+    :root {
+      --bg: #0f1419; --surface: #1a2332; --surface2: #243044;
+      --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff;
+      --accent2: #3fb950; --border: #30363d; --code-bg: #161b22;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.65; font-size: 16px;
+    }
+    header {
+      background: linear-gradient(135deg, #1a2332 0%, #0d1117 100%);
+      border-bottom: 1px solid var(--border); padding: 2.5rem 2rem; text-align: center;
+    }
+    header h1 {
+      margin: 0 0 0.5rem; font-size: 2rem; font-weight: 700;
+      background: linear-gradient(90deg, var(--accent), var(--accent2));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+    }
+    header p { margin: 0; color: var(--muted); max-width: 720px; margin-inline: auto; }
+    .sticky-nav {
+      position: sticky; top: 0; z-index: 100; background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+    nav.doc-nav {
+      background: var(--surface2); border-bottom: 1px solid var(--border);
+      padding: 0.55rem 1.25rem; display: flex; flex-wrap: wrap; gap: 0.35rem 0.5rem;
+      justify-content: center; align-items: center;
+    }
+    nav.doc-nav .doc-nav-label {
+      font-size: 0.7rem; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.08em; color: var(--muted); margin-right: 0.15rem;
+    }
+    nav.doc-nav a {
+      color: var(--muted); text-decoration: none; font-size: 0.76rem; font-weight: 500;
+      padding: 0.22rem 0.5rem; border-radius: 6px; border: 1px solid transparent; white-space: nowrap;
+    }
+    nav.doc-nav a:hover { color: var(--accent); background: var(--surface); border-color: var(--border); }
+    nav.doc-nav a[aria-current="page"] {
+      color: var(--text); background: var(--surface); border-color: var(--accent); font-weight: 600;
+    }
+    nav.page-toc {
+      padding: 0.65rem 1.25rem; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; justify-content: center;
+    }
+    nav.page-toc a { color: var(--accent); text-decoration: none; font-size: 0.86rem; font-weight: 500; }
+    nav.page-toc a:hover { text-decoration: underline; }
+    main { max-width: 820px; margin: 0 auto; padding: 2rem 1.5rem 4rem; }
+    section { margin-bottom: 3rem; }
+    h2 {
+      font-size: 1.55rem; margin: 0 0 1rem; padding-bottom: 0.5rem;
+      border-bottom: 2px solid var(--accent);
+    }
+    h3 {
+      font-size: 1.1rem; margin: 2rem 0 0.6rem; color: var(--accent);
+    }
+    p { margin: 0.75rem 0; }
+    ul, ol { margin: 0.75rem 0; padding-left: 1.4rem; }
+    li { margin: 0.35rem 0; }
+    .summary {
+      background: var(--surface); border: 1px solid var(--accent2);
+      border-radius: 10px; padding: 1.25rem 1.5rem; margin: 1.5rem 0;
+      font-size: 1.05rem; line-height: 1.6;
+    }
+    .summary strong { color: var(--accent2); }
+    .flow, pre.flow {
+      background: var(--code-bg); border: 1px solid var(--border);
+      border-radius: 8px; padding: 1.1rem 1.25rem; overflow-x: auto;
+      font-family: "SF Mono", Consolas, monospace; font-size: 0.82rem;
+      line-height: 1.45; color: #c9d1d9; margin: 1rem 0; white-space: pre;
+    }
+    code {
+      font-family: "SF Mono", Consolas, monospace; font-size: 0.88em;
+      background: var(--code-bg); padding: 0.12em 0.35em; border-radius: 4px; color: #79c0ff;
+    }
+    .callout {
+      background: var(--surface); border-left: 4px solid var(--accent2);
+      padding: 0.85rem 1.15rem; margin: 1rem 0; border-radius: 0 8px 8px 0;
+      font-size: 0.93rem;
+    }
+    .callout-warn {
+      background: var(--surface); border-left: 4px solid #d29922;
+      padding: 0.85rem 1.15rem; margin: 1rem 0; border-radius: 0 8px 8px 0;
+      font-size: 0.93rem;
+    }
+    table {
+      width: 100%; border-collapse: collapse; margin: 1rem 0;
+      font-size: 0.92rem;
+    }
+    th, td {
+      border: 1px solid var(--border); padding: 0.65rem 0.85rem;
+      text-align: left; vertical-align: top;
+    }
+    th { background: var(--surface2); color: var(--accent); }
+    tr:nth-child(even) td { background: rgba(255,255,255,0.02); }
+    footer {
+      text-align: center; padding: 2rem; color: var(--muted);
+      font-size: 0.85rem; border-top: 1px solid var(--border);
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>Organization AI Quality Score</h1>
+  <p>The dashboard's primary AI-quality KPI: an org-scoped 0–100 rollup of the existing Response Score, with drilldowns by model, provider, and feature-tag, and Today / 7-Day / 30-Day trend.</p>
+</header>
+
+<div class="sticky-nav">
+  <nav class="doc-nav" aria-label="Workflow documentation">
+    <span class="doc-nav-label">Docs</span>
+    <a href="001_backendFeatures.html">Features</a>
+    <a href="002_gatewayFlow.html">Gateway Flow</a>
+    <a href="003_guardrailsEngine.html">Guardrails</a>
+    <a href="004_intelligentRouting.html">Routing</a>
+    <a href="005_reliabilityEngine.html">Reliability</a>
+    <a href="006_costCalculation.html">Cost Calc</a>
+    <a href="008_costGovernance.html">Cost Gov</a>
+    <a href="009_costForecast.html">Forecast</a>
+    <a href="010_pricingSyncSystem.html">Pricing Sync</a>
+    <a href="011_responsesApi.html">Responses API</a>
+    <a href="012_monitorRuntimeLogging.html">Monitor Runtime Logging</a>
+    <a href="013_routingCatalog.html">Routing Catalog</a>
+    <a href="014_costAnomalyDetection.html">Anomaly Detection</a>
+    <a href="015_responseScore.html">Response Score</a>
+    <a href="016_orgQualityScore.html" aria-current="page">AI Quality Score</a>
+  </nav>
+  <nav class="page-toc" aria-label="Page contents">
+    <a href="#overview">Overview</a>
+    <a href="#why">Why It Exists</a>
+    <a href="#dimensions">Dimensions &amp; Windows</a>
+    <a href="#aggregation">Aggregation</a>
+    <a href="#sweep">Sweep &amp; Read Path</a>
+    <a href="#gating">Sample-Size Gating</a>
+    <a href="#summary">Summary</a>
+  </nav>
+</div>
+
+<main>
+
+<section id="overview">
+  <h2>Overview</h2>
+  <p>Organization AI Quality Score answers one question at a glance: <em>"How good has this org's AI traffic been, overall?"</em> It rolls the existing per-response <a href="015_responseScore.html" style="color:var(--accent)">Response Score</a> up into a single <strong>0–100 number per org</strong>, with drilldowns by model, provider, and feature-tag.</p>
+  <div class="summary">
+    <p><strong>Response Score:</strong> per <em>single response</em> — the raw signal, unchanged by this feature.</p>
+    <p><strong>Organization AI Quality Score:</strong> per <em>org</em> (and per model / provider / feature), a <em>rollup</em> of Response Score over Today / 7d / 30d windows — the dashboard's headline KPI.</p>
+  </div>
+  <p>Not to be confused with <a href="004_intelligentRouting.html" style="color:var(--accent)">Live Quality Score</a> (<code>routing_metrics</code>) — that's a global, non-org-scoped signal derived from hallucination confidence, feeding the routing engine. This feature is org-scoped, derived from Response Score, and feeds the dashboard.</p>
+</section>
+
+<section id="why">
+  <h2>Why This Feature Exists</h2>
+  <p>Response Score is powerful per-row, but nobody can eyeball thousands of rows to answer "is our AI quality trending up or down this month?" This feature aggregates the signal that already exists — no new evaluation, no new cost, zero request-path impact — into the one number a dashboard needs.</p>
+  <table>
+    <tr><th>Property</th><th>Organization AI Quality Score</th></tr>
+    <tr><td>Granularity</td><td>Org, model, provider, feature-tag — each with Today/7d/30d</td></tr>
+    <tr><td>When computed</td><td>Once daily, by a background cron sweep</td></tr>
+    <tr><td>Request latency</td><td><strong>Zero</strong> — nothing in this feature runs on the request path</td></tr>
+    <tr><td>Cost</td><td><strong>$0</strong> — reuses the existing Response Score column, no new LLM calls</td></tr>
+    <tr><td>Enablement</td><td><code>ORG_QUALITY_SWEEP_ENABLED</code> (default off, single instance only)</td></tr>
+  </table>
+</section>
+
+<section id="dimensions">
+  <h2>Dimensions &amp; Windows</h2>
+  <p>One table, <code>org_quality_scores</code>, keyed by <code>(clerk_org_id, dimension_type, dimension_value, window_days)</code>:</p>
+  <table>
+    <tr><th>Dimension</th><th>dimension_value</th></tr>
+    <tr><td><code>org</code></td><td>— (empty sentinel; the org-level row)</td></tr>
+    <tr><td><code>model</code></td><td>e.g. <code>gpt-4o</code></td></tr>
+    <tr><td><code>provider</code></td><td>e.g. <code>openai</code></td></tr>
+    <tr><td><code>feature</code></td><td>e.g. <code>chat-support</code> (from <code>metadata.feature</code>)</td></tr>
+  </table>
+  <p>Three window widths, refreshed in place every sweep — not a growing history table, since the requirement is "current period vs. the immediately preceding period of equal length," not a full time series:</p>
+  <pre class="flow">window_days = 1   → Today       (rolling trailing 24h, not calendar day)
+window_days = 7   → Last 7 Days
+window_days = 30  → Last 30 Days</pre>
+  <div class="callout-warn">
+    <strong>"Today" is a rolling 24h, not UTC-calendar-day-so-far.</strong> This keeps all three windows consistently "trailing N days from now" so Today never reads as a near-empty partial day right after UTC midnight — a deliberate difference from Cost Anomaly Detection's "complete previous UTC day" convention.
+  </div>
+</section>
+
+<section id="aggregation">
+  <h2>Aggregation — One Pass, Four Dimensions, Two Periods</h2>
+  <p><code>refresh_org_quality_scores(p_window_days)</code> aggregates <strong>every org, model, provider, and feature at once</strong> via a single <code>GROUPING SETS</code> query over <code>request_logs</code> — mirroring how <code>refresh_routing_metrics</code> computes every <em>(provider, model)</em> pair in one pass.</p>
+  <pre class="flow">GROUP BY GROUPING SETS (
+  (clerk_org_id),
+  (clerk_org_id, model),
+  (clerk_org_id, provider),
+  (clerk_org_id, metadata->>'feature')
+)
+
+Current period:  avg(response_score) FILTER (started_at >= period_start)
+Previous period: avg(response_score) FILTER (started_at <  period_start)</pre>
+  <p>Both the current AND the immediately-preceding period are computed in the <em>same</em> scan — one query covers the full comparison the dashboard needs, so the read path never has to run a second live aggregation for the trend delta.</p>
+  <div class="callout">
+    <strong>Derivation seam.</strong> <code>quality_score</code> is <code>avg(response_score)</code> alone today — the same "single expression" pattern as <code>routing_metrics.live_quality_score</code>. Future signals (explicit feedback, task-completion detection) blend into that one expression without a schema change.
+  </div>
+</section>
+
+<section id="sweep">
+  <h2>Sweep &amp; Read Path</h2>
+  <pre class="flow">Cron fires once/day (05:00 UTC, ahead of forecast/anomaly)
+  │
+  ├─ refresh_org_quality_scores(1)   -- Today
+  ├─ refresh_org_quality_scores(7)   -- Last 7 Days
+  └─ refresh_org_quality_scores(30)  -- Last 30 Days
+        │
+        └─ org_quality_scores upserted (org / model / provider / feature × 3 windows)
+              │
+              └─ GET /quality  →  { org, byModel, byProvider, byFeature, computedAt }</pre>
+  <p><code>GET /quality</code> returns the org KPI plus every drilldown and every window in one response — no query params, since this is a small pre-aggregated read, not an expensive on-demand simulation. Unlike <code>routing_metrics</code> (read on every auto-routed request — a genuine hot path), the read path here has <strong>no in-memory cache</strong>: dashboard-load traffic is cheap enough for a plain indexed query, and skipping the cache avoids an extra staleness dimension on a KPI that already refreshes once a day.</p>
+</section>
+
+<section id="gating">
+  <h2>Sample-Size Gating</h2>
+  <p>The sweep always stores the <em>true</em> <code>scored_count</code> and raw average — it never hides a low-volume number. Gating happens at <strong>read time</strong>: <code>getOrgQualityScores</code> flags <code>insufficientData: true</code> when <code>scored_count &lt; ORG_QUALITY_MIN_SCORED_COUNT</code> (default 20), so the dashboard can show "not enough data yet" instead of a misleadingly confident score for a new org or a rarely-used model.</p>
+  <div class="callout-warn">
+    <strong>Any future consumer of <code>org_quality_scores</code> must apply this gate itself</strong> — it is not enforced in the table or the aggregation function, only in the read-side service (same pattern as <code>evaluation_count</code> gating <code>routing_metrics.live_quality_score</code> for the routing engine).
+  </div>
+</section>
+
+<section id="summary">
+  <h2>Summary</h2>
+  <pre class="flow">Response Score (per response)  →  daily sweep  →  org_quality_scores  →  GET /quality  →  Dashboard KPI
+
+Response Score                = "How good was this one response?"        (per response, on insert)
+Organization AI Quality Score = "How good has our AI traffic been?"      (per org/model/provider/feature, daily, trended)</pre>
+  <div class="summary">
+    <p>Organization AI Quality Score is a <strong>pure background rollup</strong> of a signal the gateway already computes — no new LLM calls, no new per-response scoring, zero request-path impact. One daily sweep, one <code>GROUPING SETS</code> pass per window, one dashboard read. Fail-open, backward compatible, and built on the exact cron/aggregation pattern already used by <code>routing_metrics</code>.</p>
+  </div>
+  <p>Related: <a href="015_responseScore.html" style="color:var(--accent)">Response Score</a> · <a href="004_intelligentRouting.html" style="color:var(--accent)">Intelligent Routing</a> · <code>documentation/24-org-quality-score.md</code></p>
+</section>
+
+</main>
+
+<footer>
+  AI Gateway — Organization AI Quality Score &nbsp;·&nbsp;
+  <a href="015_responseScore.html" style="color:var(--accent)">Response Score</a>
+</footer>
+
+</body>
+</html>

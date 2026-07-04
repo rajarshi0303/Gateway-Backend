@@ -132,6 +132,8 @@
     <a href="012_monitorRuntimeLogging.html">Monitor Runtime Logging</a>
     <a href="013_routingCatalog.html">Routing Catalog</a>
     <a href="014_costAnomalyDetection.html">Anomaly Detection</a>
+    <a href="015_responseScore.html">Response Score</a>
+    <a href="016_orgQualityScore.html">AI Quality Score</a>
   </nav>
   <nav class="page-toc" aria-label="Page contents">
     <a href="#summary">In One Sentence</a>
@@ -240,8 +242,10 @@ Your App</pre>
   ▼
 8. LOG IN BACKGROUND
    Save tokens, cost, latency to request_logs (never blocks the response)
+   Write the base Response Score (reliability + latency) on that same insert
    If sampled + enabled: run Hallucination Detection judge, then UPDATE
-   request_logs with the confidence/risk verdict (also background)
+   request_logs with the confidence/risk verdict AND the enriched Response
+   Score (trustworthiness folded in) — also background
   │
   ▼
 Your App</pre>
@@ -413,6 +417,7 @@ Stores:
 
 → Logging never blocks or delays the response.</pre>
     <p>If the org enabled <strong>Hallucination Detection</strong> and this request was selected by sampling, a second background job runs an LLM-as-a-Judge over the (prompt, response) pair using the platform OpenAI key, then UPDATEs the same <code>request_logs</code> row with a confidence score, risk level, and short explanation. Like logging, it happens entirely after the response is sent and never touches the request path. See <a href="001_backendFeatures.html#hallucination" style="color:var(--accent)">Hallucination Detection</a>.</p>
+    <p>Every delivered response also gets a <strong>Response Score</strong> (0–100): a base score from reliability + latency is written on the terminal <code>request_logs</code> insert, and the hallucination UPDATE re-writes it with trustworthiness folded in for sampled requests. It's a deterministic, $0, off-path blend. See <a href="015_responseScore.html" style="color:var(--accent)">Response Score</a>.</p>
   </div>
 </section>
 

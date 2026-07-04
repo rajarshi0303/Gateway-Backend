@@ -663,6 +663,8 @@
         <a class="nav-link" href="#cost-anomaly">Cost Anomaly Detection</a>
         <a class="nav-link" href="#what-if">What-If Cost Calculator</a>
         <a class="nav-link" href="#hallucination">Hallucination Detection</a>
+        <a class="nav-link" href="#response-score">Response Score</a>
+        <a class="nav-link" href="#org-ai-quality-score">Organization AI Quality Score</a>
         <a class="nav-link" href="#pricing-sync">Pricing Sync</a>
         <a class="nav-link" href="#dashboard-analytics">Dashboard Analytics</a>
         <a class="nav-link" href="#performance">Performance</a>
@@ -1313,6 +1315,70 @@
             <li><strong>Zero request-path latency</strong>: one cached config read + a dice roll on the hot path; the judge call and DB write happen entirely after the response is flushed</li>
             <li>Completely skipped when disabled or not sampled; <strong>fails open</strong> (stores nothing) when the platform key is unset or the judge call fails</li>
             <li>The judge's own token cost is absorbed by the platform and is not recorded on <strong>request_logs</strong> in V1</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- Response Score -->
+      <section class="section" id="response-score">
+        <div class="section-header">
+          <div class="section-icon">
+            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.196-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118L2.98 10.1c-.783-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.518-4.674z"/></svg>
+          </div>
+          <div>
+            <h3 class="section-title">Response Score</h3>
+            <p class="section-subtitle">Per-response 0–100 quality score</p>
+          </div>
+        </div>
+        <p class="feature-summary">A single <strong>0–100 score</strong> (HIGH = better) for one delivered chat response, blending the quality signals the gateway already records into one at-a-glance number on the request row. It is a deterministic weighted blend — <strong>no LLM call, $0, zero request-path latency</strong> — distinct from the per-model Live Quality Score used by routing.</p>
+        <div class="subsection">
+          <h4 class="subsection-title">Capabilities</h4>
+          <ul class="feature-list">
+            <li>Blends three signals, each 0–100, <strong>re-normalized over the components present</strong>: <strong>Reliability</strong> (status + retries, 0.45), <strong>Latency</strong> (0.20), <strong>Trustworthiness</strong> (hallucination confidence, 0.35)</li>
+            <li>Base score (reliability + latency) written on the terminal <strong>request_logs</strong> insert; the async hallucination job re-writes it with trustworthiness folded in for sampled requests</li>
+            <li>Stored on <strong>request_logs</strong> (<code>response_score</code> / <code>response_score_breakdown</code> / <code>response_scored_at</code>); the breakdown carries component sub-scores, weights, coverage, and a version</li>
+            <li>Always on, no per-org config; one pure function (<code>src/scoring/response-score.ts</code>) is the single source of truth</li>
+            <li>Extensible to Guardrails, Groundedness, Citation Verification, Cross-Model Verification, and Human/AI evals as new weighted components</li>
+          </ul>
+        </div>
+        <div class="subsection">
+          <h4 class="subsection-title">Notes</h4>
+          <ul class="feature-list">
+            <li><strong>Zero request-path latency</strong>: computed from data already in hand; the client always has its response before any score is written</li>
+            <li>A missing signal is <strong>never zero-filled</strong> — the blend re-normalizes, so an unsampled response isn't penalized for a check that didn't run</li>
+            <li>Only delivered chat responses are scored; errored / blocked / preflight / disconnected rows stay <strong>NULL</strong> ("not scored"). <strong>Fails open</strong> and is backward compatible (no backfill)</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- Organization AI Quality Score -->
+      <section class="section" id="org-ai-quality-score">
+        <div class="section-header">
+          <div class="section-icon">
+            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+          </div>
+          <div>
+            <h3 class="section-title">Organization AI Quality Score</h3>
+            <p class="section-subtitle">Org-scoped 0–100 KPI, aggregated from Response Score</p>
+          </div>
+        </div>
+        <p class="feature-summary">The dashboard's primary AI-quality KPI: an org-scoped <strong>0–100 rollup</strong> of the existing Response Score, with drilldowns by model, provider, and feature-tag, and Today / 7-Day / 30-Day trend. <strong>No new LLM calls, no new per-response computation</strong> — a pure background aggregation of <code>request_logs.response_score</code>.</p>
+        <div class="subsection">
+          <h4 class="subsection-title">Capabilities</h4>
+          <ul class="feature-list">
+            <li>Daily cron (<code>refresh_org_quality_scores</code>) aggregates <code>response_score</code> in one <strong>GROUPING SETS</strong> pass into <code>org_quality_scores</code>, across four dimensions: <strong>organization</strong>, <strong>model</strong>, <strong>provider</strong>, and <strong>feature-tag</strong> (<code>metadata.feature</code>)</li>
+            <li>Three rolling windows per dimension — <strong>Today</strong> (trailing 24h), <strong>7 Days</strong>, <strong>30 Days</strong> — each stored alongside the immediately preceding equal-length period for a ready-made trend delta</li>
+            <li>Coverage-aware: stores both <code>scored_count</code> and <code>sample_count</code> so a low-volume org/model/feature can be flagged as "not enough data" rather than shown a misleadingly confident number</li>
+            <li>Read via a single <code>GET /quality</code> call returning the org KPI plus all drilldowns and all three windows in one response</li>
+            <li>Same derivation-seam pattern as Live Quality Score: today the score is <code>avg(response_score)</code> alone; future signals blend into the same expression without a schema change</li>
+          </ul>
+        </div>
+        <div class="subsection">
+          <h4 class="subsection-title">Notes</h4>
+          <ul class="feature-list">
+            <li><strong>Zero request-path impact</strong>: pure daily cron + a dashboard-only read route, nothing runs during <code>/openai/*</code> request handling</li>
+            <li>Distinct from the per-<em>(provider, model)</em>, non-org-scoped <strong>Live Quality Score</strong> on <code>routing_metrics</code> — complementary signals, not duplicates</li>
+            <li><strong>Fails open</strong>: a sweep failure leaves stale-but-present data; a read failure returns a "no data" shape rather than an error. Backward compatible, no backfill</li>
           </ul>
         </div>
       </section>

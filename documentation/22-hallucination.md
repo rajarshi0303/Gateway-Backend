@@ -93,6 +93,10 @@ completion is `extractChatCompletionText(openaiJson)` (non-streaming) or
   clerk_org_id = orgId`. The judge call (seconds) dwarfs the row insert (tens of
   ms), so the row exists by the time we update; if it doesn't (0 rows) or the
   judge fails open, it logs and drops. Never throws.
+  - When the route passes `scoreInput` (reliability + latency signals), the same
+    UPDATE also re-writes `response_score` with trustworthiness folded in — the
+    enriched [Response Score](23-response-score.md). Omitted → the row's
+    insert-time base score stands.
 
 ## Extensibility (future)
 

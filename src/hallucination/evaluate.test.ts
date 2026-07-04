@@ -92,6 +92,38 @@ describe("evaluateHallucinationInBackground", () => {
     expect(() => evaluateHallucinationInBackground(INPUT)).not.toThrow();
     await drainBackgroundTasks(1000);
   });
+
+  it("re-writes the Response Score with trustworthiness folded in when scoreInput is supplied", async () => {
+    mockedJudge.mockResolvedValue({ confidence: 90, risk: "low", explanation: "Correct." });
+    const updateSpy = wireUpdate({ data: [{ id: "log_1" }], error: null });
+
+    evaluateHallucinationInBackground({
+      ...INPUT,
+      scoreInput: { status: "ok", latencyMs: 500, retryCount: 0 },
+    });
+    await drainBackgroundTasks(1000);
+
+    const written = updateSpy.mock.calls[0][0];
+    // ok + fast + 0 retries + confidence 90 → (100·0.45 + 100·0.20 + 90·0.35) = 97
+    expect(written.response_score).toBe(97);
+    expect(written.response_score_breakdown.coverage).toContain("trustworthiness");
+    expect(written.response_scored_at).toBeTypeOf("string");
+    // still writes the verdict columns
+    expect(written).toMatchObject({ hallucination_confidence: 90, hallucination_risk: "low" });
+  });
+
+  it("writes only the verdict columns (no score) when scoreInput is omitted", async () => {
+    mockedJudge.mockResolvedValue({ confidence: 80, risk: "low", explanation: "Fine." });
+    const updateSpy = wireUpdate({ data: [{ id: "log_1" }], error: null });
+
+    evaluateHallucinationInBackground(INPUT);
+    await drainBackgroundTasks(1000);
+
+    const written = updateSpy.mock.calls[0][0];
+    expect(written.hallucination_confidence).toBe(80);
+    expect(written.response_score).toBeUndefined();
+    expect(written.response_score_breakdown).toBeUndefined();
+  });
 });
 
 describe("extractMessagesText", () => {

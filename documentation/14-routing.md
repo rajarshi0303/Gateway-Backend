@@ -49,9 +49,10 @@ Once a policy is chosen, the engine resolves a model from it:
    candidates when at least one is viable, otherwise ignored.
 6. **Goal** — rank the survivors: `cheapest` = min cost, `fastest` = min latency,
    `best_quality` = max quality × success rate, `balanced` = equal-weight
-   normalized blend. Latency, quality, and balanced now fold in **live metrics**
-   from `routing_metrics` when a model has enough recent traffic; otherwise they
-   fall back to the hand-curated catalog values. See **Live routing metrics** below.
+   normalized blend. Latency, reliability, **and quality** now fold in **live
+   metrics** from `routing_metrics` when a model has enough recent traffic;
+   otherwise they fall back to the hand-curated catalog values. See **Live routing
+   metrics** below.
 
 ## Model catalog — `src/routing/catalog.ts`
 
@@ -70,7 +71,9 @@ The single source of truth for routing metadata. One `CatalogEntry` per row in
 - `contextWindow` and `capabilities.reasoning` are aligned with the synced
   pricing row (`max_input_tokens`, `supports_reasoning`). `avgLatencyMs` /
   `qualityScore` are hand-curated per tier (dated variants inherit the family
-  values), used for relative ranking.
+  values), used for relative ranking. `avgLatencyMs` and `qualityScore` are now
+  the **fallbacks**: the engine prefers the live `routing_metrics` values when
+  enough recent traffic exists (see **Live routing metrics** below).
 
 Adding a model/provider = add a catalog entry (+ adapter + pricing). No
 routing-logic change.
@@ -78,7 +81,7 @@ routing-logic change.
 ## Live routing metrics — `routing_metrics` + the sweep
 
 Static catalog `avgLatencyMs`/`qualityScore` drift from reality. Live metrics
-replace the static latency/reliability signals with numbers derived from
+replace the static latency/reliability/quality signals with numbers derived from
 production traffic, keeping the catalog only as the fallback for new or
 low-traffic models.
 
@@ -86,7 +89,7 @@ low-traffic models.
 (`src/jobs/routing-metrics-cron.ts`) runs every 12h (`ROUTING_METRICS_CRON`,
 UTC), calling `runMetricsSweep()` in `src/services/routing-metrics.service.ts`.
 That invokes the `refresh_routing_metrics(p_window_hours)` Postgres function
-(migration 032), which aggregates the trailing `ROUTING_METRICS_WINDOW_HOURS`
+(migrations 032 + 039), which aggregates the trailing `ROUTING_METRICS_WINDOW_HOURS`
 (default 24) of `request_logs` and upserts one row per `(provider, model)` into
 `routing_metrics`. The sweep is **global, not per-org** — latency/reliability are
 properties of the upstream model, so all orgs' traffic pools into one measurement
@@ -106,21 +109,50 @@ Map (fail open) and the engine uses catalog values.
 |---|---|---|
 | `cheapest` | live pricing | `model_pricing` (already live; unchanged) |
 | `fastest` | live latency | `routing_metrics.average_latency_ms` → `catalog.avgLatencyMs` |
-| `best_quality` | quality × reliability | `catalog.qualityScore × routing_metrics.success_rate` → raw catalog score |
-| `balanced` | cost + latency + quality + reliability | 4-way normalized blend → 3-way (cost/latency/quality) when no candidate has live data |
+| `best_quality` | quality × reliability | `(routing_metrics.live_quality_score → catalog.qualityScore) × routing_metrics.success_rate` |
+| `balanced` | cost + latency + quality + reliability | 4-way normalized blend → 3-way (cost/latency/quality) when no candidate has live reliability data |
 
 **Threshold & fallback semantics:**
 
-- A live row is used only when `requestCount >= ROUTING_METRICS_MIN_REQUEST_COUNT`
-  (default 100); below that, the model ranks on catalog values silently.
+- A live latency/reliability row is used only when
+  `requestCount >= ROUTING_METRICS_MIN_REQUEST_COUNT` (default 100); below that,
+  the model ranks on catalog latency/reliability silently.
+- Live **quality** is gated separately, on `evaluation_count >=
+  ROUTING_QUALITY_MIN_EVAL_COUNT` (default 20) — a *lower*, independent threshold,
+  because quality is a **sampled** signal (only a fraction of requests get a
+  quality verdict). Below that, quality falls back to `catalog.qualityScore`.
 - `average_latency_ms` is nullable (a model with 0 successful requests has no
-  average) — a null falls back to `catalog.avgLatencyMs`.
+  average) — a null falls back to `catalog.avgLatencyMs`. `live_quality_score` is
+  likewise null (and ignored) until the model has evaluated traffic.
 - In `balanced`, models without live data are scored with `successRate = 1.0`
   (neutral — no penalty for new/low-volume models), and the reliability dimension
   is only added when **at least one** candidate has live data, so a quiet system
   degrades cleanly to the original 3-way `/3` blend (backward compatible).
-- `fastest`/`balanced` routing logs carry `source: "live" | "catalog"` so you can
-  see which signal won.
+- `best_quality`/`balanced` routing logs carry `qualitySource: "live" | "catalog"`
+  (and `fastest`/`balanced` carry `source` for latency) so you can see which
+  signal won.
+
+### Live quality score — the pluggable quality signal
+
+`live_quality_score` (0–100, same scale/polarity as `catalog.qualityScore`) is
+**derived** from real production quality signals in the sweep. Today the only
+signal is **Hallucination Detection**: `refresh_routing_metrics` averages
+`request_logs.hallucination_confidence` (an LLM-as-a-Judge trustworthiness score,
+HIGH = good; see [22-hallucination.md](22-hallucination.md)) over the evaluated
+rows in the window (`hallucination_confidence IS NOT NULL`). Unevaluated requests
+are ignored — neither counted in `evaluation_count` nor averaged.
+
+The derivation is a **single SQL seam** inside `refresh_routing_metrics` (migration
+039). Future quality signals — Groundedness (RAG), Cross-Model Verification,
+Human/AI Evaluations, Benchmarks, Citation Verification, Internal Scoring — are
+added by aggregating their raw columns and blending them into that one
+`live_quality_score` expression. **The routing engine consumes only
+`live_quality_score` (+ `evaluation_count` as the min-sample gate) and stays
+unaware of how it's derived** — no engine change is needed to add a new signal.
+
+New `routing_metrics` columns (migration 039): `average_confidence`,
+`evaluation_count`, `live_quality_score`, `quality_computed_at` (see
+[12-database.md](12-database.md)).
 
 ## Engine — `src/routing/engine.ts`
 
@@ -135,8 +167,11 @@ It also loads live metrics in the same `Promise.all` via
 `getRoutingMetrics()` (a single global cache, not per-org), threaded into the goal
 ranking. A file-scope `liveFor(entry, metrics)` helper returns a model's live row
 only when `requestCount >= ROUTING_METRICS_MIN_REQUEST_COUNT` (default 100),
-otherwise `null` → catalog fallback. The metrics read fails open (empty Map), so
-the engine never blocks the hot path on it.
+otherwise `null` → catalog fallback for latency/reliability. A sibling
+`liveQualityFor(entry, metrics)` gates the quality signal on
+`evaluation_count >= ROUTING_QUALITY_MIN_EVAL_COUNT` (default 20) and returns
+`live_quality_score` or `null` → `catalog.qualityScore`. The metrics read fails
+open (empty Map), so the engine never blocks the hot path on it.
 
 The engine's dependencies fail open (DB blip → empty policy set → hardcoded
 balanced default; capability filter that empties the set is ignored), so it

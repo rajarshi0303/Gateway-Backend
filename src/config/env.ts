@@ -65,6 +65,10 @@ const envSchema = z.object({
   ROUTING_METRICS_WINDOW_HOURS: z.coerce.number().int().positive().default(24),
   ROUTING_METRICS_MIN_REQUEST_COUNT: z.coerce.number().int().positive().default(100),
   ROUTING_METRICS_CACHE_TTL_MS: z.coerce.number().int().positive().default(30_000),
+  // Minimum evaluated (quality-judged) samples before routing_metrics.live_quality_score
+  // overrides catalog.qualityScore. Gates on evaluation_count, not request_count —
+  // only a sampled fraction of requests get a quality verdict, so this is far lower.
+  ROUTING_QUALITY_MIN_EVAL_COUNT: z.coerce.number().int().positive().default(20),
 
   // Cost anomaly sweep (daily, in-process node-cron). Evaluates the previous complete
   // UTC day's spend against a trailing calendar-day baseline and flags spikes.
@@ -78,6 +82,21 @@ const envSchema = z.object({
   ANOMALY_SWEEP_CRON: z.string().default("30 6 * * *"), // 06:30 UTC daily (after the forecast sweep)
   ANOMALY_LOOKBACK_DAYS: z.coerce.number().int().positive().default(30),
   ANOMALY_MIN_DAYS_WITH_DATA: z.coerce.number().int().positive().default(7),
+
+  // Org AI Quality Score sweep (daily, in-process node-cron). Disabled by default;
+  // enable on exactly ONE instance (same constraint as the other sweeps above).
+  // Aggregates request_logs.response_score into org_quality_scores at the org,
+  // model, provider, and feature-tag level — the dashboard's primary AI-quality KPI.
+  ORG_QUALITY_SWEEP_ENABLED: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
+  ORG_QUALITY_SWEEP_CRON: z.string().default("0 5 * * *"), // 05:00 UTC daily (ahead of forecast/anomaly)
+  // Minimum scored_count before a quality_score is treated as trustworthy rather
+  // than shown as "not enough data". Applied at READ time (org-quality.service.ts),
+  // not baked into the sweep — mirrors ROUTING_QUALITY_MIN_EVAL_COUNT's role for
+  // routing_metrics.live_quality_score.
+  ORG_QUALITY_MIN_SCORED_COUNT: z.coerce.number().int().positive().default(20),
 });
 
 const parsed = envSchema.safeParse(process.env);

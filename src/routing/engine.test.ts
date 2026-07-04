@@ -415,6 +415,9 @@ function metricsEntry(
     averageLatencyMs: number | null;
     successRate: number;
     requestCount: number;
+    averageConfidence: number | null;
+    evaluationCount: number;
+    liveQualityScore: number | null;
   }> = {},
 ): ReturnType<RoutingMetricsMap["get"]> & object {
   return {
@@ -425,6 +428,10 @@ function metricsEntry(
     errorRate: 0.0,
     availability: 1.0,
     requestCount: 200,
+    // No live quality by default — existing tests keep using catalog qualityScore.
+    averageConfidence: null,
+    evaluationCount: 0,
+    liveQualityScore: null,
     ...overrides,
   };
 }
@@ -523,6 +530,88 @@ describe("resolveRoute — live metrics integration", () => {
     expect(d.model).toBe("claude-opus-4-8");
     expect(d.provider).toBe("anthropic");
     expect(d.goal).toBe("best_quality");
+  });
+
+  it("'best_quality' prefers live_quality_score over catalog when evaluation_count meets threshold", async () => {
+    // gpt-5.4-nano has a LOW catalog qualityScore (72) — it would never win
+    // best_quality on catalog alone (top catalog is gpt-5.5 at 97). Give it a live
+    // quality score of 100 with enough evaluations (>= 20) and a healthy success
+    // rate → effective quality 100 × 1.0 = 100, beating every catalog value.
+    const map: RoutingMetricsMap = new Map();
+    map.set(
+      "openai:gpt-5.4-nano",
+      metricsEntry("openai", "gpt-5.4-nano", {
+        liveQualityScore: 100,
+        evaluationCount: 50,
+        successRate: 1.0,
+      }),
+    );
+    mockedMetrics.mockResolvedValue(map);
+    mockedPolicies.mockResolvedValue([policy({ goal: "best_quality" }) as never]);
+
+    const d = await run("chat");
+
+    expect(d.model).toBe("gpt-5.4-nano");
+    expect(d.goal).toBe("best_quality");
+  });
+
+  it("'best_quality' falls back to catalog qualityScore when evaluation_count is below threshold", async () => {
+    // Same high live_quality_score (100) on gpt-5.4-nano, but only 5 evaluations
+    // (< 20) → the live score is ignored and the catalog value (72) is used, so
+    // the catalog-best model (gpt-5.5, 97) must win instead.
+    const map: RoutingMetricsMap = new Map();
+    map.set(
+      "openai:gpt-5.4-nano",
+      metricsEntry("openai", "gpt-5.4-nano", {
+        liveQualityScore: 100,
+        evaluationCount: 5, // below ROUTING_QUALITY_MIN_EVAL_COUNT
+        successRate: 1.0,
+      }),
+    );
+    mockedMetrics.mockResolvedValue(map);
+    mockedPolicies.mockResolvedValue([policy({ goal: "best_quality" }) as never]);
+
+    const d = await run("chat");
+
+    const catalogBest = candidatesFor(["openai", "anthropic"]).reduce((a, b) =>
+      b.qualityScore > a.qualityScore ? b : a,
+    );
+    expect(d.model).toBe(catalogBest.model);
+    expect(d.model).not.toBe("gpt-5.4-nano");
+    expect(d.goal).toBe("best_quality");
+  });
+
+  it("'balanced' shifts its winner when live_quality_score diverges from catalog quality", async () => {
+    // gpt-5.4 and gpt-5.4-2026-03-05 share identical pricing, latency (7000ms), and
+    // catalog quality (93) — so cost/latency/quality are all uniform and the blend
+    // is a tie broken by catalog order (gpt-5.4 first). Restrict candidates to just
+    // these two via preferred_models so the normalization is tractable.
+    const preferred = ["gpt-5.4", "gpt-5.4-2026-03-05"];
+
+    // Run 1: no live data → 3-way blend, all dims uniform → first candidate wins.
+    mockedMetrics.mockResolvedValue(new Map());
+    mockedPolicies.mockResolvedValue([
+      policy({ goal: "balanced", preferred_models: preferred }) as never,
+    ]);
+    const catalogWinner = await run("chat");
+    expect(catalogWinner.model).toBe("gpt-5.4");
+
+    // Run 2: give the dated variant a higher live_quality_score above threshold.
+    // Quality becomes the only non-uniform dimension → it wins.
+    const map: RoutingMetricsMap = new Map();
+    map.set(
+      "openai:gpt-5.4-2026-03-05",
+      metricsEntry("openai", "gpt-5.4-2026-03-05", {
+        liveQualityScore: 100,
+        evaluationCount: 50,
+        successRate: 1.0,
+      }),
+    );
+    mockedMetrics.mockResolvedValue(map);
+    const liveWinner = await run("chat");
+
+    expect(liveWinner.model).toBe("gpt-5.4-2026-03-05");
+    expect(liveWinner.goal).toBe("balanced");
   });
 
   it("'balanced' 4-way blend degrades to 3-way winner when all successRates are uniform", async () => {
