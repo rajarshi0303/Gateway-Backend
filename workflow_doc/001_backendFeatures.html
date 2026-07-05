@@ -665,6 +665,7 @@
         <a class="nav-link" href="#hallucination">Hallucination Detection</a>
         <a class="nav-link" href="#response-score">Response Score</a>
         <a class="nav-link" href="#org-ai-quality-score">Organization AI Quality Score</a>
+        <a class="nav-link" href="#cost-insights">AI Cost Insights</a>
         <a class="nav-link" href="#pricing-sync">Pricing Sync</a>
         <a class="nav-link" href="#dashboard-analytics">Dashboard Analytics</a>
         <a class="nav-link" href="#performance">Performance</a>
@@ -1379,6 +1380,38 @@
             <li><strong>Zero request-path impact</strong>: pure daily cron + a dashboard-only read route, nothing runs during <code>/openai/*</code> request handling</li>
             <li>Distinct from the per-<em>(provider, model)</em>, non-org-scoped <strong>Live Quality Score</strong> on <code>routing_metrics</code> — complementary signals, not duplicates</li>
             <li><strong>Fails open</strong>: a sweep failure leaves stale-but-present data; a read failure returns a "no data" shape rather than an error. Backward compatible, no backfill</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- AI Cost Insights -->
+      <section class="section" id="cost-insights">
+        <div class="section-header">
+          <div class="section-icon">
+            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+          </div>
+          <div>
+            <h3 class="section-title">AI Cost Insights</h3>
+            <p class="section-subtitle">Deterministic, plain-language callouts from usage &amp; cost data</p>
+          </div>
+        </div>
+        <p class="feature-summary">Turns the same <code>request_logs</code> data that powers the charts into short, human-readable insights — "gpt-5 usage increased 43% this week", "search requests cost 3.0× more than chat", "Most expensive feature: customer-support-ai". <strong>100% deterministic and rule-based — no LLM</strong>: SQL + a pure rule engine decide which insights exist, their numbers, and severity; every title/body is rendered from a fixed template.</p>
+        <div class="subsection">
+          <h4 class="subsection-title">Capabilities</h4>
+          <ul class="feature-list">
+            <li>On-demand, range-aware (24h / 7d / 30d / 90d) — <strong>no cron, no snapshot table</strong>. One STABLE SQL function (<code>insights_scan</code>) aggregates the current window <em>and</em> the preceding equal-length window in a single range scan</li>
+            <li>Per-dimension current-vs-previous deltas for <strong>model</strong>, <strong>provider</strong>, and <strong>feature</strong> (the project-like <code>metadata.feature</code> tag) — the comparison <code>analytics_overview</code> doesn't provide</li>
+            <li>Rule types: <strong>trend</strong> (spend up/down past a threshold), <strong>comparison</strong> (A costs N× B), <strong>top_spender</strong> (priciest feature), <strong>anomaly</strong> (reuses <code>cost_anomalies</code>), <strong>optimization</strong> (spend concentrated in one model)</li>
+            <li>Ranked by severity then headline metric, capped, with noise floors so small orgs don't get misleading "up 900%" callouts</li>
+            <li>Read via a single <code>GET /insights</code> (<code>requireOrg</code>, all org members) returning <code>{ data: Insight[] }</code>; honours the same <code>provider/model/env/feature</code> filters as the analytics toolbar</li>
+          </ul>
+        </div>
+        <div class="subsection">
+          <h4 class="subsection-title">Notes</h4>
+          <ul class="feature-list">
+            <li><strong>Zero request-path impact</strong>: a read-only dashboard route, nothing runs during <code>/openai/*</code> handling</li>
+            <li><strong>No new secrets, no feature flag, no external calls</strong> — fully unit-tested pure logic (<code>insights.rules.ts</code>)</li>
+            <li>Rendered as a section in the Cost Analytics view, reacting to the shared range + filter toolbar</li>
           </ul>
         </div>
       </section>
