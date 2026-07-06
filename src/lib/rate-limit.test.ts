@@ -38,6 +38,42 @@ describe("classifyUpstreamError", () => {
     expect(classifyUpstreamError(400)).toBe("upstream_client_error");
     expect(classifyUpstreamError(401)).toBe("upstream_client_error");
   });
+
+  it("classifies an OpenAI context_length_exceeded 400 as token_limit", () => {
+    const body = JSON.stringify({
+      error: { code: "context_length_exceeded", type: "invalid_request_error" },
+    });
+    expect(classifyUpstreamError(400, body)).toBe("token_limit");
+  });
+
+  it("classifies a 400 whose message mentions maximum context length as token_limit", () => {
+    const body = JSON.stringify({
+      error: { message: "This model's maximum context length is 8192 tokens." },
+    });
+    expect(classifyUpstreamError(400, body)).toBe("token_limit");
+  });
+
+  it("classifies an Anthropic 'prompt is too long' 400 as token_limit", () => {
+    const body = JSON.stringify({
+      error: { type: "invalid_request_error", message: "prompt is too long: 250000 tokens" },
+    });
+    expect(classifyUpstreamError(400, body)).toBe("token_limit");
+  });
+
+  it("classifies a 413 context-length body as token_limit", () => {
+    expect(classifyUpstreamError(413, "reduce the length of the messages")).toBe(
+      "token_limit",
+    );
+  });
+
+  it("keeps a generic 400 (no context-length signal) as upstream_client_error", () => {
+    const body = JSON.stringify({ error: { message: "Invalid 'temperature': must be <= 2" } });
+    expect(classifyUpstreamError(400, body)).toBe("upstream_client_error");
+  });
+
+  it("does not treat a 500 mentioning context as token_limit (status-gated)", () => {
+    expect(classifyUpstreamError(500, "maximum context length")).toBe("upstream_error");
+  });
 });
 
 describe("extractRateLimitSnapshot — OpenAI", () => {

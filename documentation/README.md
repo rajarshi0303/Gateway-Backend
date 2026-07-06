@@ -36,6 +36,7 @@ cost. Read these instead of the whole codebase to get productive fast.
 | 23 | [Response Score](23-response-score.md) | per-response 0–100 quality score on `request_logs`: reliability + latency + trustworthiness, base on insert, enriched by the hallucination job |
 | 24 | [Organization AI Quality Score](24-org-quality-score.md) | org-scoped 0–100 rollup of Response Score, the dashboard's primary AI-quality KPI: `org_quality_scores`, daily sweep, Today/7d/30d trend, drilldowns by model/provider/feature |
 | 25 | [AI Cost Insights](25-cost-insights.md) | deterministic, on-demand plain-language callouts from usage/cost data: `insights_scan` RPC + rule engine, per-dimension deltas, trends/comparisons/top-spender/anomaly/optimization |
+| 26 | [AI Failure Intelligence](26-failure-intelligence.md) | deterministic, on-demand failure clustering from `request_logs` + `guardrail_violations`: `failure_scan` RPC + rule engine, per-cluster count/root-cause/fix/severity/trend |
 
 ## The one-paragraph mental model
 A client calls `POST /openai/v1/chat/completions` with an OpenAI body and an

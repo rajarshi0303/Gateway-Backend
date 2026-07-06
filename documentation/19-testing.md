@@ -407,6 +407,8 @@ concrete model leaves the response and log fields untouched.
 | `services/hallucination.service.ts` | active-config read (enabled + valid rate), fail-closed on error (not cached), TTL cache, defaults, upsert + cache invalidation | high |
 | `routes/hallucination.route.ts` | GET settings, PUT valid config, Zod rejects bad/missing `sampleRate`, accepts every allowed rate | high |
 | `routes/openai-proxy.hallucination.test.ts` | route wiring: sampled → background eval with prompt+completion; disabled/not-sampled → skipped; sampling boundary via `Math.random` spy; response unchanged | high |
+| `services/failure-intelligence.rules.ts` | signal→cluster mapping incl. the 401/403 `auth` split and the 4xx merge; severity escalation (inherently-critical, dominant-share, spike); trend/`delta_pct` incl. null baseline; ranking + cap; guardrail omission under filters; unknown signal → "Other Failures"; empty input → `[]` | high |
+| `routes/failure-intelligence.route.ts` | GET returns `{ data }` envelope, default range 7d, filter forwarding with empty→null, 401 unauthenticated, 500 on service reject | high |
 
 > **Coverage display quirk:** the `text` reporter cosmetically omits some
 > 100%-covered TS files from its table (same on the v8 and istanbul providers).

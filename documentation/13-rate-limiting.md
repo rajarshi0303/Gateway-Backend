@@ -22,16 +22,21 @@ for dashboards without parsing free-text error strings.
 The provider remains the source of truth; this module only observes.
 
 ## `error_type` vocabulary (TS union — single source of truth)
-`rate_limit`, `quota_exceeded`, `upstream_error`, `upstream_client_error`,
-`timeout`, `client_disconnect`, `network_error`, `invalid_request`,
-`configuration`. A typo is a **compile error**, not a bad DB row. Stored on
-`request_logs.error_type` with **no DB CHECK** so the vocabulary can evolve
-without a migration. Null on success.
+`rate_limit`, `quota_exceeded`, `token_limit`, `upstream_error`,
+`upstream_client_error`, `timeout`, `client_disconnect`, `network_error`,
+`invalid_request`, `configuration`, `circuit_open`. A typo is a **compile error**,
+not a bad DB row. Stored on `request_logs.error_type` with **no DB CHECK** so the
+vocabulary can evolve without a migration. Null on success.
 
 ### `classifyUpstreamError(status, body)`
 - **429** → inspects the body to split a true rate limit (`rate_limit`) from
   billing exhaustion (`quota_exceeded`, OpenAI `insufficient_quota`). Anthropic
   acceleration/fast-mode 429s stay `rate_limit` for v1.
+- **400 / 413** → inspects the body for a context-window overflow (OpenAI
+  `context_length_exceeded` code, or messages like "maximum context length" /
+  "prompt is too long") → `token_limit`; otherwise the generic client-error
+  bucket. This split lets AI Failure Intelligence surface a dedicated Token Limit
+  cluster ([26-failure-intelligence.md](26-failure-intelligence.md)).
 - **5xx (≠501)** → `upstream_error`. Other 4xx → `upstream_client_error`. Never
   throws (body parse is best-effort).
 Gateway-level types (`timeout`/`client_disconnect`/`network_error`/
