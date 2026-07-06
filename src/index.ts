@@ -14,6 +14,7 @@ import hallucinationRouter from "./routes/hallucination.route";
 import whatifRouter from "./routes/whatif.route";
 import orgQualityRouter from "./routes/org-quality.route";
 import insightsRouter from "./routes/insights.route";
+import failureIntelligenceRouter from "./routes/failure-intelligence.route";
 import openaiProxyRouter from "./routes/openai-proxy.route";
 import openaiResponsesRouter from "./routes/openai-responses.route";
 import openaiModelsRouter from "./routes/openai-models.route";
@@ -97,6 +98,7 @@ app.use("/hallucination", hallucinationRouter);
 app.use("/whatif", whatifRouter);
 app.use("/quality", orgQualityRouter);
 app.use("/insights", insightsRouter);
+app.use("/failures", failureIntelligenceRouter);
 // Authenticate the whole /openai surface once. Mounting several routers on the
 // same path runs each router's middleware until a route matches, so a per-router
 // requireGatewayAuth ran 1–3× per request (3× for /v1/models). One mount here

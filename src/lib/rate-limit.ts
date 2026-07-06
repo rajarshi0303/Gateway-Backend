@@ -16,6 +16,7 @@ import type { ProviderId } from "../providers/types";
 export type ErrorType =
   | "rate_limit" // 429 from a true RPM/TPM/ITPM/OTPM limit
   | "quota_exceeded" // 429 from billing/quota exhaustion (OpenAI insufficient_quota)
+  | "token_limit" // 400/413 — prompt/context exceeds the model's context window
   | "upstream_error" // 5xx (except 501) from the provider
   | "upstream_client_error" // other 4xx from the provider (401/403/404/400…)
   | "timeout" // global or per-attempt upstream timeout
@@ -229,10 +230,41 @@ export function rateLimitLogFields(
   return fields;
 }
 
+// Detect a context-window / prompt-too-long error from a provider's 400/413 body.
+// Best-effort: matches OpenAI's `context_length_exceeded` code and the common
+// free-text phrasings from OpenAI ("maximum context length") and Anthropic
+// ("prompt is too long"). Returns false on non-JSON / unrecognized bodies so the
+// caller falls back to the generic 4xx classification. Never throws.
+function isContextLengthError(body: string): boolean {
+  let code: unknown;
+  let message: unknown;
+  try {
+    const parsed = JSON.parse(body) as {
+      error?: { code?: unknown; type?: unknown; message?: unknown };
+    };
+    code = parsed?.error?.code;
+    message = parsed?.error?.message;
+    if (code === "context_length_exceeded") return true;
+  } catch {
+    // Non-JSON body — still allow a substring match against the raw text below.
+  }
+  const text = (typeof message === "string" ? message : body).toLowerCase();
+  return (
+    text.includes("context length") ||
+    text.includes("context_length") ||
+    text.includes("maximum context") ||
+    text.includes("reduce the length") ||
+    text.includes("prompt is too long") ||
+    text.includes("too many tokens")
+  );
+}
+
 // Classify an upstream HTTP error into the normalized vocabulary. The body is
-// inspected only to split OpenAI's two distinct 429s: a true rate limit vs
-// `insufficient_quota` (billing). Anthropic acceleration / fast-mode 429s stay
-// `rate_limit` for v1. Never throws — body parsing is best-effort.
+// inspected only to split otherwise-ambiguous statuses: OpenAI's two distinct
+// 429s (true rate limit vs `insufficient_quota` billing), and context-window
+// overflows on 400/413 (`token_limit`) vs a generic client error. Anthropic
+// acceleration / fast-mode 429s stay `rate_limit` for v1. Never throws — body
+// parsing is best-effort.
 export function classifyUpstreamError(status: number, body?: string): ErrorType {
   if (status === 429) {
     if (body) {
@@ -248,6 +280,11 @@ export function classifyUpstreamError(status: number, body?: string): ErrorType 
       }
     }
     return "rate_limit";
+  }
+  // Context-window overflow surfaces as a 400 (OpenAI) or 413 (payload too large);
+  // split it out from the generic client-error bucket so it clusters on its own.
+  if ((status === 400 || status === 413) && body && isContextLengthError(body)) {
+    return "token_limit";
   }
   if (status >= 500 && status !== 501) return "upstream_error";
   return "upstream_client_error";
