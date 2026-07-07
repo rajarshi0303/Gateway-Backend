@@ -231,6 +231,38 @@ describe("E2E smoke — OpenAI non-streaming success", () => {
   });
 });
 
+// ── 1b. Prompt-analytics metadata (persisted, never forwarded upstream) ──────
+describe("E2E smoke — prompt-analytics metadata", () => {
+  it("persists prompt_name/prompt_version to the log but strips them from the upstream body", async () => {
+    mockedFetch.mockResolvedValue(openAICompletion());
+
+    const res = await post({
+      model: "gpt-4o",
+      messages: [{ role: "user", content: "hi" }],
+      metadata: { prompt_name: "Customer Support Bot", prompt_version: "v2" },
+    });
+
+    expect(res.status).toBe(200);
+
+    // The upstream provider must never see the platform-only tags. Since these
+    // were the only metadata keys, the field is dropped from the body entirely.
+    const [, init] = mockedFetch.mock.calls[0];
+    const upstreamBody = JSON.parse((init as RequestInit).body as string);
+    expect(upstreamBody.metadata).toBeUndefined();
+
+    // …but they ARE persisted to request_logs via the metadata jsonb column.
+    expect(mockedLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: "ok",
+        metadata: expect.objectContaining({
+          prompt_name: "Customer Support Bot",
+          prompt_version: "v2",
+        }),
+      }),
+    );
+  });
+});
+
 // ── 2. Anthropic non-streaming success (cross-provider translation) ──────────
 describe("E2E smoke — Anthropic non-streaming success", () => {
   it("translates an Anthropic response into OpenAI chat-completion shape", async () => {

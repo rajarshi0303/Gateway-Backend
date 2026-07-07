@@ -165,13 +165,15 @@ describe("pickMetadata", () => {
     return { model: "gpt-4o", metadata } as OpenAIShapedRequest;
   }
 
-  it("keeps only the three supported keys and ignores arbitrary extras", () => {
+  it("keeps only the supported keys and ignores arbitrary extras", () => {
     expect(
       pickMetadata(
         req({
           env: "production",
           feature: "chatbot",
           customer_user_id: "usr_8a92c4f1",
+          prompt_name: "Customer Support Bot",
+          prompt_version: "v2",
           tenant: "acme",
           experiment: "v2",
           anything: "else",
@@ -181,7 +183,15 @@ describe("pickMetadata", () => {
       env: "production",
       feature: "chatbot",
       customer_user_id: "usr_8a92c4f1",
+      prompt_name: "Customer Support Bot",
+      prompt_version: "v2",
     });
+  });
+
+  it("persists the prompt-analytics tags (prompt_name, prompt_version) on their own", () => {
+    expect(
+      pickMetadata(req({ prompt_name: "Customer Support Bot", prompt_version: "v2" })),
+    ).toEqual({ prompt_name: "Customer Support Bot", prompt_version: "v2" });
   });
 
   it("returns only the supported keys that are present", () => {
@@ -230,9 +240,23 @@ describe("stripGatewayMetadata", () => {
 
   it("drops the metadata field entirely when only gateway-only keys are present", () => {
     const out = stripGatewayMetadata(
-      req({ env: "production", feature: "chatbot", customer_user_id: "usr_1" }),
+      req({
+        env: "production",
+        feature: "chatbot",
+        customer_user_id: "usr_1",
+        prompt_name: "Customer Support Bot",
+        prompt_version: "v2",
+      }),
     );
     expect("metadata" in out).toBe(false);
+  });
+
+  it("strips prompt-analytics tags so they are never forwarded upstream", () => {
+    const out = stripGatewayMetadata(
+      req({ prompt_name: "Customer Support Bot", prompt_version: "v2", tenant: "acme" }),
+    );
+    // Platform-only tags are removed; genuinely user-defined keys still forward.
+    expect(out.metadata).toEqual({ tenant: "acme" });
   });
 
   it("removes gateway-only keys but forwards remaining user-defined keys", () => {

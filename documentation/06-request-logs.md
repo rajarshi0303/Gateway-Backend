@@ -45,7 +45,7 @@ bounded, drained on shutdown — see [05-reliability.md](05-reliability.md)).
 | `cached_input_tokens` / `reasoning_tokens` | `NormalizedUsage` | success paths; `0` else |
 | `cache_creation_input_tokens` | `NormalizedUsage` (Anthropic 5m+1h cache-write buckets, summed) | Anthropic cache-warm requests; `0` else |
 | `provider_request_id` | upstream `x-request-id`/`request-id` | when an HTTP response arrived |
-| `metadata` | `pickMetadata(body)` — stores only `env`, `feature`, `customer_user_id` | when caller sent any of the supported tags |
+| `metadata` | `pickMetadata(body)` — stores only `env`, `feature`, `customer_user_id`, `prompt_name`, `prompt_version` | when caller sent any of the supported tags |
 | `started_at` | `t0` (handler entry) | always |
 | `provider_status_code` | `upstream.status` | when HTTP response; deduped on resurfaced failure |
 | `error_type` | `classifyUpstreamError` / literals | error paths; deduped |

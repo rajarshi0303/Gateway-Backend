@@ -190,10 +190,20 @@ export function pickForwardedHeaders(req: Request): Record<string, string> {
 const MAX_METADATA_VALUE_LEN = 512;
 
 // We accept any OpenAI-style metadata object (clients may send arbitrary keys
-// and the request never fails), but officially persist only these three keys.
+// and the request never fails), but officially persist only these keys.
 // This is a deliberate product decision — keeps the schema, analytics, and
 // dashboard simple. All other keys are accepted but ignored for storage.
-export const SUPPORTED_METADATA_KEYS = ["env", "feature", "customer_user_id"] as const;
+//
+// `prompt_name` / `prompt_version` are platform-only prompt-analytics tags: like
+// the others they are persisted to request_logs and stripped from the body before
+// it is forwarded upstream, so they are never sent to a provider.
+export const SUPPORTED_METADATA_KEYS = [
+  "env",
+  "feature",
+  "customer_user_id",
+  "prompt_name",
+  "prompt_version",
+] as const;
 
 // ---- Guardrail helpers (shared by the chat + responses routes) ----------
 
@@ -254,8 +264,9 @@ export function extractStreamedAssistantText(sse: string): string {
 }
 
 // Extract the supported metadata keys for persistence. Clients may send any
-// OpenAI-style metadata object — we read only `env`, `feature`, and
-// `customer_user_id` and ignore everything else (see SUPPORTED_METADATA_KEYS).
+// OpenAI-style metadata object — we read only the keys in SUPPORTED_METADATA_KEYS
+// (env, feature, customer_user_id, prompt_name, prompt_version) and ignore
+// everything else.
 // The original, full metadata is still forwarded upstream; this only governs
 // what we store. Returns undefined when no supported key is present, preserving
 // the `metadata ?? null` insert behavior in logRequest.
@@ -279,8 +290,9 @@ export function pickMetadata(body: OpenAIShapedRequest): Record<string, string> 
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-// Remove the gateway-only metadata keys (env, feature, customer_user_id) from
-// the body before it's forwarded upstream. These are consumed by the gateway for
+// Remove the gateway-only metadata keys (SUPPORTED_METADATA_KEYS: env, feature,
+// customer_user_id, prompt_name, prompt_version) from the body before it's
+// forwarded upstream. These are consumed by the gateway for
 // its own observability — persisted to request_logs via pickMetadata — and are
 // never sent to a provider. Stripping them keeps OpenAI's Chat Completions API
 // from rejecting the request ("The 'metadata' parameter is only allowed when

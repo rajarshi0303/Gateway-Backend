@@ -128,6 +128,7 @@
     <a href="014_costAnomalyDetection.html">Anomaly Detection</a>
     <a href="015_responseScore.html">Response Score</a>
     <a href="016_orgQualityScore.html">AI Quality Score</a>
+    <a href="017_promptAnalytics.html">Prompt Analytics</a>
   </nav>
   <nav class="page-toc" aria-label="Page contents">
     <a href="#overview">Overview</a>
@@ -301,7 +302,7 @@ Background Logging</pre>
     <li><code>budgetPromise = getActiveBudget(orgId)</code></li>
   </ul>
   <p>
-    Caller metadata is extracted via <code>pickMetadata(body)</code> — only <code>env</code>, <code>feature</code>, and <code>customer_user_id</code> are retained.
+    Caller metadata is extracted via <code>pickMetadata(body)</code> — only <code>env</code>, <code>feature</code>, <code>customer_user_id</code>, <code>prompt_name</code>, and <code>prompt_version</code> are retained.
   </p>
 
   <h4>4. Guardrails</h4>
@@ -363,7 +364,7 @@ Background Logging</pre>
    logPayloadsPromise  = getOrgLogPayloads(orgId)     ← 60s cache, fails closed → false
    guardrailsPromise   = getActiveGuardrails(orgId)
    budgetPromise       = getActiveBudget(orgId)
-   metadata            = pickMetadata(body)           ← env, feature, customer_user_id
+   metadata            = pickMetadata(body)           ← env, feature, customer_user_id, prompt_name, prompt_version
 
 4. ENFORCEMENT PHASES (structured logs only until terminal)
    Safety guardrails → Budget check → Intelligent routing
@@ -542,7 +543,7 @@ log.error("log", "Failed to write request_log", { error });</code></pre>
     <tr>
       <td><strong>Attribution</strong></td>
       <td><code>metadata</code> (JSONB)</td>
-      <td>Only <code>env</code>, <code>feature</code>, <code>customer_user_id</code> from caller's <code>metadata</code> field</td>
+      <td>Only <code>env</code>, <code>feature</code>, <code>customer_user_id</code>, <code>prompt_name</code>, <code>prompt_version</code> from caller's <code>metadata</code> field</td>
     </tr>
     <tr>
       <td><strong>Reliability</strong></td>

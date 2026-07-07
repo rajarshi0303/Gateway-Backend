@@ -140,7 +140,8 @@ router.post(
     const canonicalModel = typeof cleanBody.model === "string" ? cleanBody.model : "unknown";
     const isStreaming = cleanBody.stream === true;
     // Caller tags for cost-attribution / tracing. The gateway-only keys (env,
-    // feature, customer_user_id) are persisted to request_logs here, then
+    // feature, customer_user_id, and the prompt-analytics tags prompt_name,
+    // prompt_version) are persisted to request_logs here, then
     // stripped from the body so they're never forwarded upstream. Any other
     // user-defined metadata keys are forwarded to the Responses API unchanged;
     // if none remain the `metadata` field is dropped. pickMetadata MUST run

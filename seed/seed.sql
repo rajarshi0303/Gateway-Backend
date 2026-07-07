@@ -122,6 +122,7 @@ on conflict (id) do nothing;
 --    Covers: both providers & 7 models, ok/error, all error_types, 200/4xx/429/5xx,
 --    cached + reasoning + cache-creation tokens, retries, intelligent routing,
 --    budget metadata, rate-limit snapshots, env/feature/customer_user_id metadata,
+--    optional prompt-analytics tags (prompt_name/prompt_version on ~60% of rows),
 --    gateway_request_id (mig 028), the async Hallucination Detection verdict
 --    (mig 037) on ~25% of successful rows, and the per-response Response Score
 --    (mig 040) on every successful row — computed exactly as
@@ -157,6 +158,9 @@ gen as (
     random()                 as r_hall,                     -- Hallucination sampling roll
     (55 + floor(random() * 44))::int as hall_base,         -- judge confidence 55..98
     floor(random() * 5)::int as user_pick,
+    random()                 as r_prompt,                   -- does this request carry prompt-analytics tags?
+    floor(random() * 5)::int as prompt_pick,                -- which named prompt
+    floor(random() * 3)::int as ver_pick,                   -- which prompt version
     (250   + floor(random() * 3800))::int as lat_ok,        -- success latency band
     (80    + floor(random() * 600))::int  as lat_err_fast,  -- fail-early errors
     (20000 + floor(random() * 15000))::int as lat_err_slow, -- timeout errors
@@ -263,7 +267,14 @@ select
   jsonb_build_object(
     'env', env,
     'feature', feature,
-    'customer_user_id', (array['usr_alice_8a92','usr_bob_4xk2','usr_carol_9pq7','usr_dave_2mb5','usr_erin_7nf1'])[1 + user_pick]),
+    'customer_user_id', (array['usr_alice_8a92','usr_bob_4xk2','usr_carol_9pq7','usr_dave_2mb5','usr_erin_7nf1'])[1 + user_pick])
+  -- Prompt-analytics tags are optional: only ~60% of requests carry them, and when
+  -- absent the keys are omitted entirely (mirrors pickMetadata dropping nulls).
+  || case when r_prompt < 0.60 then
+       jsonb_build_object(
+         'prompt_name', (array['Customer Support Bot','Doc Summarizer','Code Reviewer','Search Assistant','Data Classifier'])[1 + prompt_pick],
+         'prompt_version', (array['v1','v2','v3'])[1 + ver_pick])
+     else '{}'::jsonb end,
   started_at,
   retry_count,
   case when retry_count > 0 then
@@ -329,12 +340,12 @@ insert into public.request_logs (
   ('org_3E8gh2R55tXz1luHBdAKWJG6pIL','user_3E8ggWPpgnBYn3F9H0yT8OTTMUb','openai','gpt-4o',1200,640,1840,
      0.0094, 1320, 'ok', 200, 'req_headroom_openai_001', 'req_gw_headroom_openai_001',
      '{"requests":{"limit":10000,"remaining":8740,"resetAt":"2099-01-01T00:00:00Z"},"tokens":{"limit":2000000,"remaining":1540000,"resetAt":"2099-01-01T00:00:00Z"}}'::jsonb,
-     jsonb_build_object('env','production','feature','chat','customer_user_id','usr_alice_8a92'), now() - interval '12 minutes', 500.00, 41.20, 'fallback_model', 'none',
+     jsonb_build_object('env','production','feature','chat','customer_user_id','usr_alice_8a92','prompt_name','Customer Support Bot','prompt_version','v2'), now() - interval '12 minutes', 500.00, 41.20, 'fallback_model', 'none',
      100, '{"version":1,"score":100,"components":{"reliability":{"value":100,"weight":0.45},"latency":{"value":100,"weight":0.20}},"coverage":["reliability","latency"],"inputs":{"status":"ok","latencyMs":1320,"retryCount":0}}'::jsonb, now() - interval '12 minutes'),
   ('org_3E8gh2R55tXz1luHBdAKWJG6pIL','user_3E8ggWPpgnBYn3F9H0yT8OTTMUb','anthropic','claude-3-5-sonnet-20241022',2100,900,3000,
      0.0198, 1880, 'ok', 200, 'req_headroom_anthropic_001', 'req_gw_headroom_anthropic_001',
      '{"requests":{"limit":4000,"remaining":1220,"resetAt":"2099-01-01T00:00:00Z"},"tokens":{"limit":400000,"remaining":86000,"resetAt":"2099-01-01T00:00:00Z"},"inputTokens":{"limit":200000,"remaining":40000},"outputTokens":{"limit":80000,"remaining":12000}}'::jsonb,
-     jsonb_build_object('env','production','feature','rag','customer_user_id','usr_bob_4xk2'), now() - interval '7 minutes', 500.00, 41.20, 'fallback_model', 'none',
+     jsonb_build_object('env','production','feature','rag','customer_user_id','usr_bob_4xk2','prompt_name','Doc Summarizer','prompt_version','v3'), now() - interval '7 minutes', 500.00, 41.20, 'fallback_model', 'none',
      100, '{"version":1,"score":100,"components":{"reliability":{"value":100,"weight":0.45},"latency":{"value":100,"weight":0.20}},"coverage":["reliability","latency"],"inputs":{"status":"ok","latencyMs":1880,"retryCount":0}}'::jsonb, now() - interval '7 minutes');
 
 -- 7c. Hand-crafted edge cases for top-N widgets (most-expensive request, big reasoning spend)
@@ -348,14 +359,14 @@ insert into public.request_logs (
 ) values
   ('org_3E8gh2R55tXz1luHBdAKWJG6pIL','user_3E8ggWPpgnBYn3F9H0yT8OTTMUb','anthropic','claude-3-opus-20240229',180000,4000,184000,
      0, 0, 3.0000, 9400, 'ok', 200, 'req_most_expensive_opus', 'req_gw_most_expensive_opus',
-     jsonb_build_object('env','production','feature','agent','customer_user_id','usr_alice_8a92'), now() - interval '2 days',
+     jsonb_build_object('env','production','feature','agent','customer_user_id','usr_alice_8a92','prompt_name','Search Assistant','prompt_version','v1'), now() - interval '2 days',
      'auto','best_quality','Highest quality tier selected for long-context agent run', 500.00, 88.50, 'fallback_model', 'alert_sent',
      -- sampled + judged: rel 100, lat 92 (9.4s), trust 82 → round(100*0.45+92*0.20+82*0.35)=92
      82, 'low', 'Response is well-grounded in the provided context; claims are verifiable.', now() - interval '2 days' + interval '5 seconds',
      92, '{"version":1,"score":92,"components":{"reliability":{"value":100,"weight":0.45},"latency":{"value":92,"weight":0.20},"trustworthiness":{"value":82,"weight":0.35}},"coverage":["reliability","latency","trustworthiness"],"inputs":{"status":"ok","latencyMs":9400,"retryCount":0,"hallucinationConfidence":82}}'::jsonb, now() - interval '2 days' + interval '5 seconds'),
   ('org_3E8gh2R55tXz1luHBdAKWJG6pIL','user_3E8ggWPpgnBYn3F9H0yT8OTTMUb','openai','o3-mini',12000,40000,52000,
      0, 28000, 0.1893, 31000, 'ok', 200, 'req_big_reasoning_o3', 'req_gw_big_reasoning_o3',
-     jsonb_build_object('env','production','feature','agent','customer_user_id','usr_carol_9pq7'), now() - interval '5 hours',
+     jsonb_build_object('env','production','feature','agent','customer_user_id','usr_carol_9pq7','prompt_name','Code Reviewer','prompt_version','v2'), now() - interval '5 hours',
      null,null,null, 500.00, 72.10, 'fallback_model', 'none',
      null, null, null, null,
      -- unsampled: rel 100, lat 70 (31s) → round((100*0.45+70*0.20)/0.65)=91

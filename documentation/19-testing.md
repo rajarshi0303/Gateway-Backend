@@ -400,7 +400,7 @@ concrete model leaves the response and log fields untouched.
 | `routes/whatif.route.ts` | 200 shape, 400 on missing/invalid query, 422 on unpriced target, 401 unauthenticated, org from session | high |
 | `lib/fetch-retry.ts` | retryable-status/network classification, backoff schedule, `Retry-After` (numeric + HTTP-date), abort, body cancel | 100% |
 | `lib/fallback.ts` | pure helpers; orchestration: preflight, success, terminal 401/500 (breaker), failover, circuit-open skip, chain-exhausted re-surface, validation handling | high |
-| `routes/proxy-shared.ts` | `extractStreamedAssistantText`, total/per-attempt timeout resolution, `createAttemptDeadline` (timer/parent-abort/dispose), `PerAttemptTimeoutError` | high |
+| `routes/proxy-shared.ts` | `extractStreamedAssistantText`, total/per-attempt timeout resolution, `createAttemptDeadline` (timer/parent-abort/dispose), `PerAttemptTimeoutError`, `pickMetadata`/`stripGatewayMetadata` (supported-key persistence incl. `prompt_name`/`prompt_version`, upstream stripping) | high |
 | `hallucination/judge.ts` | verdict parse/validate/clamp, fail-open (unset key / empty completion / non-2xx / network throw / non-JSON / invalid verdict / out-of-range confidence), platform-key + judge-model call shape | high |
 | `hallucination/evaluate.ts` | verdict → `request_logs` UPDATE by `gateway_request_id`; judge-null → no write; DB-error / 0-rows never throw; `extractMessagesText` (string + multimodal parts) / `extractChatCompletionText`; `scoreInput` → enriched `response_score` in the same UPDATE, omitted → verdict-only | high |
 | `scoring/response-score.ts` | `computeResponseScore` weighted blend + re-normalization over present components; reliability per-retry decay + error floor; latency band boundaries; missing trustworthiness not zero-filled; confidence clamp; version + inputs round-trip | high |
@@ -409,6 +409,8 @@ concrete model leaves the response and log fields untouched.
 | `routes/openai-proxy.hallucination.test.ts` | route wiring: sampled → background eval with prompt+completion; disabled/not-sampled → skipped; sampling boundary via `Math.random` spy; response unchanged | high |
 | `services/failure-intelligence.rules.ts` | signal→cluster mapping incl. the 401/403 `auth` split and the 4xx merge; severity escalation (inherently-critical, dominant-share, spike); trend/`delta_pct` incl. null baseline; ranking + cap; guardrail omission under filters; unknown signal → "Other Failures"; empty input → `[]` | high |
 | `routes/failure-intelligence.route.ts` | GET returns `{ data }` envelope, default range 7d, filter forwarding with empty→null, 401 unauthenticated, 500 on service reject | high |
+| `services/prompt-analytics.rules.ts` | raw aggregates → per-prompt averages/rates; null metrics when denominators are zero (unpriced/unscored/unevaluated); `new` trend when no prior baseline; tag-coverage %; leaderboard ordering + the ≥5-request volume floor excluding low-volume noise from rate/latency/cost boards; version drilldown mapping; empty input → `[]` | high |
+| `routes/prompt-analytics.route.ts` | GET returns `{ data }` envelope, default range 7d, filter + `prompt_name` forwarding with empty→null, 401 unauthenticated, 500 on service reject | high |
 
 > **Coverage display quirk:** the `text` reporter cosmetically omits some
 > 100%-covered TS files from its table (same on the v8 and istanbul providers).
