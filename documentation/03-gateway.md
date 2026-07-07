@@ -119,7 +119,7 @@ Key differences from chat:
   nested `*_details` — normalized by `normalizeResponsesUsage` (not the chat
   normalizer). Streaming usage arrives only on the `response.completed` event.
 - `metadata` is handled exactly as on the chat route: the gateway-only keys
-  (`env`, `feature`, `customer_user_id`) are read for our own log row and then
+  (`env`, `feature`, `customer_user_id`, `prompt_name`, `prompt_version`) are read for our own log row and then
   stripped via `stripGatewayMetadata` before forwarding; any other user-defined
   keys are forwarded unchanged (the `metadata` field is dropped if none remain).
 - **Guardrails** apply here too ([15-guardrails.md](15-guardrails.md)), scanning the
@@ -179,11 +179,12 @@ start/result lines — `totalMs` on the terminal line covers end-to-end latency.
 - `forwardObservabilityHeaders` — forwards `x-request-id`/`request-id` (captures
   `provider_request_id`) + all `RATE_LIMIT_HEADERS` to the client.
 - `pickForwardedHeaders` — forwards `openai-organization`/`-project`/`-beta`.
-- `pickMetadata` — extracts the three officially supported keys (`env`,
-  `feature`, `customer_user_id`) from the caller's `metadata` for persistence.
+- `pickMetadata` — extracts the officially supported keys (`env`, `feature`,
+  `customer_user_id`, and the prompt-analytics tags `prompt_name`,
+  `prompt_version`) from the caller's `metadata` for persistence.
   Any other keys are accepted but ignored for storage (the request never fails).
   Coerces primitives to string and truncates values to 512 chars.
-- `stripGatewayMetadata` — removes those three gateway-only keys from the body
+- `stripGatewayMetadata` — removes those gateway-only keys from the body
   before it's forwarded upstream (run after `pickMetadata` on both the chat and
   Responses routes). Remaining user-defined keys are forwarded unchanged; if none
   remain the `metadata` field is dropped entirely. The gateway never sets

@@ -960,7 +960,7 @@
             <li><strong>gateway_metadata</strong> SSE event with cost, usage, and routing details</li>
             <li><strong>x-gateway-request-id</strong> response header on every proxied request</li>
             <li>Upstream rate-limit headers forwarded to clients</li>
-            <li>Request metadata tagging — <strong>env</strong>, <strong>feature</strong>, <strong>customer_user_id</strong></li>
+            <li>Request metadata tagging — <strong>env</strong>, <strong>feature</strong>, <strong>customer_user_id</strong>, <strong>prompt_name</strong>, <strong>prompt_version</strong></li>
           </ul>
         </div>
         <div class="subsection" id="openai-provider">
@@ -1116,10 +1116,13 @@
 &nbsp;&nbsp;env: "development" | "staging" | "production";<br>
 &nbsp;&nbsp;feature: "chat" | "search" | "summarize";<br>
 &nbsp;&nbsp;customer_user_id: "usr_8a92c4f1";<br>
+&nbsp;&nbsp;prompt_name: "Customer Support Bot";<br>
+&nbsp;&nbsp;prompt_version: "v2";<br>
 }
           </div>
           <ul class="feature-list" style="margin-top:12px">
             <li><strong>customer_user_id</strong> should be a stable unique identifier — not a name or email. Other metadata keys are accepted but not stored.</li>
+            <li><strong>prompt_name</strong> / <strong>prompt_version</strong> are platform-only Prompt Analytics tags — persisted for analytics but never forwarded to the provider.</li>
             <li>OpenAI and Anthropic rate-limit headers are forwarded to clients; <code>retry-after</code> is honored on retry</li>
           </ul>
         </div>

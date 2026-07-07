@@ -51,6 +51,13 @@ select metadata->>'env' env, count(*) from public.request_logs where clerk_org_i
 select metadata->>'feature' feature, count(*) from public.request_logs where clerk_org_id = :org group by 1 order by 2 desc;
 select metadata->>'customer_user_id' customer_user_id, count(*) from public.request_logs where clerk_org_id = :org group by 1 order by 2 desc;
 
+-- ── Prompt Analytics: prompt_name / prompt_version facets + optional-tag coverage ──
+--    Untagged rows appear as a NULL bucket (tags are optional, ~60% carry them).
+select metadata->>'prompt_name' prompt_name, count(*) from public.request_logs where clerk_org_id = :org group by 1 order by 2 desc;
+select metadata->>'prompt_name' prompt_name, metadata->>'prompt_version' prompt_version, count(*)
+  from public.request_logs where clerk_org_id = :org and metadata ? 'prompt_name' group by 1,2 order by 1,2;
+select count(*) with_prompt_tags from public.request_logs where clerk_org_id = :org and metadata ? 'prompt_name';
+
 -- ── Analytics: headroom widget needs rate_limit rows in the last hour (both providers)
 select distinct on (provider) provider, model, started_at
 from public.request_logs

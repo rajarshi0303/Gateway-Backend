@@ -128,8 +128,9 @@ router.post(
     let routingReason: string | undefined;
     const isStreaming = cleanBody.stream === true;
     // Caller tags for cost-attribution / tracing. We persist only the supported
-    // gateway-only keys (env, feature, customer_user_id) to request_logs, then
-    // strip them from the body so they're never forwarded upstream. Any other
+    // gateway-only keys (env, feature, customer_user_id, and the prompt-analytics
+    // tags prompt_name, prompt_version) to request_logs, then strip them from the
+    // body so they're never forwarded upstream. Any other
     // user-defined metadata keys are forwarded unchanged; if none remain the
     // `metadata` field is dropped entirely. The gateway never sets `store: true`
     // implicitly — callers who want a provider to accept forwarded metadata must
