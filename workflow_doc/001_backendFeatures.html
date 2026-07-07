@@ -667,6 +667,7 @@
         <a class="nav-link" href="#org-ai-quality-score">Organization AI Quality Score</a>
         <a class="nav-link" href="#cost-insights">AI Cost Insights</a>
         <a class="nav-link" href="#failure-intelligence">AI Failure Intelligence</a>
+        <a class="nav-link" href="#prompt-analytics">Prompt Analytics</a>
         <a class="nav-link" href="#pricing-sync">Pricing Sync</a>
         <a class="nav-link" href="#dashboard-analytics">Dashboard Analytics</a>
         <a class="nav-link" href="#performance">Performance</a>
@@ -1447,6 +1448,38 @@
             <li><strong>Zero request-path impact</strong>: a read-only dashboard route, nothing runs during <code>/openai/*</code> handling</li>
             <li><strong>No new secrets, no feature flag, no external calls</strong> — fully unit-tested pure logic (<code>failure-intelligence.rules.ts</code>)</li>
             <li>Rendered as a section in the Request Analytics view; guardrail-sourced clusters are omitted under env/feature filters (that table carries no metadata)</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- Prompt Analytics -->
+      <section class="section" id="prompt-analytics">
+        <div class="section-header">
+          <div class="section-icon">
+            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 013 19.875v-6.75zM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V8.625zM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V4.125z"/></svg>
+          </div>
+          <div>
+            <h3 class="section-title">Prompt Analytics</h3>
+            <p class="section-subtitle">Per-prompt performance from the data you already log</p>
+          </div>
+        </div>
+        <p class="feature-summary">Instead of raw request logs, shows one row per prompt — grouped by the platform tag <code>metadata.prompt_name</code> — with usage, average cost, average latency, quality score, success/failure rate, hallucination rate, and a usage trend, plus a per-version drilldown. <strong>100% deterministic — no LLM</strong>: SQL aggregates the raw counts/sums, a pure rule engine computes the rates, deltas, and leaderboards. Reuses the exact analytics shape of AI Cost Insights and AI Failure Intelligence.</p>
+        <div class="subsection">
+          <h4 class="subsection-title">Capabilities</h4>
+          <ul class="feature-list">
+            <li>On-demand, range-aware (24h / 7d / 30d / 90d) — <strong>no cron, no snapshot table, no new columns or indexes</strong>. One STABLE SQL function (<code>prompt_analytics_scan</code>) aggregates the current window <em>and</em> the preceding equal-length window in a single scan</li>
+            <li>Per-prompt metrics: usage, avg/total cost, avg latency, Quality Score (<code>avg(response_score)</code>), success/failure rate, and hallucination rate (over evaluated rows)</li>
+            <li>Five leaderboards — Top, Slowest, Most Expensive, Highest Failure, Highest Hallucination — with a ≥5-request volume floor so a single slow or failed call can't top a board</li>
+            <li>Version comparison: passing <code>prompt_name</code> returns that prompt's per-<code>prompt_version</code> breakdown</li>
+            <li>Read via a single <code>GET /prompt-analytics</code> (<code>requireOrg</code>, all org members) returning <code>{ data: PromptAnalytics }</code>; honours the same <code>provider/model/env/feature</code> filters as the analytics toolbar</li>
+          </ul>
+        </div>
+        <div class="subsection">
+          <h4 class="subsection-title">Notes</h4>
+          <ul class="feature-list">
+            <li><strong>Zero request-path impact</strong>: a read-only dashboard route, nothing runs during <code>/openai/*</code> handling</li>
+            <li><strong>No new secrets, no feature flag, no external calls</strong> — fully unit-tested pure logic (<code>prompt-analytics.rules.ts</code>)</li>
+            <li>Untagged requests are excluded from the per-prompt rollup but counted in totals as tag coverage, so nothing is silently dropped</li>
           </ul>
         </div>
       </section>
